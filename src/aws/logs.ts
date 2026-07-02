@@ -32,7 +32,15 @@ export async function recentLogs(
   env: EnvConfig,
   sinceMs = 10 * 60 * 1000,
 ): Promise<LogLine[]> {
-  const startTime = Date.now() - sinceMs;
+  return recentLogsSince(clients, env, Date.now() - sinceMs);
+}
+
+/** Fetch log events since an absolute epoch timestamp in milliseconds. */
+export async function recentLogsSince(
+  clients: AwsClients,
+  env: EnvConfig,
+  startTime: number,
+): Promise<LogLine[]> {
   const out: LogLine[] = [];
   let nextToken: string | undefined;
   do {

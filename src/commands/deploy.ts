@@ -27,8 +27,10 @@ import {
   waitServiceStable,
   liveTaskDef,
   pruneDeployTaskDefinitions,
+  type ServiceWaitProgress,
 } from '../aws/ecs.js';
 import { smoke } from '../aws/health.js';
+import { recentLogsSince, type LogLine } from '../aws/logs.js';
 import { httpGlyph } from '../ui/theme.js';
 
 export interface DeployInput {
@@ -100,9 +102,17 @@ export async function deployBackend(
   const roll = p.spinner();
   roll.start('Rolling ECS service (circuit breaker: rollback on /healthz failure)');
   let stabilised = true;
+  const rolloutReporter = createRolloutReporter(clients, env, newTaskDef, (message) =>
+    roll.message(message),
+  );
   try {
     await rollService(clients, env, newTaskDef);
-    await waitServiceStable(clients, env);
+    const progress = await waitServiceStable(clients, env, {
+      expectedTaskDefArn: newTaskDef,
+      intervalMs: 15_000,
+      onProgress: rolloutReporter,
+    });
+    if (progress.expectedDeploymentGone) stabilised = false;
   } catch {
     // update-service can throw (transient); services-stable can time out if the
     // breaker is slow-rolling. Either way the task-def comparison below is the
@@ -113,7 +123,7 @@ export async function deployBackend(
   roll.stop(
     stabilised
       ? 'Rollout converged'
-      : 'Rollout did not converge in the window — checking rollout state',
+      : 'Target deployment left the service or did not converge — checking rollout state',
     stabilised ? 0 : 1,
   );
 
@@ -155,7 +165,7 @@ export async function deployBackend(
     let reverted = false;
     try {
       await rollService(clients, env, preDeployLive);
-      await waitServiceStable(clients, env);
+      await waitServiceStable(clients, env, { expectedTaskDefArn: preDeployLive });
       reverted = (await liveTaskDef(clients, env)) === preDeployLive;
     } catch {
       reverted = false;
@@ -231,6 +241,110 @@ async function pruneAfterSuccess(
   } catch (e) {
     p.log.warn(`Deploy succeeded, but task-definition pruning failed: ${(e as Error).message}`);
   }
+}
+
+function createRolloutReporter(
+  clients: AwsClients,
+  env: EnvConfig,
+  expectedTaskDefArn: string,
+  updateSpinner: (message: string) => void,
+): (progress: ServiceWaitProgress) => Promise<void> {
+  const startedAt = Date.now();
+  let lastCheckpointSecond = -60;
+  let lastLogTimestamp = startedAt - 1;
+  let lastEvent = '';
+
+  return async (progress) => {
+    const summary = formatRolloutProgress(progress, expectedTaskDefArn);
+    updateSpinner(summary);
+
+    const shouldCheckpoint =
+      progress.elapsedSeconds === 0 ||
+      progress.elapsedSeconds - lastCheckpointSecond >= 60 ||
+      progress.stable ||
+      progress.expectedDeploymentGone;
+    if (!shouldCheckpoint) return;
+
+    lastCheckpointSecond = progress.elapsedSeconds;
+    const lines = [summary];
+    if (progress.latestEvent && progress.latestEvent !== lastEvent) {
+      lastEvent = progress.latestEvent;
+      lines.push(`ecs: ${progress.latestEvent}`);
+    }
+
+    const newLogs = await recentLogsSince(clients, env, lastLogTimestamp + 1);
+    const backendLines = newLogs.slice(-4).map(formatBackendLog);
+    if (newLogs.length > 0) {
+      lastLogTimestamp = Math.max(...newLogs.map((line) => line.timestamp));
+    }
+    if (backendLines.length > 0) {
+      lines.push('backend logs:', ...backendLines.map((line) => `  ${line}`));
+    }
+
+    p.log.info(lines.join('\n'));
+  };
+}
+
+function formatRolloutProgress(
+  progress: ServiceWaitProgress,
+  expectedTaskDefArn: string,
+): string {
+  const deployments = progress.deployments
+    .map(
+      (d) =>
+        `${shortArn(d.taskDef)} ${d.status}/${d.rolloutState} ${d.running}/${d.desired} run ${d.pending} pend`,
+    )
+    .join(' | ');
+  const target = shortArn(expectedTaskDefArn);
+  const state = progress.expectedDeploymentGone
+    ? `target ${target} no longer active`
+    : `target ${target}`;
+  return (
+    `Rollout +${progress.elapsedSeconds}s · service ${progress.running}/${progress.desired} running ` +
+    `${progress.pending} pending · ${state} · ${deployments}`
+  );
+}
+
+function formatBackendLog(line: LogLine): string {
+  const ts = new Date(line.timestamp).toISOString().replace('T', ' ').slice(11, 19);
+  try {
+    const parsed = JSON.parse(line.message) as Record<string, unknown>;
+    const level = typeof parsed.level === 'number' ? levelName(parsed.level) : 'log';
+    const release = typeof parsed.release === 'string' ? ` ${parsed.release}` : '';
+    const service = typeof parsed.service === 'string' ? ` ${parsed.service}` : '';
+    const msg =
+      stringField(parsed, 'msg') ??
+      stringField(parsed, 'event') ??
+      stringField(parsed, 'message') ??
+      line.message;
+    const err = parsed.err;
+    const errMessage =
+      err && typeof err === 'object' && 'message' in err
+        ? (err as { message?: unknown }).message
+        : undefined;
+    const suffix = typeof errMessage === 'string' ? ` (${errMessage})` : '';
+    return truncate(`${ts} ${level}${release}${service}: ${msg}${suffix}`, 220);
+  } catch {
+    return truncate(`${ts} ${line.message}`, 220);
+  }
+}
+
+function stringField(obj: Record<string, unknown>, key: string): string | undefined {
+  const value = obj[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function levelName(level: number): string {
+  if (level >= 60) return 'fatal';
+  if (level >= 50) return 'error';
+  if (level >= 40) return 'warn';
+  if (level >= 30) return 'info';
+  if (level >= 20) return 'debug';
+  return 'trace';
+}
+
+function truncate(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
 }
 
 /** Trim a task-def ARN to `family:revision` for readable output. */

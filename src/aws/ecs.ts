@@ -22,7 +22,6 @@ import {
   DescribeTasksCommand,
   ListTaskDefinitionsCommand,
   waitUntilTasksStopped,
-  waitUntilServicesStable,
   type RegisterTaskDefinitionCommandInput,
   type ContainerOverride,
   type KeyValuePair,
@@ -101,6 +100,34 @@ export interface PruneResult {
   readonly family: string;
   readonly kept: string[];
   readonly deregistered: string[];
+}
+
+export interface DeploymentProgress {
+  readonly status: string;
+  readonly rolloutState: string;
+  readonly taskDef: string;
+  readonly desired: number;
+  readonly running: number;
+  readonly pending: number;
+}
+
+export interface ServiceWaitProgress {
+  readonly elapsedSeconds: number;
+  readonly serviceTaskDef: string;
+  readonly desired: number;
+  readonly running: number;
+  readonly pending: number;
+  readonly stable: boolean;
+  readonly expectedDeploymentGone: boolean;
+  readonly deployments: DeploymentProgress[];
+  readonly latestEvent?: string;
+}
+
+export interface WaitServiceStableOptions {
+  readonly expectedTaskDefArn?: string;
+  readonly maxWaitSeconds?: number;
+  readonly intervalMs?: number;
+  readonly onProgress?: (progress: ServiceWaitProgress) => void | Promise<void>;
 }
 
 /**
@@ -211,12 +238,36 @@ export async function rollService(
   );
 }
 
-/** Wait for the service to converge (single PRIMARY deployment at desired count). */
-export async function waitServiceStable(clients: AwsClients, env: EnvConfig): Promise<void> {
-  await waitUntilServicesStable(
-    { client: clients.ecs, maxWaitTime: 900 },
-    { cluster: env.ecs.cluster, services: [env.ecs.service] },
-  );
+/**
+ * Wait for the service to converge. Unlike the generic SDK waiter, this emits
+ * progress and can return early once the expected deployment has disappeared
+ * (for example, after the circuit breaker rolls back to the prior revision).
+ */
+export async function waitServiceStable(
+  clients: AwsClients,
+  env: EnvConfig,
+  options: WaitServiceStableOptions = {},
+): Promise<ServiceWaitProgress> {
+  const startedAt = Date.now();
+  const maxWaitMs = (options.maxWaitSeconds ?? 900) * 1000;
+  const intervalMs = options.intervalMs ?? 15_000;
+
+  for (;;) {
+    const progress = await serviceWaitProgress(
+      clients,
+      env,
+      startedAt,
+      options.expectedTaskDefArn,
+    );
+    await options.onProgress?.(progress);
+
+    if (progress.stable || progress.expectedDeploymentGone) return progress;
+    if (Date.now() - startedAt >= maxWaitMs) {
+      throw new Error(`ECS service did not stabilise within ${Math.round(maxWaitMs / 1000)}s`);
+    }
+
+    await sleep(intervalMs);
+  }
 }
 
 /** The task-def ARN the service is currently running. */
@@ -227,6 +278,55 @@ export async function liveTaskDef(clients: AwsClients, env: EnvConfig): Promise<
   const td = desc.services?.[0]?.taskDefinition;
   if (!td) throw new Error(`Could not read live task-def for service '${env.ecs.service}'`);
   return td;
+}
+
+async function serviceWaitProgress(
+  clients: AwsClients,
+  env: EnvConfig,
+  startedAt: number,
+  expectedTaskDefArn?: string,
+): Promise<ServiceWaitProgress> {
+  const desc = await clients.ecs.send(
+    new DescribeServicesCommand({ cluster: env.ecs.cluster, services: [env.ecs.service] }),
+  );
+  const svc = desc.services?.[0];
+  if (!svc) throw new Error(`Service '${env.ecs.service}' not found`);
+
+  const deployments: DeploymentProgress[] = (svc.deployments ?? []).map((d) => ({
+    status: d.status ?? 'UNKNOWN',
+    rolloutState: d.rolloutState ?? 'UNKNOWN',
+    taskDef: d.taskDefinition ?? '(none)',
+    desired: d.desiredCount ?? 0,
+    running: d.runningCount ?? 0,
+    pending: d.pendingCount ?? 0,
+  }));
+  const primary = deployments.find((d) => d.status === 'PRIMARY');
+  const serviceTaskDef = svc.taskDefinition ?? primary?.taskDef ?? '(none)';
+  const expectedPresent = expectedTaskDefArn
+    ? deployments.some((d) => d.taskDef === expectedTaskDefArn)
+    : true;
+  const expectedDeploymentGone =
+    Boolean(expectedTaskDefArn) && !expectedPresent && serviceTaskDef !== expectedTaskDefArn;
+  const stable =
+    deployments.length === 1 &&
+    (svc.runningCount ?? 0) === (svc.desiredCount ?? 0) &&
+    (primary?.rolloutState === 'COMPLETED' || primary?.rolloutState === 'UNKNOWN');
+
+  return {
+    elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
+    serviceTaskDef,
+    desired: svc.desiredCount ?? 0,
+    running: svc.runningCount ?? 0,
+    pending: svc.pendingCount ?? 0,
+    stable,
+    expectedDeploymentGone,
+    deployments,
+    ...(svc.events?.[0]?.message ? { latestEvent: svc.events[0].message } : {}),
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** The `family:revision` segment of a task-def ARN (for exact-family matching). */
