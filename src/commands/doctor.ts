@@ -1,0 +1,109 @@
+/**
+ * File: src/commands/doctor.ts
+ * Purpose: Read-only preflight report — every check an operator wants before a
+ *   deploy: credentials/account, ECR reachability, service health, RDS, secret,
+ *   the ALB target-group health-check path (the circuit breaker's trigger), and
+ *   HTTP health. Absorbs + extends aws-ops.sh `doctor`. Always completes and
+ *   prints a per-category report; never throws mid-report.
+ * Consumers: the interactive menu + `doctor` command.
+ * Feature: UnitSync deploy control tower — doctor/preflight.
+ */
+
+import * as p from '@clack/prompts';
+import { DescribeTargetGroupsCommand, ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balancing-v2';
+import { GetAuthorizationTokenCommand } from '@aws-sdk/client-ecr';
+import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
+import type { AwsClients } from '../aws/clients.js';
+import type { EnvConfig } from '../config/environments.js';
+import { assertAccount } from '../aws/clients.js';
+import { serviceStatus, rdsStatus, secretReachable } from '../aws/status.js';
+import { logGroupExists } from '../aws/logs.js';
+import { smoke } from '../aws/health.js';
+import { glyph, c } from '../ui/theme.js';
+
+interface Check {
+  readonly name: string;
+  readonly ok: boolean;
+  readonly detail: string;
+}
+
+/** Run every preflight check and print a categorised report. */
+export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<void> {
+  const checks: Check[] = [];
+  const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
+
+  // 1. Credentials + account
+  try {
+    await assertAccount(clients, env);
+    add('credentials', true, `account ${env.accountId} via ${env.profile}`);
+  } catch (e) {
+    add('credentials', false, (e as Error).message.split('\n')[0] ?? 'not logged in');
+  }
+
+  // 2. ECR reachability (can we get a push token?)
+  try {
+    await clients.ecr.send(new GetAuthorizationTokenCommand({}));
+    add('ecr', true, 'authorization token obtained');
+  } catch {
+    add('ecr', false, 'GetAuthorizationToken failed (IAM?)');
+  }
+
+  // 3. Service
+  try {
+    const svc = await serviceStatus(clients, env);
+    add('service', svc.running === svc.desired, `${svc.running}/${svc.desired} running · rollout ${svc.rollout}`);
+    add(
+      'circuit-breaker',
+      svc.circuitBreakerEnabled,
+      svc.circuitBreakerEnabled ? 'enabled on service' : 'DISABLED — deploy sets it per-roll (INFRA-GAP)',
+    );
+  } catch (e) {
+    add('service', false, (e as Error).message);
+  }
+
+  // 4. ALB target-group health-check path — the circuit breaker's trigger.
+  try {
+    const elb = new ElasticLoadBalancingV2Client({
+      region: env.region,
+      credentials: fromNodeProviderChain({ profile: env.profile }),
+    });
+    const tg = await elb.send(
+      new DescribeTargetGroupsCommand({ TargetGroupArns: [env.alb.targetGroupArn] }),
+    );
+    const path = tg.TargetGroups?.[0]?.HealthCheckPath;
+    const healthy = path === '/healthz';
+    add(
+      'alb-healthcheck',
+      healthy,
+      healthy
+        ? `path is /healthz (circuit breaker can detect bad deploys)`
+        : `path is '${path ?? '(unset)'}' — NOT /healthz; the circuit breaker may not detect a bad deploy`,
+    );
+  } catch (e) {
+    add('alb-healthcheck', false, `could not read target group: ${(e as Error).message}`);
+  }
+
+  // 5. RDS
+  try {
+    const rds = await rdsStatus(clients, env);
+    add('rds', rds.status === 'available', `${env.rds.instanceId} → ${rds.status}`);
+  } catch (e) {
+    add('rds', false, (e as Error).message);
+  }
+
+  // 6. Secret + log group
+  add('secret', await secretReachable(clients, env), env.secrets.runtime);
+  add('log-group', await logGroupExists(clients, env), env.logs.backendGroup);
+
+  // 7. HTTP health
+  const health = await smoke(env);
+  for (const r of health.results) add(`http:${r.path}`, r.ok, `${r.status}`);
+
+  const failed = checks.filter((ch) => !ch.ok).length;
+  const body = checks
+    .map((ch) => `${ch.ok ? glyph.ok : glyph.err} ${c.bold(ch.name.padEnd(16))} ${c.dim(ch.detail)}`)
+    .join('\n');
+  p.note(body, `Doctor — ${env.label}`);
+  if (failed === 0) p.log.success('All preflight checks passed.');
+  else p.log.warn(`${failed} check(s) need attention — see above.`);
+}

@@ -1,0 +1,42 @@
+{
+  "name": "unitsync-control-tower",
+  "version": "0.1.0",
+  "description": "UnitSync Control Tower (uct) — an interactive CLI for building, deploying, and operating the UnitSync backend on AWS (ECS Fargate + ECR + RDS + CloudWatch).",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "uct": "./dist/index.js",
+    "unitsync-control-tower": "./dist/index.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src --ext .ts,.tsx"
+  },
+  "dependencies": {
+    "@aws-sdk/client-cloudwatch-logs": "^3.658.0",
+    "@aws-sdk/client-ecr": "^3.658.0",
+    "@aws-sdk/client-ecs": "^3.658.0",
+    "@aws-sdk/client-elastic-load-balancing-v2": "^3.658.0",
+    "@aws-sdk/client-rds": "^3.658.0",
+    "@aws-sdk/client-secrets-manager": "^3.658.0",
+    "@aws-sdk/client-sts": "^3.658.0",
+    "@aws-sdk/credential-providers": "^3.658.0",
+    "@clack/prompts": "^0.7.0",
+    "ink": "^5.0.1",
+    "ink-spinner": "^5.0.0",
+    "picocolors": "^1.1.0",
+    "react": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.4",
+    "@types/react": "^18.3.11",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.2"
+  }
+}

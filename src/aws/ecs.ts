@@ -1,0 +1,267 @@
+/**
+ * File: src/aws/ecs.ts
+ * Purpose: Typed ECS operations for the deploy path — register a new task-def
+ *   revision with a swapped image (preserving the infra-owned shape), run the
+ *   Flyway migrator as a gated one-shot task, roll the service with the
+ *   deployment circuit breaker, and roll back to a prior revision. Uses the
+ *   AWS SDK directly, so there is no jq field-stripping or CLI-text parsing —
+ *   the SDK's RegisterTaskDefinition input type structurally excludes the
+ *   read-only describe-only fields, which is why this avoids the whole class
+ *   of bugs the YAML+jq approach had.
+ * Consumers: commands/deploy.ts, commands/rollback.ts.
+ * Feature: UnitSync deploy control tower — ECS deploy mechanics.
+ */
+
+import {
+  DescribeTaskDefinitionCommand,
+  RegisterTaskDefinitionCommand,
+  RunTaskCommand,
+  UpdateServiceCommand,
+  DescribeServicesCommand,
+  DescribeTasksCommand,
+  ListTaskDefinitionsCommand,
+  waitUntilTasksStopped,
+  waitUntilServicesStable,
+  type RegisterTaskDefinitionCommandInput,
+  type ContainerOverride,
+  type KeyValuePair,
+} from '@aws-sdk/client-ecs';
+import type { AwsClients } from './clients.js';
+import type { EnvConfig } from '../config/environments.js';
+
+/**
+ * Take the ACTIVE revision of a task-def family, swap ONE container's image,
+ * and register a new revision — preserving the entire infra-owned shape
+ * (cpu/mem, env, secrets, roles, log config, runtimePlatform).
+ * Returns the new revision ARN.
+ */
+export async function registerRevisionWithImage(
+  clients: AwsClients,
+  family: string,
+  containerName: string,
+  image: string,
+): Promise<string> {
+  const described = await clients.ecs.send(
+    new DescribeTaskDefinitionCommand({ taskDefinition: family }),
+  );
+  const td = described.taskDefinition;
+  if (!td || !td.containerDefinitions) {
+    throw new Error(`Task definition '${family}' has no container definitions`);
+  }
+
+  const containers = td.containerDefinitions.map((c) =>
+    c.name === containerName ? { ...c, image } : c,
+  );
+  if (!containers.some((c) => c.name === containerName)) {
+    throw new Error(`Container '${containerName}' not found in task-def '${family}'`);
+  }
+
+  // The RegisterTaskDefinition INPUT type only accepts registrable fields — the
+  // describe-only fields (taskDefinitionArn, revision, status, requiresAttributes,
+  // compatibilities, registeredAt/By, deregisteredAt, deleteRequestedAt) are not
+  // part of the input type, so we simply don't pass them. No stripping needed.
+  const input: RegisterTaskDefinitionCommandInput = {
+    family: td.family,
+    containerDefinitions: containers,
+    taskRoleArn: td.taskRoleArn,
+    executionRoleArn: td.executionRoleArn,
+    networkMode: td.networkMode,
+    volumes: td.volumes,
+    placementConstraints: td.placementConstraints,
+    requiresCompatibilities: td.requiresCompatibilities,
+    cpu: td.cpu,
+    memory: td.memory,
+    pidMode: td.pidMode,
+    ipcMode: td.ipcMode,
+    proxyConfiguration: td.proxyConfiguration,
+    inferenceAccelerators: td.inferenceAccelerators,
+    ephemeralStorage: td.ephemeralStorage,
+    runtimePlatform: td.runtimePlatform,
+    ...(td.enableFaultInjection !== undefined
+      ? { enableFaultInjection: td.enableFaultInjection }
+      : {}),
+  };
+
+  const registered = await clients.ecs.send(new RegisterTaskDefinitionCommand(input));
+  const arn = registered.taskDefinition?.taskDefinitionArn;
+  if (!arn) throw new Error(`register-task-definition returned no ARN for '${family}'`);
+  return arn;
+}
+
+/** Outcome of the gated Flyway migration run. */
+export interface MigrateResult {
+  readonly taskArn: string;
+  readonly exitCode: number | null;
+  readonly stoppedReason?: string;
+  readonly ok: boolean;
+}
+
+/**
+ * Run the Flyway migrator as a one-shot task and GATE on exit 0. Registers a
+ * fresh migrate task-def revision at `migrateImage` first (RunTask cannot
+ * override a container image — only command/env/cpu/memory — so the image MUST
+ * be baked into a revision), then runs it with FLYWAY_URL + FLYWAY_USER env
+ * overrides. FLYWAY_PASSWORD is already a task-def secret.
+ */
+export async function runFlywayMigrate(
+  clients: AwsClients,
+  env: EnvConfig,
+  migrateImage: string,
+): Promise<MigrateResult> {
+  const revisionArn = await registerRevisionWithImage(
+    clients,
+    env.ecs.flywayTaskFamily,
+    env.ecs.flywayContainer,
+    migrateImage,
+  );
+
+  const flywayUrl = `jdbc:postgresql://${env.rds.endpoint}:${env.rds.port}/${env.rds.database}?sslmode=require`;
+  const environment: KeyValuePair[] = [
+    { name: 'FLYWAY_URL', value: flywayUrl },
+    { name: 'FLYWAY_USER', value: env.rds.user },
+  ];
+  const override: ContainerOverride = { name: env.ecs.flywayContainer, environment };
+
+  const run = await clients.ecs.send(
+    new RunTaskCommand({
+      cluster: env.ecs.cluster,
+      taskDefinition: revisionArn,
+      launchType: 'FARGATE',
+      networkConfiguration: {
+        awsvpcConfiguration: {
+          subnets: [...env.network.subnets],
+          securityGroups: [...env.network.securityGroups],
+          assignPublicIp: env.network.assignPublicIp,
+        },
+      },
+      overrides: { containerOverrides: [override] },
+      startedBy: 'unitsync-deploy-migrate',
+    }),
+  );
+
+  const taskArn = run.tasks?.[0]?.taskArn;
+  if (!taskArn) {
+    const reason = run.failures?.[0]?.reason ?? 'unknown';
+    throw new Error(`Flyway run-task did not start: ${reason}`);
+  }
+
+  // waitUntilTasksStopped THROWS on timeout/failure (the "Until" variant). A
+  // migration that overruns the window (slow migrate, stuck ECR pull) must be a
+  // clean gate FAILURE, not an unhandled throw — so catch it and fall through to
+  // the exitCode read (which treats a null/absent exitCode as a failure).
+  try {
+    await waitUntilTasksStopped(
+      { client: clients.ecs, maxWaitTime: 600 },
+      { cluster: env.ecs.cluster, tasks: [taskArn] },
+    );
+  } catch {
+    return {
+      taskArn,
+      exitCode: null,
+      stoppedReason: 'wait-for-stopped timed out or failed',
+      ok: false,
+    };
+  }
+
+  const desc = await clients.ecs.send(
+    new DescribeTasksCommand({ cluster: env.ecs.cluster, tasks: [taskArn] }),
+  );
+  const container = desc.tasks?.[0]?.containers?.find((c) => c.name === env.ecs.flywayContainer);
+  const exitCode = container?.exitCode ?? null;
+  const stoppedReason = desc.tasks?.[0]?.stoppedReason;
+
+  return {
+    taskArn,
+    exitCode,
+    ...(stoppedReason !== undefined ? { stoppedReason } : {}),
+    // null exitCode (image-pull failure / never ran) is a FAILURE, not a pass.
+    ok: exitCode === 0,
+  };
+}
+
+/**
+ * Roll the service to a new task-def revision with the deployment circuit
+ * breaker enabled (auto-rollback on the ALB /healthz health check).
+ * NOTE: the circuit breaker is set here every deploy; infra should also declare
+ * it on the service to durably own it (INFRA-GAP handoff).
+ */
+export async function rollService(
+  clients: AwsClients,
+  env: EnvConfig,
+  taskDefArn: string,
+): Promise<void> {
+  await clients.ecs.send(
+    new UpdateServiceCommand({
+      cluster: env.ecs.cluster,
+      service: env.ecs.service,
+      taskDefinition: taskDefArn,
+      deploymentConfiguration: {
+        deploymentCircuitBreaker: { enable: true, rollback: true },
+        maximumPercent: 200,
+        minimumHealthyPercent: 100,
+      },
+    }),
+  );
+}
+
+/** Wait for the service to converge (single PRIMARY deployment at desired count). */
+export async function waitServiceStable(clients: AwsClients, env: EnvConfig): Promise<void> {
+  await waitUntilServicesStable(
+    { client: clients.ecs, maxWaitTime: 900 },
+    { cluster: env.ecs.cluster, services: [env.ecs.service] },
+  );
+}
+
+/** The task-def ARN the service is currently running. */
+export async function liveTaskDef(clients: AwsClients, env: EnvConfig): Promise<string> {
+  const desc = await clients.ecs.send(
+    new DescribeServicesCommand({ cluster: env.ecs.cluster, services: [env.ecs.service] }),
+  );
+  const td = desc.services?.[0]?.taskDefinition;
+  if (!td) throw new Error(`Could not read live task-def for service '${env.ecs.service}'`);
+  return td;
+}
+
+/** The `family:revision` segment of a task-def ARN (for exact-family matching). */
+function familyOf(arn: string): string {
+  const tail = arn.slice(arn.lastIndexOf('/') + 1); // family:revision
+  return tail.slice(0, tail.lastIndexOf(':'));
+}
+
+/**
+ * The ACTIVE backend revision immediately BEFORE `afterArn` in the family's
+ * revision order — i.e. the one that was live before `afterArn`. Used to revert
+ * a deploy whose post-roll smoke failed (the circuit breaker only reacts to the
+ * ALB /healthz check, so a broken /readyz needs an explicit revert).
+ *
+ * Correctness (from the adversarial review): DESC lists newest-first and
+ * `familyPrefix` is a PREFIX match, so we (a) filter to the EXACT family (a
+ * `…-reg-011` / `…-canary` sibling must not bleed in) and (b) take the element
+ * AFTER `afterArn` in that list — NOT merely "the first that isn't afterArn"
+ * (which returns a NEWER revision when `afterArn` is not the newest, e.g. after
+ * a circuit-breaker rollback left a newer ACTIVE revision behind).
+ * Returns null if there is no prior revision.
+ */
+export async function previousBackendRevision(
+  clients: AwsClients,
+  env: EnvConfig,
+  afterArn: string,
+): Promise<string | null> {
+  const list = await clients.ecs.send(
+    new ListTaskDefinitionsCommand({
+      familyPrefix: env.ecs.backendTaskFamily,
+      status: 'ACTIVE',
+      sort: 'DESC',
+      maxResults: 100,
+    }),
+  );
+  const arns = (list.taskDefinitionArns ?? []).filter(
+    (a) => familyOf(a) === env.ecs.backendTaskFamily,
+  );
+  const idx = arns.indexOf(afterArn);
+  if (idx === -1) {
+    // afterArn not in the ACTIVE list — can't reason about "before" it safely.
+    return null;
+  }
+  return arns[idx + 1] ?? null; // the next-older revision, or none
+}

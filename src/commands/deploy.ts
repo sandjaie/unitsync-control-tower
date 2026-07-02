@@ -1,0 +1,191 @@
+/**
+ * File: src/commands/deploy.ts
+ * Purpose: The backend deploy sequence, end to end, with every safety gate the
+ *   adversarial review demanded:
+ *     1. Flyway migrate as a HARD GATE (register fresh migrate revision → run →
+ *        exit 0 or abort — the image can't be run-task-overridden, so it's baked
+ *        into a revision first).
+ *     2. Register a new backend task-def revision at the built digest (preserving
+ *        the infra-owned shape via the typed SDK — no jq field-stripping).
+ *     3. Roll the service with the deployment circuit breaker (ALB /healthz
+ *        auto-rollback).
+ *     4. Detect a circuit-breaker rollback (live task-def != the one we deployed).
+ *     5. Post-deploy smoke /healthz + /readyz — and on smoke FAILURE actively
+ *        re-point the service to the previous revision (the breaker only reacts
+ *        to /healthz, so a broken /readyz needs an explicit revert).
+ * Consumers: the deploy wizard + the (future) CI wrapper.
+ * Feature: UnitSync deploy control tower — deploy orchestration.
+ */
+
+import * as p from '@clack/prompts';
+import type { AwsClients } from '../aws/clients.js';
+import type { EnvConfig } from '../config/environments.js';
+import {
+  registerRevisionWithImage,
+  runFlywayMigrate,
+  rollService,
+  waitServiceStable,
+  liveTaskDef,
+} from '../aws/ecs.js';
+import { smoke } from '../aws/health.js';
+import { httpGlyph } from '../ui/theme.js';
+
+export interface DeployInput {
+  readonly runMigrate: boolean;
+  /** Immutable digest refs (repo@sha256:…) built by the build step. */
+  readonly backendImage: string;
+  readonly migrateImage: string;
+}
+
+export interface DeployResult {
+  readonly ok: boolean;
+  readonly deployedTaskDef?: string;
+  readonly rolledBackTo?: string;
+  readonly failedStage?: string;
+}
+
+const DIGEST_REF = /@sha256:[0-9a-f]{64}$/;
+
+/**
+ * Run the full backend deploy. Returns a structured result; the caller renders
+ * it. Throws only on unexpected/unrecoverable AWS errors — an expected gate
+ * failure (bad migration, failed smoke, breaker rollback) returns ok:false with
+ * the stage. Every spinner is wrapped so a throw never leaves a live spinner,
+ * and the pre-deploy live revision is captured up front so a smoke-failure
+ * revert targets exactly what was serving (not a computed neighbour).
+ */
+export async function deployBackend(
+  clients: AwsClients,
+  env: EnvConfig,
+  input: DeployInput,
+): Promise<DeployResult> {
+  // Validate the refs are immutable digests before mutating anything (M4).
+  if (!DIGEST_REF.test(input.backendImage))
+    throw new Error(`backendImage is not a digest ref (…@sha256:…): ${input.backendImage}`);
+  if (input.runMigrate && !DIGEST_REF.test(input.migrateImage))
+    throw new Error(`migrateImage is not a digest ref (…@sha256:…): ${input.migrateImage}`);
+
+  // Capture the revision serving BEFORE we touch anything — the exact target to
+  // revert to if the post-roll smoke fails (H2).
+  const preDeployLive = await liveTaskDef(clients, env);
+
+  // ── 1. Migration gate ──────────────────────────────────────────────────────
+  if (input.runMigrate) {
+    const s = p.spinner();
+    s.start('Running Flyway migration (hard gate)');
+    let result;
+    try {
+      result = await runFlywayMigrate(clients, env, input.migrateImage);
+    } catch (e) {
+      s.stop(`Migration errored: ${(e as Error).message}`, 1);
+      return { ok: false, failedStage: 'migrate' };
+    }
+    if (!result.ok) {
+      s.stop(
+        `Migration FAILED (exit ${result.exitCode ?? 'none'}) — rollout aborted. ` +
+          `Check the flyway CloudWatch logs.${result.stoppedReason ? ` [${result.stoppedReason}]` : ''}`,
+        1,
+      );
+      return { ok: false, failedStage: 'migrate' };
+    }
+    s.stop('Migration applied ✔');
+  }
+
+  // ── 2. Register the new backend revision ────────────────────────────────────
+  const reg = p.spinner();
+  reg.start('Registering backend task-definition revision');
+  let newTaskDef: string;
+  try {
+    newTaskDef = await registerRevisionWithImage(
+      clients,
+      env.ecs.backendTaskFamily,
+      env.ecs.backendContainer,
+      input.backendImage,
+    );
+  } catch (e) {
+    reg.stop(`Register failed: ${(e as Error).message}`, 1);
+    throw e;
+  }
+  reg.stop(`Registered ${shortArn(newTaskDef)} ✔`);
+
+  // ── 3. Roll the service (circuit breaker on) ────────────────────────────────
+  const roll = p.spinner();
+  roll.start('Rolling ECS service (circuit breaker: rollback on /healthz failure)');
+  let stabilised = true;
+  try {
+    await rollService(clients, env, newTaskDef);
+    await waitServiceStable(clients, env);
+  } catch {
+    // update-service can throw (transient); services-stable can time out if the
+    // breaker is slow-rolling. Either way the task-def comparison below is the
+    // real arbiter — record that we didn't cleanly converge and stop the spinner
+    // ONCE with a truthful message (M1: no double-stop, no false "converged").
+    stabilised = false;
+  }
+  roll.stop(
+    stabilised
+      ? 'Rollout converged'
+      : 'Rollout did not converge in the window — checking rollout state',
+    stabilised ? 0 : 1,
+  );
+
+  // ── 4. Circuit-breaker rollback detection ───────────────────────────────────
+  const live = await liveTaskDef(clients, env);
+  if (live !== newTaskDef) {
+    p.log.error(
+      `The circuit breaker ROLLED BACK the deploy — the service settled on ${shortArn(live)}, ` +
+        `not ${shortArn(newTaskDef)}. The new task failed its /healthz ALB check. ` +
+        `Check backend CloudWatch logs.`,
+    );
+    return {
+      ok: false,
+      failedStage: 'circuit-breaker-rollback',
+      deployedTaskDef: newTaskDef,
+      rolledBackTo: live,
+    };
+  }
+
+  // ── 5. Post-deploy smoke — with active rollback on failure ──────────────────
+  const sm = p.spinner();
+  sm.start('Smoke test (/healthz + /readyz)');
+  const probe = await smoke(env);
+  sm.stop(probe.results.map((r) => `${r.path} ${httpGlyph(r.status)}`).join('   '));
+
+  if (!probe.ok) {
+    // The breaker only reacts to /healthz. A broken /readyz passes the ALB but
+    // fails here — so we explicitly revert to the revision that was live BEFORE
+    // this deploy (captured up front), not a computed neighbour.
+    if (preDeployLive === newTaskDef) {
+      p.log.error(
+        'Smoke failed and there is no distinct prior revision to revert to — the bad revision is LIVE. Investigate now.',
+      );
+      return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef };
+    }
+    p.log.warn(`Smoke failed — reverting to the pre-deploy revision ${shortArn(preDeployLive)}.`);
+    const rb = p.spinner();
+    rb.start(`Rolling back to ${shortArn(preDeployLive)}`);
+    let reverted = false;
+    try {
+      await rollService(clients, env, preDeployLive);
+      await waitServiceStable(clients, env);
+      reverted = (await liveTaskDef(clients, env)) === preDeployLive;
+    } catch {
+      reverted = false;
+    }
+    if (reverted) {
+      rb.stop(`Rolled back to ${shortArn(preDeployLive)} ✔`);
+    } else {
+      // M5: don't claim success we couldn't verify.
+      rb.stop(`Rollback to ${shortArn(preDeployLive)} did NOT verify — check the service NOW.`, 1);
+    }
+    return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef, rolledBackTo: preDeployLive };
+  }
+
+  return { ok: true, deployedTaskDef: newTaskDef };
+}
+
+/** Trim a task-def ARN to `family:revision` for readable output. */
+function shortArn(arn: string): string {
+  const i = arn.lastIndexOf('/');
+  return i >= 0 ? arn.slice(i + 1) : arn;
+}
