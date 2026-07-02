@@ -6,7 +6,7 @@
 
 ## 1. What this is (in one paragraph)
 
-`uct` (**UnitSync Control Tower**) is an interactive CLI — the operator cockpit — for **building, deploying, and operating the UnitSync backend on AWS** (ECS Fargate + ECR + RDS + CloudWatch). It owns the deploy *logic* in one correct, typed place (AWS SDK v3). It is a **separate project** from the main UnitSync app repo (`~/dev/UnitSync`) and from the infra repo (`~/infra/unitsync-aws-infra`) — it sits *above* both as the control plane. Today it lives at `~/dev/unitsync-deploy-tool` and will become its own git repo.
+`uct` (**UnitSync Control Tower**) is an interactive CLI — the operator cockpit — for **building, deploying, and operating the UnitSync backend on AWS** (ECS Fargate + ECR + RDS + CloudWatch). It owns the deploy *logic* in one correct, typed place (AWS SDK v3). It is a **separate project** from the main UnitSync app repo (`~/dev/unitsync`) and from the infra repo (`~/infra/unitsync-aws-infra`) — it sits *above* both as the control plane. Today it lives at `~/dev/unitsync-control-tower`.
 
 ## 2. Why it exists (the decisions behind it)
 
@@ -21,12 +21,13 @@ This is part of **UnitSync Epic 62 — the DigitalOcean → AWS migration**, Pha
 
 The heart of the tool. Every gate here came from an **adversarial review** — they are not decorative:
 
-1. **Build** both images to ECR by immutable digest. Backend (`backend/Dockerfile`, **repo-root** context) and Flyway (`backend/flyway.Dockerfile`, **`backend/`** context — the two contexts are OPPOSITE). Both `--platform linux/amd64` (Fargate defaults x86_64; an arm64 image = `exec format error`).
+1. **Build** both images to ECR by immutable digest. Backend (`backend/Dockerfile`, **repo-root** context) and Flyway (`backend/flyway.Dockerfile`, **`backend/`** context — the two contexts are OPPOSITE). Both use `docker buildx build --platform linux/amd64 --metadata-file` so the deploy ref comes from the digest just pushed, not a tag re-lookup.
 2. **Flyway migrate — HARD GATE.** RunTask *cannot* override a container image (only command/env/cpu/memory), so the tool **registers a fresh migrate task-def revision at the new digest first**, then runs it with `FLYWAY_URL`(JDBC)/`FLYWAY_USER` env overrides (`FLYWAY_PASSWORD` is a task-def secret). **Rollout proceeds only on exit 0**; a null/never-started exit is a failure; a timeout returns a clean gate-failure (not a throw).
 3. **Register** a new backend task-def revision at the built digest — preserving the entire infra-owned shape (secrets, roles, log config) via the *typed* SDK input (no jq field-stripping).
 4. **Roll** the service with the deployment **circuit breaker** (`rollback: true`) — a task that fails its ALB `/healthz` check auto-reverts.
 5. **Rollback detection** — if the service settles on a *different* task-def than we deployed, the breaker reverted it → report failure.
 6. **Smoke** `/healthz` + `/readyz`. The breaker only reacts to `/healthz`, so a broken `/readyz` passes the ALB but fails here — on smoke failure the tool **actively reverts to the pre-deploy revision it captured up front** (not a computed neighbour).
+7. **Prune** old backend + Flyway task-definition revisions after a successful migrate/deploy, keeping the newest 20 ACTIVE revisions per family by default.
 
 ## 4. Architecture (module map)
 
@@ -37,16 +38,17 @@ src/
 │   └── environments.ts   SINGLE SOURCE OF TRUTH for every AWS resource name (from infra outputs)
 ├── aws/                  thin, typed SDK wrappers — one concern each
 │   ├── clients.ts        profile-pinned SDK client factory + assertAccount() guard
-│   ├── ecs.ts            register-revision, migrate gate, roll, waiters, previous-revision
+│   ├── ecs.ts            register-revision, migrate gate, roll, waiters, previous-revision, prune
 │   ├── ecr.ts            cross-account auth token + digest lookup (registryId!)
 │   ├── logs.ts           CloudWatch reads
 │   ├── health.ts         /healthz + /readyz probes
 │   └── status.ts         read-only service/task/RDS/secret status
 ├── build/
-│   └── docker.ts         docker build/push (the two opposite contexts, amd64, GIT_SHA)
+│   ├── docker.ts         docker buildx/push (the two opposite contexts, amd64, GIT_SHA)
+│   └── frontends.ts      local CAC/platform/docs builds while deploy is infra-gated
 ├── commands/             one file per user action — orchestration, no raw SDK
-│   ├── deploy.ts         THE deploy sequence (all the gates above)
-│   ├── build.ts  status.ts  logs.ts  doctor.ts  rollback.ts
+│   ├── deploy.ts         THE deploy sequence (all the gates above) + migrate-only
+│   ├── build.ts  status.ts  logs.ts  doctor.ts  rollback.ts  prune.ts
 └── ui/
     ├── wizard.ts         @clack/prompts flows (action menu, target selection, confirm)
     └── theme.ts          banner, glyphs, emerald accent — the "wow"
@@ -59,9 +61,11 @@ src/
 | Area | State |
 |------|-------|
 | `uct doctor` / `status` / `logs` | ✅ Working live against staging (SDK reads) |
-| `uct build` / `deploy` backend + flyway | ✅ Implemented + review-hardened; **deploy path pending a first manual live run** |
+| `uct build` / `deploy` backend + flyway | ✅ Implemented + review-hardened; **write path pending first approved live run** |
+| `uct deploy --ci` / `--yes` / target flags | ✅ Implemented for future CI wrapper and operator automation |
 | `uct rollback` | ✅ Implemented (verifies the revert landed) |
-| Frontends (cac/platform/docs) | ⛔ Build is local Vite/Docusaurus; **deploy is infra-gated** (no S3/CloudFront perms yet, platform+docs buckets not applied, CloudFront on an AWS support case) |
+| `uct prune` / post-success pruning | ✅ Implemented; keeps newest 20 task-def revisions by default |
+| Frontends (cac/platform/docs) | ⚠️ Local builds implemented via `uct build --targets frontends`; **deploy is infra-gated** (no S3/CloudFront perms yet, platform+docs buckets not applied, CloudFront on an AWS support case) |
 | Production env | ⛔ Not stood up (Epic 62 Phase E) — `--env production` throws by design |
 | GitHub Actions wrapper | ⏳ Later — the workflow will call `uct` in CI |
 
@@ -69,19 +73,19 @@ src/
 
 ```bash
 aws sso login --profile unitsync-staging-admin   # required session
-cd ~/dev/unitsync-deploy-tool && npm install
+cd ~/dev/unitsync-control-tower && npm install
 npm run dev -- doctor --env staging              # tsx, no build
 # or: npm run build && npm link  →  uct doctor
 ```
 
-`--repo <path>` (or `UNITSYNC_REPO`) points docker builds at the app repo (default `~/dev/UnitSync`).
+`--repo <path>` (or `UNITSYNC_REPO`) points builds at the app repo (default `~/dev/unitsync`).
 
 ## 7. Known gaps
 
-See [`../GAP-REGISTER.md`](../GAP-REGISTER.md): UCT-1 (task-def revision growth), UCT-2 (cross-account ECR **repo policy** must grant the staging role push — infra verification before the first live push), UCT-3 (digest resolved by tag re-lookup). Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
+See [`../GAP-REGISTER.md`](../GAP-REGISTER.md): UCT-2 remains the cross-account ECR **repo policy** verification before the first live push. UCT-1 and UCT-3 are closed in code. Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
 
 ## 8. Related docs (across the three repos)
 
 - **This tool:** `README.md` (usage), `GAP-REGISTER.md`, `docs/` (this).
-- **App repo (`~/dev/UnitSync`):** `docs/infra/aws/aws-architecture.md` §7 (the CI/CD spec this implements), `docs/infra/aws/62-phase-b-infra-prerequisites.md` (what infra had to deliver), `_bmad-output/planning-artifacts/epics/epic-62.md` (the migration epic).
+- **App repo (`~/dev/unitsync`):** `docs/infra/aws/aws-architecture.md` §7 (the CI/CD spec this implements), `docs/infra/aws/62-phase-b-infra-prerequisites.md` (what infra had to deliver), `_bmad-output/planning-artifacts/epics/epic-62.md` (the migration epic).
 - **Infra repo (`~/infra/unitsync-aws-infra`):** `docs/guides/github-actions-oidc-and-environments.md`, `dump-staging-outputs.sh` (the source of `config/environments.ts`).

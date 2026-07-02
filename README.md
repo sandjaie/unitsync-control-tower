@@ -4,7 +4,7 @@ An interactive CLI to **build, deploy, and operate** the UnitSync backend on AWS
 (ECS Fargate + ECR + RDS + CloudWatch). This is the operator cockpit — it owns
 the deploy *logic* (the GitHub Actions workflow becomes a thin wrapper over it).
 
-> Separate tool, separate deps, its own repo later. Lives at `~/dev/unitsync-deploy-tool` for now.
+> Separate tool, separate deps. Lives at `~/dev/unitsync-control-tower`.
 
 ## Why this exists
 
@@ -16,7 +16,7 @@ the deploy *logic* (the GitHub Actions workflow becomes a thin wrapper over it).
 ## Install
 
 ```bash
-cd ~/dev/unitsync-deploy-tool
+cd ~/dev/unitsync-control-tower
 npm install
 npm run dev            # interactive (tsx, no build)
 # or
@@ -33,16 +33,22 @@ aws sso login --profile unitsync-staging-admin
 
 ```bash
 uct                      # interactive wizard (default env: staging)
-uct deploy               # build → migrate gate → register → roll → smoke (+ auto-rollback)
-uct build                # build + push selected images to ECR
+uct deploy               # build → migrate gate → register → roll → smoke → prune
+uct deploy --ci          # same path, noninteractive (for CI wrapper)
+uct deploy --skip-migrate # backend-only rollout
+uct migrate              # build flyway image + run migration gate only
+uct build                # prompt for backend images and/or local frontend artifacts
+uct build --targets backend,flyway
+uct build --targets frontends
 uct status               # service / tasks / RDS / health snapshot
-uct logs                 # recent backend CloudWatch logs
+uct logs --since 30      # recent backend CloudWatch logs
 uct doctor               # preflight: creds, ECR, service, ALB health-check path, RDS, secret
 uct rollback             # revert to the previous task-def revision
-uct <action> --env staging --repo /path/to/UnitSync
+uct prune --keep 20      # deregister stale backend/flyway task-def revisions
+uct <action> --env staging --repo /path/to/unitsync
 ```
 
-`--repo` (or `UNITSYNC_REPO`) points at the app repo for docker builds; defaults to `~/dev/UnitSync`.
+`--repo` (or `UNITSYNC_REPO`) points at the app repo for docker and frontend builds; defaults to `~/dev/unitsync`.
 
 ## Deploy sequence (the safety gates)
 
@@ -57,11 +63,14 @@ uct <action> --env staging --repo /path/to/UnitSync
 5. **Smoke** `/healthz` + `/readyz` — and on smoke failure **actively re-point** to
    the previous revision (the breaker only reacts to `/healthz`, so a broken
    `/readyz` needs an explicit revert).
+6. **Prune** stale backend + Flyway task-definition revisions, keeping the newest
+   20 per family by default (`--keep` overrides).
 
 ## Scope today
 
-- **Working (live staging):** build/deploy backend + flyway, status, logs, doctor, rollback.
-- **Stubbed:** frontends (cac/platform/docs) build locally but deploy is infra-gated
+- **Implemented:** build/deploy backend + flyway, migrate-only, status, logs, doctor, rollback, prune, CI flags.
+- **Working (live staging):** read paths (`status`, `logs`, `doctor`) have been verified; first live `build`/`deploy` still needs operator approval.
+- **Infra-gated:** frontends (cac/platform/docs) build locally but deploy is blocked
   (S3/CloudFront perms + buckets + CloudFront account gate); production (Phase E).
 
 ## Resource registry

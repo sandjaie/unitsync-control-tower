@@ -12,8 +12,14 @@ import * as p from '@clack/prompts';
 import { execFileSync } from 'node:child_process';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
-import { ecrLogin, imageDigest } from '../aws/ecr.js';
+import { ecrLogin } from '../aws/ecr.js';
 import { buildTargets, dockerLogin, buildAndPush, repoRoot, type BackendImage } from '../build/docker.js';
+import {
+  buildFrontendTargets,
+  frontendLabel,
+  type FrontendBuildTarget,
+  type FrontendBuildResult,
+} from '../build/frontends.js';
 
 export type BuildTargetKey = BackendImage | 'cac' | 'platform' | 'docs';
 
@@ -23,6 +29,11 @@ export interface BuiltImage {
   readonly digest: string;
   /** Immutable deploy ref: registry/repo@sha256:… */
   readonly ref: string;
+}
+
+export interface BuildResult {
+  readonly images: BuiltImage[];
+  readonly frontends: FrontendBuildResult[];
 }
 
 /** Resolve the current git SHA of the app repo (full 40-char). */
@@ -54,13 +65,47 @@ export async function buildBackendImages(
     const target = all[key];
     const s = p.spinner();
     s.start(`Building ${key} (linux/amd64) → ECR`);
-    const { tag } = await buildAndPush(target, env, root, sha);
-    const digest = await imageDigest(clients, env, target.repo, tag);
+    const { tag, digest } = await buildAndPush(target, env, root, sha);
     const ref = `${env.ecr.registry}/${target.repo}@${digest}`;
     built.push({ target: key, tag, digest, ref });
     s.stop(`${key} pushed ${tag} (${digest.slice(0, 19)}…) ✔`);
   }
   return built;
+}
+
+/** Build backend images and/or local frontend artifacts for a selected target set. */
+export async function buildTargetsForSelection(
+  clients: AwsClients,
+  env: EnvConfig,
+  targets: readonly BuildTargetKey[],
+  repoOverride?: string,
+): Promise<BuildResult> {
+  const backendTargets = targets.filter((t): t is BackendImage => t === 'backend' || t === 'flyway');
+  const frontendTargets = targets.filter((t): t is FrontendBuildTarget =>
+    t === 'cac' || t === 'platform' || t === 'docs',
+  );
+
+  const images =
+    backendTargets.length > 0
+      ? await buildBackendImages(clients, env, backendTargets, repoOverride)
+      : [];
+
+  const root = repoRoot(repoOverride);
+  const frontends: FrontendBuildResult[] = [];
+  for (const target of frontendTargets) {
+    const s = p.spinner();
+    s.start(`Building ${frontendLabel(target)} locally`);
+    try {
+      const [built] = await buildFrontendTargets(root, [target]);
+      if (built) frontends.push(built);
+      s.stop(`${frontendLabel(target)} built ✔`);
+    } catch (e) {
+      s.stop(`${frontendLabel(target)} build failed: ${(e as Error).message}`, 1);
+      throw e;
+    }
+  }
+
+  return { images, frontends };
 }
 
 /** Frontend build is local Vite/Docusaurus; DEPLOY is infra-gated — report it. */

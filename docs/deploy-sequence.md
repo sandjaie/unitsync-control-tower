@@ -4,8 +4,8 @@ Companion to [`README.md`](./README.md). This is the one path that **mutates liv
 
 ## Preconditions (enforced in code)
 
-- **Account guard** — `assertAccount()` runs in `index.ts main()` before any action. A profile resolving to the wrong account aborts before any mutation. Production is unreachable (`resolveEnv('production')` throws).
-- **Confirm gate** — the interactive `deploy` path calls `confirmDeploy()` before building/migrating (Flyway migrate is forward-only/irreversible).
+- **Account guard** — `assertAccount()` runs in `index.ts main()` before every AWS-backed action. A profile resolving to the wrong account aborts before any mutation. Production is unreachable (`resolveEnv('production')` throws). Help and explicit frontend-only local builds do not require AWS login.
+- **Confirm gate** — write commands prompt by default before building/migrating/rolling (Flyway migrate is forward-only/irreversible). `--yes`/`--ci` bypasses prompts for automation.
 - **Digest refs** — `deployBackend` asserts both image refs match `…@sha256:<64 hex>` before mutating (M4). Deploys are by immutable digest, never a mutable tag.
 - **Pre-deploy revision captured** — `deployBackend` reads `liveTaskDef()` up front and reverts to *that exact ARN* on smoke failure (H2), not a computed neighbour.
 
@@ -13,12 +13,13 @@ Companion to [`README.md`](./README.md). This is the one path that **mutates liv
 
 | Stage | Success | Failure handling |
 |-------|---------|------------------|
-| **Build + push** | both images pushed, digests resolved via cross-account `registryId` | push denied → surfaces as a docker error (verify UCT-2 repo policy); digest lookup 404 → `No digest…` throw |
+| **Build + push** | both images pushed, digests captured from `docker buildx --metadata-file` | push denied → surfaces as a docker error (verify UCT-2 repo policy); missing metadata digest → explicit throw before deploy |
 | **Migrate (gate)** | flyway revision registered at new digest → RunTask → exit 0 | exit ≠ 0 / null / timeout → **clean `{ok:false, failedStage:'migrate'}`, rollout aborted.** No throw on timeout (D1) |
 | **Register backend rev** | new revision ARN (infra shape preserved via typed SDK) | AWS throw → spinner stopped with error, rethrown (nothing rolled yet, safe) |
 | **Roll (circuit breaker)** | `update-service` + `services-stable` converge | throw/timeout → `stabilised=false`, spinner stopped ONCE with a truthful message (M1 — no double-stop, no false "converged"); the task-def compare is the real arbiter |
 | **Rollback detection** | live task-def == the one we deployed | live ≠ deployed → breaker reverted it (bad `/healthz`) → `failedStage:'circuit-breaker-rollback'` |
 | **Smoke `/healthz`+`/readyz`** | both 200 → **done** | not 200 → revert to `preDeployLive`; verify the revert landed (`live === preDeployLive`) before claiming ✔ (M5); if no distinct prior revision, report the bad revision is LIVE |
+| **Prune** | old backend + Flyway ACTIVE task-def revisions deregistered; newest 20 kept by default | failure warns but does not flip an already-successful deploy to failed |
 
 ## Why the migrate image is baked into a fresh revision (the sharpest bug caught)
 
@@ -31,11 +32,11 @@ ECS `RunTask` **cannot override a container's image** — `containerOverrides` o
 ## Cross-account ECR (UCT-2)
 
 The ECR repos live in the **shared** account `494506752611`; the deploy runs as the **staging** account `928747699841` role. Two consequences:
-1. **Digest lookup** must pass `registryId: '494506752611'` or it queries the wrong (staging) registry → fixed in `aws/ecr.ts imageDigest`.
+1. **ECR read calls** must pass `registryId: '494506752611'` or they query the wrong (staging) registry. The old tag re-lookup path handled this in `aws/ecr.ts imageDigest`; the deploy path now captures the digest from Docker buildx metadata instead.
 2. **Push** requires the shared-account **repository policy** to grant the staging role `ecr:PutImage` + layer actions. The code is correct; this is an **infra verification** (UCT-2) — a missing policy surfaces only at first push as `denied: not authorized`.
 
 ## Deferred / hygiene
 
-- **UCT-1** — every deploy registers a new backend + flyway revision; nothing deregisters old ones. Add pruning (keep last N) before this runs at high frequency.
-- **UCT-3** — digest is resolved by re-querying ECR by the SHA tag after push; capture it from `docker buildx --metadata-file` to close the narrow same-SHA-concurrent-build race.
+- **UCT-1** — closed. Successful deploy/migrate paths prune stale backend + Flyway task-definition revisions, and `uct prune --keep N` is available as an operator command.
+- **UCT-3** — closed. Docker build uses `buildx --metadata-file` and unique tags, then deploys the captured digest ref.
 - **INFRA-GAP-14** (app repo) — the circuit breaker isn't declared on `aws_ecs_service.backend`; the tool sets it on every roll as belt-and-suspenders, but infra should own it durably.

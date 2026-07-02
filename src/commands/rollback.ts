@@ -17,22 +17,29 @@ import {
   waitServiceStable,
 } from '../aws/ecs.js';
 
-/** Roll the service back one revision, with a confirm gate. */
-export async function rollbackBackend(clients: AwsClients, env: EnvConfig): Promise<void> {
+/** Roll the service back one revision, with a confirm gate unless assumeYes. */
+export async function rollbackBackend(
+  clients: AwsClients,
+  env: EnvConfig,
+  assumeYes = false,
+): Promise<void> {
   const live = await liveTaskDef(clients, env);
   const prev = await previousBackendRevision(clients, env, live);
   if (!prev) {
     p.log.error('No previous ACTIVE revision to roll back to.');
+    process.exitCode = 1;
     return;
   }
 
-  const go = await p.confirm({
-    message: `Roll ${env.label} backend from ${shortArn(live)} → ${shortArn(prev)}?`,
-    initialValue: false,
-  });
-  if (p.isCancel(go) || !go) {
-    p.cancel('Rollback cancelled.');
-    return;
+  if (!assumeYes) {
+    const go = await p.confirm({
+      message: `Roll ${env.label} backend from ${shortArn(live)} → ${shortArn(prev)}?`,
+      initialValue: false,
+    });
+    if (p.isCancel(go) || !go) {
+      p.cancel('Rollback cancelled.');
+      return;
+    }
   }
 
   const s = p.spinner();
@@ -50,6 +57,7 @@ export async function rollbackBackend(clients: AwsClients, env: EnvConfig): Prom
   } else {
     // Don't print a green checkmark we couldn't verify (M5).
     s.stop(`Rollback to ${shortArn(prev)} did NOT verify — check the service state now.`, 1);
+    process.exitCode = 1;
   }
 }
 

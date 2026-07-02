@@ -17,6 +17,7 @@ import {
   RegisterTaskDefinitionCommand,
   RunTaskCommand,
   UpdateServiceCommand,
+  DeregisterTaskDefinitionCommand,
   DescribeServicesCommand,
   DescribeTasksCommand,
   ListTaskDefinitionsCommand,
@@ -94,6 +95,12 @@ export interface MigrateResult {
   readonly exitCode: number | null;
   readonly stoppedReason?: string;
   readonly ok: boolean;
+}
+
+export interface PruneResult {
+  readonly family: string;
+  readonly kept: string[];
+  readonly deregistered: string[];
 }
 
 /**
@@ -264,4 +271,52 @@ export async function previousBackendRevision(
     return null;
   }
   return arns[idx + 1] ?? null; // the next-older revision, or none
+}
+
+/** Deregister ACTIVE task-definition revisions older than the newest `keep`. */
+export async function pruneTaskDefinitionFamily(
+  clients: AwsClients,
+  family: string,
+  keep: number,
+): Promise<PruneResult> {
+  if (!Number.isInteger(keep) || keep < 2) {
+    throw new Error(`keep must be an integer >= 2; got ${keep}`);
+  }
+
+  const arns: string[] = [];
+  let nextToken: string | undefined;
+  do {
+    const list = await clients.ecs.send(
+      new ListTaskDefinitionsCommand({
+        familyPrefix: family,
+        status: 'ACTIVE',
+        sort: 'DESC',
+        maxResults: 100,
+        ...(nextToken ? { nextToken } : {}),
+      }),
+    );
+    arns.push(...(list.taskDefinitionArns ?? []).filter((a) => familyOf(a) === family));
+    nextToken = list.nextToken;
+  } while (nextToken);
+
+  const kept = arns.slice(0, keep);
+  const stale = arns.slice(keep);
+  const deregistered: string[] = [];
+  for (const arn of stale) {
+    await clients.ecs.send(new DeregisterTaskDefinitionCommand({ taskDefinition: arn }));
+    deregistered.push(arn);
+  }
+  return { family, kept, deregistered };
+}
+
+/** Prune both UnitSync backend task-definition families. */
+export async function pruneDeployTaskDefinitions(
+  clients: AwsClients,
+  env: EnvConfig,
+  keep: number,
+): Promise<PruneResult[]> {
+  return Promise.all([
+    pruneTaskDefinitionFamily(clients, env.ecs.backendTaskFamily, keep),
+    pruneTaskDefinitionFamily(clients, env.ecs.flywayTaskFamily, keep),
+  ]);
 }

@@ -8,9 +8,18 @@
  */
 
 import * as p from '@clack/prompts';
-import type { BackendImage } from '../build/docker.js';
+import type { BuildTargetKey } from '../commands/build.js';
 
-export type Action = 'build' | 'deploy' | 'status' | 'logs' | 'rollback' | 'doctor' | 'quit';
+export type Action =
+  | 'build'
+  | 'deploy'
+  | 'migrate'
+  | 'status'
+  | 'logs'
+  | 'rollback'
+  | 'prune'
+  | 'doctor'
+  | 'quit';
 
 /** Cancel-aware unwrap: exits cleanly on Ctrl-C. */
 function unwrap<T>(value: T | symbol): T {
@@ -28,19 +37,21 @@ export async function pickAction(): Promise<Action> {
       message: 'What do you want to do?',
       options: [
         { value: 'deploy', label: 'Deploy', hint: 'build-gated rollout to ECS' },
+        { value: 'migrate', label: 'Migrate', hint: 'run Flyway gate only' },
         { value: 'build', label: 'Build', hint: 'build + push images to ECR' },
         { value: 'status', label: 'Status', hint: 'service / tasks / health' },
         { value: 'logs', label: 'Logs', hint: 'recent CloudWatch backend logs' },
         { value: 'doctor', label: 'Doctor', hint: 'preflight checks' },
         { value: 'rollback', label: 'Rollback', hint: 'revert to previous revision' },
+        { value: 'prune', label: 'Prune', hint: 'deregister old task-def revisions' },
         { value: 'quit', label: 'Quit' },
       ],
     }),
   ) as Action;
 }
 
-/** Which images to build. cac/platform/docs are offered but flagged deploy-blocked. */
-export async function pickBuildTargets(): Promise<BackendImage[]> {
+/** Which backend images or local frontend artifacts to build. */
+export async function pickBuildTargets(): Promise<BuildTargetKey[]> {
   const selected = unwrap(
     await p.multiselect({
       message: 'What do you want to build?',
@@ -53,9 +64,8 @@ export async function pickBuildTargets(): Promise<BackendImage[]> {
       ],
       required: true,
     }),
-  ) as (BackendImage | 'cac' | 'platform' | 'docs')[];
-  // Backend targets only for the wired build path; frontends are handled/reported separately.
-  return selected.filter((t): t is BackendImage => t === 'backend' || t === 'flyway');
+  ) as BuildTargetKey[];
+  return selected;
 }
 
 /** Deploy target selection: backend and/or the migration gate. */
@@ -74,9 +84,16 @@ export async function pickDeployPlan(): Promise<{ deployBackend: boolean; runMig
 }
 
 /** Confirm a write action against a live environment. */
-export async function confirmDeploy(envLabel: string): Promise<boolean> {
+export async function confirmDeploy(
+  envLabel: string,
+  plan: { deployBackend: boolean; runMigrate: boolean },
+): Promise<boolean> {
+  const actions = [
+    ...(plan.runMigrate ? ['run Flyway migrations'] : []),
+    ...(plan.deployBackend ? ['roll the backend service'] : []),
+  ].join(' and ');
   const go = await p.confirm({
-    message: `Deploy to ${envLabel} (live)? This builds, migrates, and rolls the service.`,
+    message: `Deploy to ${envLabel} (live)? This will build, ${actions}.`,
     initialValue: false,
   });
   return unwrap(go) as boolean;

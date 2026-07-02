@@ -29,7 +29,7 @@ export async function showStatus(clients: AwsClients, env: EnvConfig): Promise<v
   const lines = [
     `${c.label('service')}   ${svc.status}   ${countGlyph} ${counts} running   ${c.label('rollout')} ${svc.rollout}`,
     `${c.label('taskDef')}   ${shortArn(svc.taskDef)}`,
-    `${c.label('breaker')}   ${svc.circuitBreakerEnabled ? c.ok('enabled') : c.warn('disabled (INFRA-GAP-13)')}`,
+    `${c.label('breaker')}   ${svc.circuitBreakerEnabled ? c.ok('enabled') : c.warn('disabled (INFRA-GAP-14)')}`,
     `${c.label('rds')}       ${rds.status === 'available' ? glyph.ok : glyph.warn} ${rds.status}`,
     ...tasks.map(
       (t) =>

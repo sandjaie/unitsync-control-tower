@@ -26,6 +26,7 @@ import {
   rollService,
   waitServiceStable,
   liveTaskDef,
+  pruneDeployTaskDefinitions,
 } from '../aws/ecs.js';
 import { smoke } from '../aws/health.js';
 import { httpGlyph } from '../ui/theme.js';
@@ -35,6 +36,8 @@ export interface DeployInput {
   /** Immutable digest refs (repo@sha256:…) built by the build step. */
   readonly backendImage: string;
   readonly migrateImage: string;
+  /** Keep the newest N task-def revisions for each deploy family after success. */
+  readonly pruneKeep?: number;
 }
 
 export interface DeployResult {
@@ -45,6 +48,7 @@ export interface DeployResult {
 }
 
 const DIGEST_REF = /@sha256:[0-9a-f]{64}$/;
+const DEFAULT_PRUNE_KEEP = 20;
 
 /**
  * Run the full backend deploy. Returns a structured result; the caller renders
@@ -71,24 +75,8 @@ export async function deployBackend(
 
   // ── 1. Migration gate ──────────────────────────────────────────────────────
   if (input.runMigrate) {
-    const s = p.spinner();
-    s.start('Running Flyway migration (hard gate)');
-    let result;
-    try {
-      result = await runFlywayMigrate(clients, env, input.migrateImage);
-    } catch (e) {
-      s.stop(`Migration errored: ${(e as Error).message}`, 1);
-      return { ok: false, failedStage: 'migrate' };
-    }
-    if (!result.ok) {
-      s.stop(
-        `Migration FAILED (exit ${result.exitCode ?? 'none'}) — rollout aborted. ` +
-          `Check the flyway CloudWatch logs.${result.stoppedReason ? ` [${result.stoppedReason}]` : ''}`,
-        1,
-      );
-      return { ok: false, failedStage: 'migrate' };
-    }
-    s.stop('Migration applied ✔');
+    const migrated = await runMigrationGate(clients, env, input.migrateImage, 'rollout aborted');
+    if (!migrated.ok) return migrated;
   }
 
   // ── 2. Register the new backend revision ────────────────────────────────────
@@ -181,7 +169,68 @@ export async function deployBackend(
     return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef, rolledBackTo: preDeployLive };
   }
 
+  await pruneAfterSuccess(clients, env, input.pruneKeep ?? DEFAULT_PRUNE_KEEP);
   return { ok: true, deployedTaskDef: newTaskDef };
+}
+
+/** Run only the Flyway migration gate, without registering or rolling backend. */
+export async function migrateOnly(
+  clients: AwsClients,
+  env: EnvConfig,
+  migrateImage: string,
+  pruneKeep = DEFAULT_PRUNE_KEEP,
+): Promise<DeployResult> {
+  if (!DIGEST_REF.test(migrateImage)) {
+    throw new Error(`migrateImage is not a digest ref (…@sha256:…): ${migrateImage}`);
+  }
+  const result = await runMigrationGate(clients, env, migrateImage, 'no backend rollout attempted');
+  if (result.ok) {
+    await pruneAfterSuccess(clients, env, pruneKeep);
+  }
+  return result;
+}
+
+async function runMigrationGate(
+  clients: AwsClients,
+  env: EnvConfig,
+  migrateImage: string,
+  failureSuffix: string,
+): Promise<DeployResult> {
+  const s = p.spinner();
+  s.start('Running Flyway migration (hard gate)');
+  let result;
+  try {
+    result = await runFlywayMigrate(clients, env, migrateImage);
+  } catch (e) {
+    s.stop(`Migration errored: ${(e as Error).message}`, 1);
+    return { ok: false, failedStage: 'migrate' };
+  }
+  if (!result.ok) {
+    s.stop(
+      `Migration FAILED (exit ${result.exitCode ?? 'none'}) — ${failureSuffix}. ` +
+        `Check the flyway CloudWatch logs.${result.stoppedReason ? ` [${result.stoppedReason}]` : ''}`,
+      1,
+    );
+    return { ok: false, failedStage: 'migrate' };
+  }
+  s.stop('Migration applied ✔');
+  return { ok: true };
+}
+
+async function pruneAfterSuccess(
+  clients: AwsClients,
+  env: EnvConfig,
+  keep: number,
+): Promise<void> {
+  try {
+    const results = await pruneDeployTaskDefinitions(clients, env, keep);
+    const total = results.reduce((sum, result) => sum + result.deregistered.length, 0);
+    if (total > 0) {
+      p.log.info(`Pruned ${total} stale task-definition revision(s); kept newest ${keep} per family.`);
+    }
+  } catch (e) {
+    p.log.warn(`Deploy succeeded, but task-definition pruning failed: ${(e as Error).message}`);
+  }
 }
 
 /** Trim a task-def ARN to `family:revision` for readable output. */

@@ -4,13 +4,15 @@
  *   images' OPPOSITE build contexts (backend = repo root, flyway = backend/),
  *   the mandatory --platform linux/amd64 (Fargate defaults x86_64; an arm64
  *   image = exec format error at task start), and the GIT_SHA build-arg.
- *   Pushes by tag, then the caller resolves the immutable digest to deploy.
+ *   Captures the pushed immutable digest from buildx metadata for deploy.
  * Consumers: commands/build.ts, commands/deploy.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 
 import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import type { EnvConfig } from '../config/environments.js';
 import type { EcrLogin } from '../aws/ecr.js';
 
@@ -27,7 +29,7 @@ export interface BuildTarget {
 /** Resolve the app repo root: --repo flag > UNITSYNC_REPO env > sensible default. */
 export function repoRoot(override?: string): string {
   const root =
-    override ?? process.env.UNITSYNC_REPO ?? `${process.env.HOME ?? ''}/dev/UnitSync`;
+    override ?? process.env.UNITSYNC_REPO ?? `${process.env.HOME ?? ''}/dev/unitsync`;
   return resolve(root);
 }
 
@@ -72,30 +74,60 @@ export async function dockerLogin(login: EcrLogin, root: string): Promise<void> 
 }
 
 /**
- * Build ONE image for linux/amd64 and push it under `:develop-<shortSha>`.
- * Returns the tag pushed (the caller resolves its digest for the deploy).
+ * Build ONE image for linux/amd64 and push it under a unique `:develop-*` tag.
+ * Returns the tag and immutable digest from buildx's metadata file.
  */
 export async function buildAndPush(
   target: BuildTarget,
   env: EnvConfig,
   root: string,
   gitSha: string,
-): Promise<{ tag: string }> {
+): Promise<{ tag: string; digest: string }> {
   const shortSha = gitSha.slice(0, 7);
-  const tag = `develop-${shortSha}`;
+  const tag = `develop-${shortSha}-${uniqueTagSuffix()}`;
   const ref = `${env.ecr.registry}/${target.repo}:${tag}`;
   const context = target.context === 'repo-root' ? '.' : 'backend';
+  const metaDir = await mkdtemp(join(tmpdir(), 'uct-docker-'));
+  const metadataFile = join(metaDir, `${target.image}.json`);
 
   const args = [
+    'buildx',
     'build',
     '--platform', 'linux/amd64',
     '-f', target.dockerfile,
     '-t', ref,
     '--provenance=false', // single-arch manifest so the digest IS the image
+    '--metadata-file', metadataFile,
     ...(target.image === 'backend' ? ['--build-arg', `GIT_SHA=${gitSha}`] : []),
     '--push',
     context,
   ];
-  await run('docker', args, { cwd: root });
-  return { tag };
+  try {
+    await run('docker', args, { cwd: root });
+    const digest = await readDigest(metadataFile);
+    return { tag, digest };
+  } finally {
+    await rm(metaDir, { recursive: true, force: true });
+  }
+}
+
+function uniqueTagSuffix(): string {
+  const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 17);
+  const nonce = Math.random().toString(16).slice(2, 8);
+  return `${stamp}-${process.pid}-${nonce}`;
+}
+
+async function readDigest(metadataFile: string): Promise<string> {
+  const raw = await readFile(metadataFile, 'utf8');
+  const metadata = JSON.parse(raw) as Record<string, unknown>;
+  const descriptor = metadata['containerimage.descriptor'];
+  const descriptorDigest =
+    descriptor && typeof descriptor === 'object' && 'digest' in descriptor
+      ? (descriptor as { digest?: unknown }).digest
+      : undefined;
+  const digest = metadata['containerimage.digest'] ?? descriptorDigest;
+  if (typeof digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
+    throw new Error(`Docker buildx metadata did not include an image digest: ${metadataFile}`);
+  }
+  return digest;
 }
