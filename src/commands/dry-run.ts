@@ -44,33 +44,77 @@ export async function deployDryRun(
     `would build ${wouldBuild.join(' + ')} → push to ${env.ecr.registry}`,
   ];
 
+  // Blocking conditions set a failure exit code so a CI wrapper can use the
+  // preview as a machine preflight without scraping text.
+  let blocking = false;
+
   if (plan.runMigrate) {
     const scan = await scanCandidateMigrations(clients, env, repoOverride);
-    lines.push(
-      `preflight   scanned ${scan.scannedFiles.length} migration file(s) — ` +
-        (scan.findings.length === 0
-          ? 'no contract SQL'
-          : `${scan.findings.length} CONTRACT finding(s): ${scan.findings
-              .map((f) => `${f.file} (${f.rule})`)
-              .join('; ')}`),
-    );
+    if (scan.findings.length === 0) {
+      lines.push(`preflight   scanned ${scan.scannedFiles.length} migration file(s) — no contract SQL`);
+    } else {
+      blocking = true;
+      lines.push(
+        `preflight   BLOCKING: ${scan.findings.length} CONTRACT finding(s): ${scan.findings
+          .map((f) => `${f.file} (${f.rule})`)
+          .join('; ')}`,
+      );
+    }
   }
 
   try {
     const live = await assertNoRolloutInFlight(clients, env);
     lines.push(`service     settled on ${shortArn(live)} — a deploy would capture it as the revert target`);
   } catch (e) {
-    lines.push(`service     ${(e as Error).message}`);
+    if (plan.deployBackend) {
+      blocking = true;
+      lines.push(`service     BLOCKING — a deploy would refuse: ${(e as Error).message}`);
+    } else {
+      // Parity with reality: migrate-only deliberately has NO in-flight guard
+      // (no UpdateService to arbitrate; Flyway holds its own DB lock).
+      lines.push(
+        `service     (informational — migrate-only does not refuse): ${(e as Error).message}`,
+      );
+    }
   }
 
   if (plan.deployBackend) {
     lines.push(
-      'would then  register new backend revision → roll with circuit breaker → verify settled → smoke → prune',
+      'would then  ' +
+        (plan.runMigrate ? 'run the Flyway hard gate → ' : '') +
+        'register new backend revision → roll with circuit breaker → verify settled → smoke → prune',
     );
   } else {
     lines.push('would then  register fresh flyway revision → RunTask → gate on exit 0');
   }
+  if (blocking) {
+    lines.push('exit 1      blocking condition(s) above — the real run would not proceed');
+    process.exitCode = 1;
+  }
   p.note(lines.join('\n'), `DRY RUN — ${plan.deployBackend ? 'deploy' : 'migrate'} (nothing built or mutated)`);
+}
+
+/** Preview a build: what would be built and pushed where. A real build IS a
+ * push to shared ECR, so the dry run resolves and reports only. */
+export function buildDryRun(
+  env: EnvConfig,
+  repoOverride: string | undefined,
+  targets: readonly string[],
+): void {
+  const root = repoRoot(repoOverride);
+  assertAppRepo(root);
+  const sha = gitSha(root);
+  const all = buildTargets(env);
+  const wanted = targets.filter((t): t is 'backend' | 'flyway' => t === 'backend' || t === 'flyway');
+  const lines = [
+    `repo        ${root}`,
+    `git sha     ${sha}`,
+    ...wanted.map(
+      (t) => `would build ${t} (${all[t].dockerfile}, context ${all[t].context}) → push to ${env.ecr.registry}/${all[t].repo}`,
+    ),
+    ...(wanted.length === 0 ? ['would build (no backend image targets selected)'] : []),
+  ];
+  p.note(lines.join('\n'), 'DRY RUN — build (nothing built or pushed)');
 }
 
 /** Preview a rollback: the live revision and the computed revert target. */
@@ -94,7 +138,7 @@ export async function pruneDryRun(
   const candidates = await pruneCandidates(clients, env, keep);
   const lines = candidates.map((c) => {
     const doomed = c.wouldDeregister.map(shortArn).join(', ') || '(nothing)';
-    return `${c.family}\n  keep ${c.kept.length}: newest ${keep}${c.kept.length > keep ? ' + live revision' : ''}\n  would deregister ${c.wouldDeregister.length}: ${doomed}`;
+    return `${c.family}\n  keep ${c.kept.length} (window: newest ${keep}${c.kept.length > keep ? ' + the live revision' : ''})\n  would deregister ${c.wouldDeregister.length}: ${doomed}`;
   });
   p.note(lines.join('\n'), `DRY RUN — prune (nothing deregistered)`);
 }

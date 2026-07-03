@@ -15,22 +15,26 @@
  * Feature: UnitSync control tower agent guardrails.
  */
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname, relative, resolve, sep } from 'node:path';
 
 const SRC = resolve('src');
 
+// Dirent-based walk: lstat semantics, so symlinks are never followed (no
+// cycles, no walking outside the repo).
 function walk(dir) {
-  return readdirSync(dir).flatMap((name) => {
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) return walk(full);
-    return name.endsWith('.ts') ? [full] : [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) return walk(full);
+    return entry.isFile() && entry.name.endsWith('.ts') ? [full] : [];
   });
 }
 
 const files = walk(SRC);
 
-// importee (src-relative, posix) -> Set of importer src-relative paths
+// importee (src-relative, posix) -> Set of importer src-relative paths.
+// Limitation: only static relative `from '…'` imports count; dynamic import()
+// and bare side-effect imports would be invisible (none exist in src/ today).
 const importers = new Map();
 const IMPORT_RE = /from\s+['"](\.{1,2}\/[^'"]+)['"]/g;
 
@@ -45,9 +49,11 @@ for (const file of files) {
   }
 }
 
-/** The Consumers: header text (may wrap onto continuation lines). */
+/** The Consumers: header text (may wrap onto continuation lines). Capture
+ * ends at the next header field OR the end of the comment, so a header with
+ * Consumers: as its last field is still checked, never silently skipped. */
 function consumersText(text) {
-  const match = text.match(/^ \* Consumers:([\s\S]*?)^ \* [A-Z][a-z]+:/m);
+  const match = text.match(/^ \* Consumers:([\s\S]*?)(?:^ \* [A-Z][a-z]+:|\*\/)/m);
   return match ? match[1].replace(/^ \*/gm, ' ').replace(/\s+/g, ' ').trim() : null;
 }
 
@@ -67,7 +73,9 @@ for (const file of files) {
 
   if (!consumers.includes('(many)')) {
     for (const importer of actual) {
-      if (!consumers.includes(importer)) {
+      // Exact token match — a longer named path must not vouch for a shorter
+      // actual importer (e.g. 'cli/index.ts' must not satisfy 'index.ts').
+      if (!named.includes(importer)) {
         complaints.push(`${key}: Consumers header omits actual importer '${importer}'`);
         failed = true;
       }

@@ -8,15 +8,27 @@ import type { EnvConfig } from '../src/config/environments.js';
  * deserialize cloned data"). Policy: drop every STRING chunk (UI text) and
  * pass Buffers through (the runner's serialized protocol frames), so
  * reporting is unaffected.
- * Files that CAPTURE stdout can still swap the writer temporarily —
- * restoring it restores the filter.
+ * ASSUMPTIONS (validated on node 22, per-file child isolation): protocol
+ * frames arrive as Buffers, UI text as strings; --test-isolation=none would
+ * leak the filter across files. Revisit on a node major upgrade.
+ * A trailing write callback is still invoked for dropped chunks so callers
+ * awaiting write completion never hang. Returns a restore handle; files that
+ * CAPTURE stdout can also swap the writer temporarily — restoring it
+ * restores the filter.
  */
-export function muteStdoutForFile(): void {
+export function muteStdoutForFile(): () => void {
   const real = process.stdout.write.bind(process.stdout);
   process.stdout.write = ((chunk: unknown, ...rest: unknown[]) => {
-    if (typeof chunk === 'string') return true;
+    if (typeof chunk === 'string') {
+      const cb = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined;
+      if (cb) process.nextTick(cb);
+      return true;
+    }
     return real(chunk as never, ...(rest as never[]));
   });
+  return () => {
+    process.stdout.write = real;
+  };
 }
 
 /** A minimal but complete EnvConfig for unit tests — no real resources. */
