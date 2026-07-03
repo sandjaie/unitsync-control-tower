@@ -28,6 +28,9 @@ jobs:
       - run: npm ci
       - run: npm run verify
       # Server-side backstop for the local secret-scan hook (which a
-      # --no-verify commit or unhooked clone bypasses).
+      # --no-verify commit or unhooked clone bypasses). pipefail so a failing
+      # `git ls-files` cannot degrade this into a silent zero-file scan.
       - name: scan tracked files for credential literals
-        run: git ls-files -z | xargs -0 node scripts/pre-commit/scan-secrets.mjs
+        run: |
+          set -o pipefail
+          git ls-files -z | xargs -0 node scripts/pre-commit/scan-secrets.mjs

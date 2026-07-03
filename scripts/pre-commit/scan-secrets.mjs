@@ -53,10 +53,10 @@ const patterns = [
   },
   {
     // KEY_PASSWORD/SECRET/TOKEN = <long literal> (any key casing; trailing
-    // comments allowed). Placeholders like <value>, ${VAR}, 'changeme' stay
-    // under the length/charset bar.
+    // commas and #, ;, // comments allowed). Placeholders like <value>,
+    // ${VAR}, 'changeme' stay under the length/charset bar.
     name: 'password/secret/token assignment',
-    regex: /\b[A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN)\s*[=:]\s*["']?[A-Za-z0-9+/=_-]{16,}["']?\s*(?:[#;].*)?$/i,
+    regex: /\b[A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN)\s*[=:]\s*["']?[A-Za-z0-9+/=_-]{16,}["']?\s*,?\s*(?:(?:[#;]|\/\/).*)?$/i,
   },
 ];
 

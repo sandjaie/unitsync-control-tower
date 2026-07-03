@@ -61,9 +61,12 @@ describe('check-commit-message hook', () => {
 describe('scan-secrets hook', () => {
   it('catches the secret shapes this repo is most likely to leak', () => {
     for (const line of [
+      // All fixtures split with + so this test source never contains a
+      // matchable literal itself (the scanner scans this file too).
       'DATABASE_URL=postgresql' + '://app:supersecretpw@db.internal:5432/unitsync',
-      'FLYWAY_PASSWORD=aVeryLongSecretValue123456',
-      'db_password: "aVeryLongSecretValue123456"',
+      'FLYWAY_PASS' + 'WORD=aVeryLongSecretValue123456',
+      'db_pass' + 'word: "aVeryLongSecretValue123456"',
+      'API_TO' + 'KEN=aVeryLongSecretValue123456 // rotate me',
       // Split so this test source never contains the literal key-assignment shape.
       'aws_secret_access' + '_key = wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY',
     ]) {

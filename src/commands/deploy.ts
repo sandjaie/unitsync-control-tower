@@ -8,11 +8,16 @@
  *     2. Register a new backend task-def revision at the built digest (preserving
  *        the infra-owned shape via the typed SDK — no jq field-stripping).
  *     3. Roll the service with the deployment circuit breaker (ALB /healthz
- *        auto-rollback).
- *     4. Detect a circuit-breaker rollback (live task-def != the one we deployed).
+ *        auto-rollback); an UpdateService failure is its own stage ('roll').
+ *     4. Detect a circuit-breaker rollback (live task-def != the one we
+ *        deployed); a failed verification read fails closed ('post-roll-verify'),
+ *        and an unconverged rollout must verifiably SETTLE on the new revision
+ *        or fail ('rollout-timeout') — never smoke-green a still-rolling service.
  *     5. Post-deploy smoke /healthz + /readyz — and on smoke FAILURE actively
  *        re-point the service to the previous revision (the breaker only reacts
  *        to /healthz, so a broken /readyz needs an explicit revert).
+ *     6. Prune stale task-def revisions after success (never the live revision).
+ *   The full failure-mode table lives in docs/deploy-sequence.md.
  * Consumers: the deploy wizard + the (future) CI wrapper.
  * Feature: UnitSync deploy control tower — deploy orchestration.
  */
@@ -45,11 +50,24 @@ export interface DeployInput {
   readonly pruneKeep?: number;
 }
 
+/**
+ * Closed vocabulary of failure stages. Adding a stage here MUST come with a
+ * row in docs/deploy-sequence.md's failure table — the union exists so a new
+ * stage is a visible, reviewable edit instead of a stray string.
+ */
+export type DeployFailedStage =
+  | 'migrate'
+  | 'roll'
+  | 'circuit-breaker-rollback'
+  | 'post-roll-verify'
+  | 'rollout-timeout'
+  | 'smoke';
+
 export interface DeployResult {
   readonly ok: boolean;
   readonly deployedTaskDef?: string;
   readonly rolledBackTo?: string;
-  readonly failedStage?: string;
+  readonly failedStage?: DeployFailedStage;
 }
 
 /**
@@ -176,7 +194,7 @@ export async function deployBackend(
       `Could not verify the post-roll service state: ${(e as Error).message}. ` +
         `Check the service with 'uct status' NOW.`,
     );
-    if (migrationApplied) logForwardOnlyNotice(newTaskDef);
+    if (migrationApplied) logForwardOnlyNotice(newTaskDef, false);
     return { ok: false, failedStage: 'post-roll-verify', deployedTaskDef: newTaskDef };
   }
   if (live !== newTaskDef) {
@@ -216,7 +234,7 @@ export async function deployBackend(
           `The service still has unsettled deployments — NOT declaring success. ` +
           `Watch it with 'uct status'; the circuit breaker may still roll back.`,
       );
-      if (migrationApplied) logForwardOnlyNotice(newTaskDef);
+      if (migrationApplied) logForwardOnlyNotice(newTaskDef, false);
       return { ok: false, failedStage: 'rollout-timeout', deployedTaskDef: newTaskDef };
     }
   }
@@ -268,10 +286,14 @@ export async function deployBackend(
   return { ok: true, deployedTaskDef: newTaskDef };
 }
 
-function logForwardOnlyNotice(appRevision: string): void {
+function logForwardOnlyNotice(appRevision: string, revisionVerified = true): void {
   p.note(
     [
-      `DB migration already succeeded; the app is on ${shortArn(appRevision)}.`,
+      revisionVerified
+        ? `DB migration already succeeded; the app is on ${shortArn(appRevision)}.`
+        : `DB migration already succeeded; the service was last pointed at ` +
+          `${shortArn(appRevision)}, but its live state could NOT be verified — ` +
+          `check 'uct status' NOW.`,
       'The DB is forward-only and is NOT rolled back by UCT.',
       'The previous backend must remain schema-compatible with the migrated DB.',
       'If schema compatibility is broken, roll FORWARD with a fix. Do not attempt a DB rollback.',

@@ -202,6 +202,57 @@ describe('deployBackend gate table', () => {
     assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), false);
   });
 
+  it('fails closed as post-roll-verify when the verification read itself fails', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD), // pre-deploy capture
+        settled(NEW), // rollout converges
+        () => {
+          throw new Error('DescribeServices throttled');
+        }, // post-roll live read fails
+      ],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeGreen },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'post-roll-verify');
+    assert.equal(result.deployedTaskDef, NEW);
+    // No smoke, no prune, no further mutation after the failed verification.
+    assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), false);
+    assert.equal(calls.filter((c) => c.name === 'UpdateServiceCommand').length, 1);
+  });
+
+  it('fails as rollout-timeout when the settled-state check itself throws', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD), // pre-deploy capture
+        rollingBoth(NEW, OLD), // watcher: never converges (maxWaitSeconds 0)
+        liveOn(NEW), // stage-4 live read succeeds
+        () => {
+          throw new Error('DescribeServices throttled');
+        }, // rolloutSettledOn read fails → must fail CLOSED
+      ],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: { intervalMs: 1, maxWaitSeconds: 0 }, smokeFn: smokeGreen },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'rollout-timeout');
+  });
+
   it('reverts to the CAPTURED pre-deploy revision on smoke failure and verifies it', async () => {
     const { clients, calls } = fakeClients({
       DescribeServicesCommand: [

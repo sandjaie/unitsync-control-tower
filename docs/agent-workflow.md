@@ -60,9 +60,9 @@ Before editing:
 type(scope): summary
 ```
 
-Allowed common types:
+Allowed common types (enforced by the commit-msg hook):
 
-- `feature`
+- `feature` (alias `feat` accepted)
 - `fix`
 - `chore`
 - `docs`

@@ -23,7 +23,21 @@ describe('makeClients profile pinning (fromIni fails closed)', () => {
       const clients = makeClients({ ...env, profile: 'uct-nonexistent-profile-for-tests' });
       await assert.rejects(
         assertAccount(clients, { ...env, profile: 'uct-nonexistent-profile-for-tests' }),
-        /Could not resolve credentials for profile 'uct-nonexistent-profile-for-tests'/,
+        (e: Error) => {
+          // The wrapper prefix alone would also match a network/STS failure;
+          // require the CAUSE to be the local profile-resolution error so a
+          // regression to the default provider chain (which would fail later,
+          // on the planted fake creds) cannot satisfy this test.
+          const cause = e.cause;
+          return (
+            /Could not resolve credentials for profile 'uct-nonexistent-profile-for-tests'/.test(
+              e.message,
+            ) &&
+            cause instanceof Error &&
+            cause.name === 'CredentialsProviderError' &&
+            /using profile: \[uct-nonexistent-profile-for-tests\]/.test(cause.message)
+          );
+        },
       );
     } finally {
       for (const [key, value] of Object.entries(saved)) {

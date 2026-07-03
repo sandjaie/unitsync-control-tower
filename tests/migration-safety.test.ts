@@ -110,6 +110,14 @@ describe('splitSqlStatements', () => {
     assert.equal(statements.length, 2);
   });
 
+  it('recognizes dollar-quote tags containing digits ($q1$)', () => {
+    const statements = splitSqlStatements(
+      'CREATE FUNCTION g() RETURNS void AS $q1$ SELECT 1; SELECT 2; $q1$ LANGUAGE sql;\nSELECT 3',
+    );
+    assert.equal(statements.length, 2);
+    assert.match(statements[0] ?? '', /SELECT 1; SELECT 2;/);
+  });
+
   it('keeps a destructive statement attached to its trigger keywords', () => {
     // A `;` inside a preceding dollar-quoted body must not fragment the DROP
     // away from its TABLE keyword.
