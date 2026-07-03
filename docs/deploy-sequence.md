@@ -5,6 +5,8 @@ Companion to [`README.md`](./README.md). This is the one path that **mutates liv
 ## Preconditions (enforced in code)
 
 - **Account guard** — `assertAccount()` runs in `index.ts main()` before every AWS-backed action. A profile resolving to the wrong account aborts before any mutation. Production is unreachable (`resolveEnv('production')` throws). Help and explicit frontend-only local builds do not require AWS login.
+- **Single-actor guard (UCT-11)** — `deployBackend` refuses to start while the service already has more than one deployment (a rollout in flight): two interleaved rolls would make breaker-rollback arbitration unanswerable. `uct rollback` deliberately bypasses this guard as the operator escape hatch.
+- **Audit trail (UCT-5)** — every deploy/migrate/rollback/prune run appends one JSON line (timestamp, env, action, images, pre-deploy revision, deployed/rolled-back revisions, outcome, failed stage) to `~/.uct/audit.log` (`UCT_AUDIT_DIR` overrides); `--ci` also emits it on stdout for the wrapper to capture. Audit writes never fail an operation.
 - **Confirm gate** — write commands prompt by default before building/migrating/rolling (Flyway migrate is forward-only/irreversible). `--yes`/`--ci` bypasses prompts for automation.
 - **Migration safety preflight** — before Flyway runs, `uct` scans candidate app-repo migration SQL for contract statements that violate UnitSync's additive-only policy. A finding requires interactive confirmation or the explicit `--allow-contract-migrations` override; CI is blocked without that override.
 - **Digest refs** — `deployBackend` asserts both image refs match `…@sha256:<64 hex>` before mutating (M4). Deploys are by immutable digest, never a mutable tag.

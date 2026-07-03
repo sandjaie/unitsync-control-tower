@@ -7,6 +7,7 @@ import {
   rolloutSettledOn,
   registerRevisionWithImage,
   pruneDeployTaskDefinitions,
+  assertNoRolloutInFlight,
 } from '../src/aws/ecs.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
@@ -380,6 +381,20 @@ describe('pruneDeployTaskDefinitions (live-revision protection)', () => {
     assert.equal(deregistered.length > 0, true); // other stale revisions still pruned
     const backend = results.find((r) => r.family === env.ecs.backendTaskFamily);
     assert.equal(backend?.kept.includes(liveOld), true);
+  });
+});
+
+describe('assertNoRolloutInFlight', () => {
+  it('passes on a settled service (single deployment)', async () => {
+    const { clients } = fakeClients({ DescribeServicesCommand: settled(NEW) });
+    await assert.doesNotReject(assertNoRolloutInFlight(clients, env));
+  });
+
+  it('refuses while more than one deployment exists', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: rolling(NEW, [{ td: NEW }, { td: OLD }]),
+    });
+    await assert.rejects(assertNoRolloutInFlight(clients, env), /already in flight/);
   });
 });
 

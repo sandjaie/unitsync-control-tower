@@ -119,6 +119,25 @@ describe('deployBackend gate table', () => {
     assert.equal(calls.length, 0);
   });
 
+  it('refuses to start while another rollout is in flight (UCT-11)', async () => {
+    const { clients, calls } = fakeClients({
+      // First snapshot: two deployments — a rollout is converging.
+      DescribeServicesCommand: rollingBoth(NEW, OLD),
+    });
+    await assert.rejects(
+      deployBackend(clients, env, {
+        runMigrate: true,
+        backendImage: BACKEND_IMG,
+        migrateImage: FLYWAY_IMG,
+      }),
+      /already in flight/,
+    );
+    // Nothing was registered, run, or rolled.
+    for (const forbidden of ['RegisterTaskDefinitionCommand', 'RunTaskCommand', 'UpdateServiceCommand']) {
+      assert.equal(calls.some((c) => c.name === forbidden), false, forbidden);
+    }
+  });
+
   it('aborts the rollout when the migration gate fails', async () => {
     const { clients, calls } = fakeClients({
       DescribeServicesCommand: liveOn(OLD),
@@ -135,7 +154,7 @@ describe('deployBackend gate table', () => {
       backendImage: BACKEND_IMG,
       migrateImage: FLYWAY_IMG,
     });
-    assert.deepEqual(result, { ok: false, failedStage: 'migrate' });
+    assert.deepEqual(result, { ok: false, failedStage: 'migrate', preDeployLive: OLD });
     // The backend service must never have been rolled.
     assert.equal(calls.some((c) => c.name === 'UpdateServiceCommand'), false);
   });
@@ -161,6 +180,7 @@ describe('deployBackend gate table', () => {
   it('detects a circuit-breaker rollback when the service settles elsewhere', async () => {
     const { clients } = fakeClients({
       DescribeServicesCommand: [
+        liveOn(OLD), // in-flight-rollout guard (no deployments => clear)
         liveOn(OLD), // pre-deploy capture
         rollingBoth(NEW, OLD), // watcher sees the new deployment...
         settled(OLD), // ...then the breaker reverts to OLD
@@ -185,7 +205,7 @@ describe('deployBackend gate table', () => {
     const { clients, calls } = fakeClients({
       // The service NEVER settles: the desired task-def is NEW (UpdateService
       // took effect) but old tasks are still serving.
-      DescribeServicesCommand: [liveOn(OLD), rollingBoth(NEW, OLD)],
+      DescribeServicesCommand: [liveOn(OLD), liveOn(OLD), rollingBoth(NEW, OLD)],
       ...registerHandlers(NEW),
       UpdateServiceCommand: {},
       ...quietLogs,
@@ -205,6 +225,7 @@ describe('deployBackend gate table', () => {
   it('fails closed as post-roll-verify when the verification read itself fails', async () => {
     const { clients, calls } = fakeClients({
       DescribeServicesCommand: [
+        liveOn(OLD), // in-flight-rollout guard
         liveOn(OLD), // pre-deploy capture
         settled(NEW), // rollout converges
         () => {
@@ -232,6 +253,7 @@ describe('deployBackend gate table', () => {
   it('fails as rollout-timeout when the settled-state check itself throws', async () => {
     const { clients } = fakeClients({
       DescribeServicesCommand: [
+        liveOn(OLD), // in-flight-rollout guard
         liveOn(OLD), // pre-deploy capture
         rollingBoth(NEW, OLD), // watcher: never converges (maxWaitSeconds 0)
         liveOn(NEW), // stage-4 live read succeeds
@@ -256,6 +278,7 @@ describe('deployBackend gate table', () => {
   it('reverts to the CAPTURED pre-deploy revision on smoke failure and verifies it', async () => {
     const { clients, calls } = fakeClients({
       DescribeServicesCommand: [
+        liveOn(OLD), // in-flight-rollout guard
         liveOn(OLD), // pre-deploy capture
         settled(NEW), // rollout converges
         liveOn(NEW), // post-roll live check
@@ -283,7 +306,7 @@ describe('deployBackend gate table', () => {
 
   it('does not attempt a revert when there is no distinct prior revision', async () => {
     const { clients, calls } = fakeClients({
-      DescribeServicesCommand: [liveOn(OLD), settled(OLD), liveOn(OLD)],
+      DescribeServicesCommand: [liveOn(OLD), liveOn(OLD), settled(OLD), liveOn(OLD)],
       ...registerHandlers(OLD), // register returns the SAME revision that is live
       UpdateServiceCommand: {},
       ...quietLogs,
@@ -302,7 +325,7 @@ describe('deployBackend gate table', () => {
 
   it('succeeds end-to-end and prunes only after smoke green', async () => {
     const { clients, calls } = fakeClients({
-      DescribeServicesCommand: [liveOn(OLD), settled(NEW), liveOn(NEW)],
+      DescribeServicesCommand: [liveOn(OLD), liveOn(OLD), settled(NEW), liveOn(NEW)],
       ...registerHandlers(NEW),
       UpdateServiceCommand: {},
       ListTaskDefinitionsCommand: { taskDefinitionArns: [NEW, OLD] },
@@ -314,7 +337,7 @@ describe('deployBackend gate table', () => {
       { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG, pruneKeep: 2 },
       { rollWait: fastWait, smokeFn: smokeGreen },
     );
-    assert.deepEqual(result, { ok: true, deployedTaskDef: NEW });
+    assert.deepEqual(result, { ok: true, deployedTaskDef: NEW, preDeployLive: OLD });
     assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), true);
   });
 });

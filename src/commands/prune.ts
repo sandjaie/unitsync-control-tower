@@ -10,6 +10,7 @@ import * as p from '@clack/prompts';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
 import { pruneDeployTaskDefinitions } from '../aws/ecs.js';
+import { recordAudit } from '../audit.js';
 
 /** Deregister old ACTIVE task-def revisions after a confirmation gate. */
 export async function pruneTaskDefinitions(
@@ -40,8 +41,24 @@ export async function pruneTaskDefinitions(
     results = await pruneDeployTaskDefinitions(clients, env, keep);
   } catch (e) {
     s.stop(`Prune failed: ${(e as Error).message}`, 1);
+    recordAudit({
+      timestamp: new Date().toISOString(),
+      env: env.key,
+      action: 'prune',
+      ok: false,
+      detail: `keep ${keep}; failed: ${(e as Error).message}`,
+    });
     throw e;
   }
   const total = results.reduce((sum, result) => sum + result.deregistered.length, 0);
+  recordAudit({
+    timestamp: new Date().toISOString(),
+    env: env.key,
+    action: 'prune',
+    ok: true,
+    detail: `keep ${keep}; deregistered ${total} (${results
+      .map((r) => `${r.family}:${r.deregistered.length}`)
+      .join(', ')})`,
+  });
   s.stop(`Pruned ${total} stale revision(s); kept newest ${keep} per family ✔`);
 }

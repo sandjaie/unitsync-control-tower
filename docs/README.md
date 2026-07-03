@@ -36,6 +36,7 @@ The heart of the tool. Every gate here came from an **adversarial review** — t
 ```
 src/
 ├── index.ts              entry — account guard, interactive/command dispatch
+├── audit.ts              JSON-line audit trail for every mutating run (~/.uct/audit.log)
 ├── cli/
 │   └── args.ts           argv parsing (flags, targets, validation) — no side effects
 ├── config/
@@ -90,7 +91,7 @@ npm run dev -- doctor --env staging              # tsx, no build
 
 ## 7. Known gaps
 
-See [`GAP-REGISTER.md`](GAP-REGISTER.md): UCT-1 through UCT-4 are closed; UCT-5 through UCT-11 are open (audit trail, dry-run, versioning, JSON output, branch protection, header enforcement, deploy lock). Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
+See [`GAP-REGISTER.md`](GAP-REGISTER.md): UCT-1..5 and UCT-11 are closed; UCT-9 (branch protection) is explicitly waived by the operator; UCT-6/7/8/10 are open (dry-run, versioning, JSON output, header enforcement). Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
 
 ## 8. Related docs (across the three repos)
 

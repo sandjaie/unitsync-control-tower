@@ -20,6 +20,7 @@ import {
 } from './commands/build.js';
 import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
 import { repoRoot } from './build/docker.js';
+import { configureAudit, recordAudit } from './audit.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
 import { runDoctor } from './commands/doctor.js';
@@ -37,6 +38,7 @@ async function main(): Promise<void> {
 
   const { action, env: envKey, repo } = opts;
   const env = resolveEnv(envKey); // throws clearly for prod / unknown
+  configureAudit({ echo: opts.ci }); // CI wrapper captures audit JSON on stdout
 
   const clients = makeClients(env);
   if (requiresAccount(action, opts)) {
@@ -158,6 +160,17 @@ async function runAction(
             pruneKeep,
           })
         : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep);
+      recordAudit({
+        timestamp: new Date().toISOString(),
+        env: env.key,
+        action: plan.deployBackend ? 'deploy' : 'migrate',
+        ok: result.ok,
+        ...(result.failedStage ? { failedStage: result.failedStage } : {}),
+        images: [backendRef, migrateRef].filter((ref): ref is string => Boolean(ref)),
+        ...(result.preDeployLive ? { preDeployLive: result.preDeployLive } : {}),
+        ...(result.deployedTaskDef ? { deployedTaskDef: result.deployedTaskDef } : {}),
+        ...(result.rolledBackTo ? { rolledBackTo: result.rolledBackTo } : {}),
+      });
       renderDeployResult(result, plan.deployBackend);
       break;
     }
