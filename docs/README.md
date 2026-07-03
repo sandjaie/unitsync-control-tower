@@ -21,6 +21,7 @@ This is part of **UnitSync Epic 62 — the DigitalOcean → AWS migration**, Pha
 
 The heart of the tool. Every gate here came from an **adversarial review** — they are not decorative:
 
+0. **Single-actor guard.** `uct deploy` refuses to start while another rollout is in flight on the service (UCT-11); every run — including refused/thrown ones — lands in the local audit log (UCT-5).
 1. **Migration safety preflight.** Before anything is built, scan candidate app-repo migration SQL (including uncommitted working-tree changes — the build bakes the working tree) for UnitSync additive-only policy violations (`DROP`, `RENAME`, contract `NOT NULL`, enum removal). A finding requires confirmation or explicit `--allow-contract-migrations`; CI fails closed without it. Failing before the build means a blocked deploy costs seconds, not a full image build.
 2. **Build** both images to ECR by immutable digest. Backend (`backend/Dockerfile`, **repo-root** context) and Flyway (`backend/flyway.Dockerfile`, **`backend/`** context — the two contexts are OPPOSITE). Both use `docker buildx build --platform linux/amd64 --metadata-file` so the deploy ref comes from the digest just pushed, not a tag re-lookup.
 3. **Flyway migrate — HARD GATE.** RunTask *cannot* override a container image (only command/env/cpu/memory), so the tool **registers a fresh migrate task-def revision at the new digest first**, then runs it with `FLYWAY_URL`(JDBC)/`FLYWAY_USER` env overrides (`FLYWAY_PASSWORD` is a task-def secret). **Rollout proceeds only on exit 0**; a null/never-started exit is a failure; a timeout returns a clean gate-failure (not a throw).
@@ -36,6 +37,7 @@ The heart of the tool. Every gate here came from an **adversarial review** — t
 ```
 src/
 ├── index.ts              entry — account guard, interactive/command dispatch
+├── audit.ts              JSON-line audit trail for every mutating run (~/.uct/audit.log)
 ├── cli/
 │   └── args.ts           argv parsing (flags, targets, validation) — no side effects
 ├── config/
@@ -90,7 +92,7 @@ npm run dev -- doctor --env staging              # tsx, no build
 
 ## 7. Known gaps
 
-See [`GAP-REGISTER.md`](GAP-REGISTER.md): UCT-1 through UCT-4 are closed; UCT-5 through UCT-11 are open (audit trail, dry-run, versioning, JSON output, branch protection, header enforcement, deploy lock). Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
+See [`GAP-REGISTER.md`](GAP-REGISTER.md): UCT-1..5 and UCT-11 are closed; UCT-9 (branch protection) is explicitly waived by the operator; UCT-6/7/8/10 are open (dry-run, versioning, JSON output, header enforcement). Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
 
 ## 8. Related docs (across the three repos)
 

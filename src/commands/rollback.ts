@@ -17,6 +17,7 @@ import {
   waitServiceStable,
 } from '../aws/ecs.js';
 import { shortArn } from '../ui/format.js';
+import { recordAudit } from '../audit.js';
 
 /** Roll the service back one revision, with a confirm gate unless assumeYes. */
 export async function rollbackBackend(
@@ -53,6 +54,14 @@ export async function rollbackBackend(
   } catch {
     verified = false;
   }
+  recordAudit({
+    env: env.key,
+    action: 'rollback',
+    ok: verified,
+    preDeployLive: live,
+    rolledBackTo: prev,
+    detail: verified ? 'revert verified' : 'revert did NOT verify',
+  });
   if (verified) {
     s.stop(`Rolled back to ${shortArn(prev)} ✔`);
   } else {

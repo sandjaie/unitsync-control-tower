@@ -41,6 +41,8 @@ export interface BuiltImage {
 export interface BuildResult {
   readonly images: BuiltImage[];
   readonly frontends: FrontendBuildResult[];
+  /** App-repo commit the backend images were built from (audit trail). */
+  readonly gitSha?: string;
 }
 
 /** Resolve the current git SHA of the app repo (full 40-char). */
@@ -50,13 +52,14 @@ export function gitSha(root: string): string {
   return out;
 }
 
-/** Build + push the backend/flyway targets that were selected; return refs. */
+/** Build + push the backend/flyway targets that were selected; return refs
+ * plus the exact SHA the images were built from (audit trail). */
 export async function buildBackendImages(
   clients: AwsClients,
   env: EnvConfig,
   targets: BackendImage[],
   repoOverride?: string,
-): Promise<BuiltImage[]> {
+): Promise<{ images: BuiltImage[]; gitSha: string }> {
   const root = repoRoot(repoOverride);
   assertAppRepo(root); // fail before building if this isn't the app repo
   const sha = gitSha(root);
@@ -90,7 +93,7 @@ export async function buildBackendImages(
     built.push({ target: key, tag, digest, ref });
     s.stop(`${key} pushed ${tag} (${digest.slice(0, 19)}…) ✔`);
   }
-  return built;
+  return { images: built, gitSha: sha };
 }
 
 /** Build backend images and/or local frontend artifacts for a selected target set. */
@@ -105,10 +108,14 @@ export async function buildTargetsForSelection(
     t === 'cac' || t === 'platform' || t === 'docs',
   );
 
-  const images =
+  // The SHA comes from the SAME resolution the images were tagged/built with —
+  // never re-derived, so the audit record cannot drift from the artifacts.
+  const backendBuild =
     backendTargets.length > 0
       ? await buildBackendImages(clients, env, backendTargets, repoOverride)
-      : [];
+      : undefined;
+  const images = backendBuild?.images ?? [];
+  const sha = backendBuild?.gitSha;
 
   const root = repoRoot(repoOverride);
   const frontends: FrontendBuildResult[] = [];
@@ -125,7 +132,7 @@ export async function buildTargetsForSelection(
     }
   }
 
-  return { images, frontends };
+  return { images, frontends, ...(sha ? { gitSha: sha } : {}) };
 }
 
 /** Frontend build is local Vite/Docusaurus; DEPLOY is infra-gated — report it. */

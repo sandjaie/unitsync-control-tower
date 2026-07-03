@@ -51,8 +51,18 @@ uct <action> --env staging --repo /path/to/unitsync
 
 `--repo` (or `UNITSYNC_REPO`) points at the app repo for docker and frontend builds; defaults to `~/dev/unitsync`.
 
+Every deploy/migrate/rollback/prune run that reaches its mutation phase —
+including ones that end in a thrown refusal there — appends a JSON audit line
+to `~/.uct/audit.log` (`UCT_AUDIT_DIR` overrides); `--ci` also prints it to
+stdout. Runs cancelled before mutating (confirm gate, preflight block, build
+failure, flag validation) append nothing. (`uct build` pushes are not audited;
+the pushed ECR tags are their record.)
+
 ## Deploy sequence (the safety gates)
 
+0. **Single-actor guard.** Refuses to start while another rollout is already
+   in flight on the service (more than one deployment, or a sole deployment
+   still converging).
 1. **Migration safety preflight.** Before anything is built, scans candidate
    migration SQL (including uncommitted working-tree changes) for contract/
    destructive statements (`DROP`, `RENAME`, `SET NOT NULL`, etc.) and requires

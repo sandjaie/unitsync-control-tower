@@ -31,7 +31,28 @@ const smokeRed: typeof smoke = () =>
 const fastWait: DeployDeps['rollWait'] = { intervalMs: 1, maxWaitSeconds: 5 };
 
 function liveOn(taskDef: string) {
-  return { services: [{ taskDefinition: taskDef }] };
+  // Shaped like a real settled DescribeServices response: one COMPLETED
+  // PRIMARY deployment (the in-flight guard reads deployments too).
+  return {
+    services: [
+      {
+        taskDefinition: taskDef,
+        desiredCount: 2,
+        runningCount: 2,
+        pendingCount: 0,
+        deployments: [
+          {
+            status: 'PRIMARY',
+            rolloutState: 'COMPLETED',
+            taskDefinition: taskDef,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+          },
+        ],
+      },
+    ],
+  };
 }
 
 function settled(taskDef: string) {
@@ -119,6 +140,25 @@ describe('deployBackend gate table', () => {
     assert.equal(calls.length, 0);
   });
 
+  it('refuses to start while another rollout is in flight (UCT-11)', async () => {
+    const { clients, calls } = fakeClients({
+      // First snapshot: two deployments — a rollout is converging.
+      DescribeServicesCommand: rollingBoth(NEW, OLD),
+    });
+    await assert.rejects(
+      deployBackend(clients, env, {
+        runMigrate: true,
+        backendImage: BACKEND_IMG,
+        migrateImage: FLYWAY_IMG,
+      }),
+      /already in flight/,
+    );
+    // Nothing was registered, run, or rolled.
+    for (const forbidden of ['RegisterTaskDefinitionCommand', 'RunTaskCommand', 'UpdateServiceCommand']) {
+      assert.equal(calls.some((c) => c.name === forbidden), false, forbidden);
+    }
+  });
+
   it('aborts the rollout when the migration gate fails', async () => {
     const { clients, calls } = fakeClients({
       DescribeServicesCommand: liveOn(OLD),
@@ -135,7 +175,7 @@ describe('deployBackend gate table', () => {
       backendImage: BACKEND_IMG,
       migrateImage: FLYWAY_IMG,
     });
-    assert.deepEqual(result, { ok: false, failedStage: 'migrate' });
+    assert.deepEqual(result, { ok: false, failedStage: 'migrate', preDeployLive: OLD });
     // The backend service must never have been rolled.
     assert.equal(calls.some((c) => c.name === 'UpdateServiceCommand'), false);
   });
@@ -156,12 +196,13 @@ describe('deployBackend gate table', () => {
     assert.equal(result.ok, false);
     assert.equal(result.failedStage, 'roll');
     assert.equal(result.rolledBackTo, undefined);
+    assert.equal(result.preDeployLive, OLD);
   });
 
   it('detects a circuit-breaker rollback when the service settles elsewhere', async () => {
     const { clients } = fakeClients({
       DescribeServicesCommand: [
-        liveOn(OLD), // pre-deploy capture
+        liveOn(OLD), // in-flight guard + pre-deploy capture (one snapshot)
         rollingBoth(NEW, OLD), // watcher sees the new deployment...
         settled(OLD), // ...then the breaker reverts to OLD
         liveOn(OLD), // post-roll live check
@@ -179,6 +220,7 @@ describe('deployBackend gate table', () => {
     assert.equal(result.ok, false);
     assert.equal(result.failedStage, 'circuit-breaker-rollback');
     assert.equal(result.rolledBackTo, OLD);
+    assert.equal(result.preDeployLive, OLD);
   });
 
   it('fails as rollout-timeout instead of smoke-greening an unconverged service', async () => {
@@ -198,6 +240,7 @@ describe('deployBackend gate table', () => {
     );
     assert.equal(result.ok, false);
     assert.equal(result.failedStage, 'rollout-timeout');
+    assert.equal(result.preDeployLive, OLD);
     // Neither the smoke probe nor pruning may have run.
     assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), false);
   });
@@ -205,7 +248,7 @@ describe('deployBackend gate table', () => {
   it('fails closed as post-roll-verify when the verification read itself fails', async () => {
     const { clients, calls } = fakeClients({
       DescribeServicesCommand: [
-        liveOn(OLD), // pre-deploy capture
+        liveOn(OLD), // in-flight guard + pre-deploy capture (one snapshot)
         settled(NEW), // rollout converges
         () => {
           throw new Error('DescribeServices throttled');
@@ -224,6 +267,7 @@ describe('deployBackend gate table', () => {
     assert.equal(result.ok, false);
     assert.equal(result.failedStage, 'post-roll-verify');
     assert.equal(result.deployedTaskDef, NEW);
+    assert.equal(result.preDeployLive, OLD);
     // No smoke, no prune, no further mutation after the failed verification.
     assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), false);
     assert.equal(calls.filter((c) => c.name === 'UpdateServiceCommand').length, 1);
@@ -232,7 +276,7 @@ describe('deployBackend gate table', () => {
   it('fails as rollout-timeout when the settled-state check itself throws', async () => {
     const { clients } = fakeClients({
       DescribeServicesCommand: [
-        liveOn(OLD), // pre-deploy capture
+        liveOn(OLD), // in-flight guard + pre-deploy capture (one snapshot)
         rollingBoth(NEW, OLD), // watcher: never converges (maxWaitSeconds 0)
         liveOn(NEW), // stage-4 live read succeeds
         () => {
@@ -251,12 +295,13 @@ describe('deployBackend gate table', () => {
     );
     assert.equal(result.ok, false);
     assert.equal(result.failedStage, 'rollout-timeout');
+    assert.equal(result.preDeployLive, OLD);
   });
 
   it('reverts to the CAPTURED pre-deploy revision on smoke failure and verifies it', async () => {
     const { clients, calls } = fakeClients({
       DescribeServicesCommand: [
-        liveOn(OLD), // pre-deploy capture
+        liveOn(OLD), // in-flight guard + pre-deploy capture (one snapshot)
         settled(NEW), // rollout converges
         liveOn(NEW), // post-roll live check
         settled(OLD), // revert watcher
@@ -275,6 +320,7 @@ describe('deployBackend gate table', () => {
     assert.equal(result.ok, false);
     assert.equal(result.failedStage, 'smoke');
     assert.equal(result.rolledBackTo, OLD);
+    assert.equal(result.preDeployLive, OLD);
     // Exactly two rolls: the deploy and the revert — and the revert targeted OLD.
     const rolls = calls.filter((c) => c.name === 'UpdateServiceCommand');
     assert.equal(rolls.length, 2);
@@ -297,6 +343,7 @@ describe('deployBackend gate table', () => {
     assert.equal(result.ok, false);
     assert.equal(result.failedStage, 'smoke');
     assert.equal(result.rolledBackTo, undefined);
+    assert.equal(result.preDeployLive, OLD);
     assert.equal(calls.filter((c) => c.name === 'UpdateServiceCommand').length, 1);
   });
 
@@ -314,7 +361,7 @@ describe('deployBackend gate table', () => {
       { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG, pruneKeep: 2 },
       { rollWait: fastWait, smokeFn: smokeGreen },
     );
-    assert.deepEqual(result, { ok: true, deployedTaskDef: NEW });
+    assert.deepEqual(result, { ok: true, deployedTaskDef: NEW, preDeployLive: OLD });
     assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), true);
   });
 });

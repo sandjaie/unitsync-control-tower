@@ -2,6 +2,8 @@
  * File: src/commands/deploy.ts
  * Purpose: The backend deploy sequence, end to end, with every safety gate the
  *   adversarial review demanded:
+ *     0. Refuse to start while another rollout is in flight (single-actor
+ *        guard, UCT-11); the same snapshot supplies the pre-deploy revision.
  *     1. Flyway migrate as a HARD GATE (register fresh migrate revision → run →
  *        exit 0 or abort — the image can't be run-task-overridden, so it's baked
  *        into a revision first).
@@ -32,6 +34,7 @@ import {
   waitServiceStable,
   rolloutSettledOn,
   liveTaskDef,
+  assertNoRolloutInFlight,
   pruneDeployTaskDefinitions,
   type FlywayWaitOptions,
   type ServiceWaitProgress,
@@ -68,6 +71,8 @@ export interface DeployResult {
   readonly deployedTaskDef?: string;
   readonly rolledBackTo?: string;
   readonly failedStage?: DeployFailedStage;
+  /** The revision serving before this deploy touched anything (audit trail). */
+  readonly preDeployLive?: string;
 }
 
 /**
@@ -104,9 +109,11 @@ export async function deployBackend(
   if (input.runMigrate && !DIGEST_REF.test(input.migrateImage))
     throw new Error(`migrateImage is not a digest ref (…@sha256:…): ${input.migrateImage}`);
 
-  // Capture the revision serving BEFORE we touch anything — the exact target to
-  // revert to if the post-roll smoke fails (H2).
-  const preDeployLive = await liveTaskDef(clients, env);
+  // Refuse to interleave with another rollout (UCT-11) — the breaker/arbiter
+  // logic below assumes a single actor. The SAME snapshot supplies the
+  // pre-deploy revision (the exact target to revert to if the post-roll smoke
+  // fails, H2), so the clearance and the capture cannot disagree.
+  const preDeployLive = await assertNoRolloutInFlight(clients, env);
   let migrationApplied = false;
 
   // ── 1. Migration gate ──────────────────────────────────────────────────────
@@ -118,7 +125,7 @@ export async function deployBackend(
       'rollout aborted',
       deps.flywayWait,
     );
-    if (!migrated.ok) return migrated;
+    if (!migrated.ok) return { ...migrated, preDeployLive };
     migrationApplied = true;
   }
 
@@ -152,7 +159,7 @@ export async function deployBackend(
   } catch (e) {
     roll.stop(`UpdateService failed: ${(e as Error).message}`, 1);
     if (migrationApplied) logForwardOnlyNotice(preDeployLive);
-    return { ok: false, failedStage: 'roll', deployedTaskDef: newTaskDef };
+    return { ok: false, failedStage: 'roll', deployedTaskDef: newTaskDef, preDeployLive };
   }
 
   let stabilised = true;
@@ -195,7 +202,7 @@ export async function deployBackend(
         `Check the service with 'uct status' NOW.`,
     );
     if (migrationApplied) logForwardOnlyNotice(newTaskDef, false);
-    return { ok: false, failedStage: 'post-roll-verify', deployedTaskDef: newTaskDef };
+    return { ok: false, failedStage: 'post-roll-verify', deployedTaskDef: newTaskDef, preDeployLive };
   }
   if (live !== newTaskDef) {
     p.log.error(
@@ -209,6 +216,7 @@ export async function deployBackend(
       failedStage: 'circuit-breaker-rollback',
       deployedTaskDef: newTaskDef,
       rolledBackTo: live,
+      preDeployLive,
     };
   }
 
@@ -235,7 +243,7 @@ export async function deployBackend(
           `Watch it with 'uct status'; the circuit breaker may still roll back.`,
       );
       if (migrationApplied) logForwardOnlyNotice(newTaskDef, false);
-      return { ok: false, failedStage: 'rollout-timeout', deployedTaskDef: newTaskDef };
+      return { ok: false, failedStage: 'rollout-timeout', deployedTaskDef: newTaskDef, preDeployLive };
     }
   }
 
@@ -255,7 +263,7 @@ export async function deployBackend(
         'Smoke failed and there is no distinct prior revision to revert to — the bad revision is LIVE. Investigate now.',
       );
       if (migrationApplied) logForwardOnlyNotice(newTaskDef);
-      return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef };
+      return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef, preDeployLive };
     }
     p.log.warn(`Smoke failed — reverting to the pre-deploy revision ${shortArn(preDeployLive)}.`);
     const rb = p.spinner();
@@ -279,11 +287,11 @@ export async function deployBackend(
       rb.stop(`Rollback to ${shortArn(preDeployLive)} did NOT verify — check the service NOW.`, 1);
       if (migrationApplied) logForwardOnlyNotice(preDeployLive, false);
     }
-    return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef, rolledBackTo: preDeployLive };
+    return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef, rolledBackTo: preDeployLive, preDeployLive };
   }
 
   await pruneAfterSuccess(clients, env, input.pruneKeep ?? DEFAULT_PRUNE_KEEP);
-  return { ok: true, deployedTaskDef: newTaskDef };
+  return { ok: true, deployedTaskDef: newTaskDef, preDeployLive };
 }
 
 function logForwardOnlyNotice(appRevision: string, revisionVerified = true): void {
