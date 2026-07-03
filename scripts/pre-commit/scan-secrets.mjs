@@ -52,11 +52,14 @@ const patterns = [
     ),
   },
   {
-    // KEY_PASSWORD/SECRET/TOKEN = <long literal> (any key casing; trailing
-    // commas and #, ;, // comments allowed). Placeholders like <value>,
-    // ${VAR}, 'changeme' stay under the length/charset bar.
+    // Key names containing password/secret/token, with underscore-bounded
+    // prefixes/suffixes (FLYWAY_PASSWORD, JWT_SECRET_KEY, TOKEN_VALUE) =
+    // <long literal>, any key casing; trailing commas and #, ;, // comments
+    // allowed. The underscore bound keeps ordinary identifiers like
+    // `secrets: SomeType;` from matching; placeholders like <value>, ${VAR},
+    // 'changeme' stay under the length/charset bar.
     name: 'password/secret/token assignment',
-    regex: /\b[A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN)\s*[=:]\s*["']?[A-Za-z0-9+/=_-]{16,}["']?\s*,?\s*(?:(?:[#;]|\/\/).*)?$/i,
+    regex: /\b(?:[A-Z0-9_]*_)?(?:PASSWORD|SECRET|TOKEN)(?:_[A-Z0-9_]*)?\s*[=:]\s*["']?[A-Za-z0-9+/=_-]{16,}["']?\s*,?\s*(?:(?:[#;]|\/\/).*)?$/i,
   },
 ];
 

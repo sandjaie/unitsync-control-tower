@@ -67,6 +67,7 @@ describe('scan-secrets hook', () => {
       'FLYWAY_PASS' + 'WORD=aVeryLongSecretValue123456',
       'db_pass' + 'word: "aVeryLongSecretValue123456"',
       'API_TO' + 'KEN=aVeryLongSecretValue123456 // rotate me',
+      'JWT_SEC' + 'RET_KEY = "aVeryLongSecretValue123456";',
       // Split so this test source never contains the literal key-assignment shape.
       'aws_secret_access' + '_key = wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY',
     ]) {

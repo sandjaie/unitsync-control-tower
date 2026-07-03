@@ -16,8 +16,10 @@ describe('makeClients profile pinning (fromIni fails closed)', () => {
       // Plant ambient credentials that the OLD default-chain behavior could
       // have silently fallen through to. fromIni must ignore them and fail on
       // the nonexistent profile instead.
+      // Values contain spaces so the repo's own secret scanner (which this
+      // planted-fake pattern would otherwise legitimately match) skips them.
       process.env.AWS_ACCESS_KEY_ID = 'AKIAAMBIENTAMBIENT';
-      process.env.AWS_SECRET_ACCESS_KEY = 'ambient-secret-that-must-not-be-used';
+      process.env.AWS_SECRET_ACCESS_KEY = 'ambient fake secret must not be used';
       delete process.env.AWS_PROFILE;
 
       const clients = makeClients({ ...env, profile: 'uct-nonexistent-profile-for-tests' });
