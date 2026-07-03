@@ -226,6 +226,46 @@ describe('waitServiceStable', () => {
     assert.equal(progress.serviceTaskDef, NEW);
   });
 
+  it('does NOT trust the desired task-def while the deployment still lags on the old revision', async () => {
+    // UpdateService sets service.taskDefinition immediately; `deployments` can
+    // lag with a single COMPLETED PRIMARY still on the OLD revision. That
+    // snapshot is "stable" and the desired field matches the expectation —
+    // but nothing new is serving yet, so the watch must continue.
+    const desiredNewDeploymentOld = {
+      services: [
+        {
+          taskDefinition: NEW, // desired already updated
+          desiredCount: 2,
+          runningCount: 2,
+          pendingCount: 0,
+          deployments: [
+            {
+              status: 'PRIMARY',
+              rolloutState: 'COMPLETED',
+              taskDefinition: OLD, // ...but the deployment is still the old one
+              desiredCount: 2,
+              runningCount: 2,
+              pendingCount: 0,
+            },
+          ],
+        },
+      ],
+    };
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [
+        desiredNewDeploymentOld,
+        rolling(NEW, [{ td: NEW }, { td: OLD }]),
+        settled(NEW),
+      ],
+    });
+    const progress = await waitServiceStable(clients, env, {
+      expectedTaskDefArn: NEW,
+      intervalMs: 1,
+    });
+    assert.equal(progress.stable, true);
+    assert.equal(progress.deployments[0]?.taskDef, NEW);
+  });
+
   it('does NOT treat a lagging first poll (expected not yet visible) as gone', async () => {
     const { clients } = fakeClients({
       DescribeServicesCommand: [

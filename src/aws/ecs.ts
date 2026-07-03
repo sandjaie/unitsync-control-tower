@@ -293,15 +293,22 @@ export async function waitServiceStable(
     ) {
       expectedSeen = true;
     }
-    // A `stable` snapshot only ends the watch if it is stable ON the expected
-    // revision (or no expectation was given). A stale first poll can show the
-    // PRE-deploy service settled — one COMPLETED PRIMARY on the old revision —
-    // and returning on that would abandon the watch seconds into a healthy
-    // roll. Stability on a DIFFERENT revision ends the watch only through the
-    // gone-after-seen path below (a real breaker rollback).
+    // A `stable` snapshot only ends the watch if the single settled deployment
+    // is actually ON the expected revision (or no expectation was given).
+    // Two stale-read shapes must not end the watch early:
+    //   - the whole snapshot is pre-deploy (desired AND deployment still old);
+    //   - the desired task-def already shows the new revision (UpdateService
+    //     sets it immediately) while `deployments` still lags with a single
+    //     COMPLETED PRIMARY on the OLD revision — the desired field alone
+    //     proves nothing about what is serving.
+    // So gate on the DEPLOYMENT's task definition, the same signal
+    // rolloutSettledOn uses. Stability on a different revision ends the watch
+    // only through the gone-after-seen path below (a real breaker rollback).
     const stableOnExpected =
       progress.stable &&
-      (!options.expectedTaskDefArn || progress.serviceTaskDef === options.expectedTaskDefArn);
+      (!options.expectedTaskDefArn ||
+        (progress.serviceTaskDef === options.expectedTaskDefArn &&
+          progress.deployments[0]?.taskDef === options.expectedTaskDefArn));
     if (stableOnExpected || (progress.expectedDeploymentGone && expectedSeen)) return progress;
     if (Date.now() - startedAt >= maxWaitMs) {
       throw new Error(`ECS service did not stabilise within ${Math.round(maxWaitMs / 1000)}s`);
