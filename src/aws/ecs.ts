@@ -293,7 +293,16 @@ export async function waitServiceStable(
     ) {
       expectedSeen = true;
     }
-    if (progress.stable || (progress.expectedDeploymentGone && expectedSeen)) return progress;
+    // A `stable` snapshot only ends the watch if it is stable ON the expected
+    // revision (or no expectation was given). A stale first poll can show the
+    // PRE-deploy service settled — one COMPLETED PRIMARY on the old revision —
+    // and returning on that would abandon the watch seconds into a healthy
+    // roll. Stability on a DIFFERENT revision ends the watch only through the
+    // gone-after-seen path below (a real breaker rollback).
+    const stableOnExpected =
+      progress.stable &&
+      (!options.expectedTaskDefArn || progress.serviceTaskDef === options.expectedTaskDefArn);
+    if (stableOnExpected || (progress.expectedDeploymentGone && expectedSeen)) return progress;
     if (Date.now() - startedAt >= maxWaitMs) {
       throw new Error(`ECS service did not stabilise within ${Math.round(maxWaitMs / 1000)}s`);
     }

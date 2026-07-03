@@ -17,7 +17,7 @@ import type { AwsClients } from '../aws/clients.js';
 import { imageTagsForDigest } from '../aws/ecr.js';
 import { liveBackendImage } from '../aws/ecs.js';
 import type { EnvConfig } from '../config/environments.js';
-import { repoRoot, deployTagSha } from '../build/docker.js';
+import { repoRoot, assertAppRepo, deployTagSha } from '../build/docker.js';
 
 interface ContractRule {
   readonly id: string;
@@ -192,12 +192,17 @@ async function interactiveContractConfirm(): Promise<boolean> {
   return !p.isCancel(go) && go;
 }
 
-async function scanCandidateMigrations(
+/** Exported for tests; production entry is confirmMigrationSafety. */
+export async function scanCandidateMigrations(
   clients: AwsClients,
   env: EnvConfig,
   repoOverride: string | undefined,
 ): Promise<MigrationSafetyResult> {
   const root = repoRoot(repoOverride);
+  // Same identity check the build performs — a wrong --repo/UNITSYNC_REPO must
+  // fail with an actionable message here (the preflight runs first), not as a
+  // raw readdir error from the fallback scan.
+  assertAppRepo(root);
   const fromLive = await migrationFilesChangedSinceLive(clients, env, root);
   const files = fromLive.reliable ? fromLive.files : allMigrationFiles(root);
   const basis = fromLive.reliable
@@ -234,18 +239,24 @@ async function migrationFilesChangedSinceLive(
     // build bakes the working tree, so uncommitted migration edits MUST be in
     // the candidate set. Untracked migration files are unioned in separately —
     // `git diff` cannot see them.
+    // --no-renames: a modified-and-renamed migration would otherwise be
+    // classified R and slip past the AM filter — Flyway would run it as a new
+    // version, unscanned. With renames off it appears as a plain A.
     const changed = git(root, [
       'diff',
       '--name-only',
+      '--no-renames',
       '--diff-filter=AM',
       liveCommit,
       '--',
       MIGRATION_DIR,
     ]).split('\n');
+    // No --exclude-standard: even a GITIGNORED migration gets baked into the
+    // image by the Docker build, so it must be scanned. The isMigrationFile
+    // filter keeps editor droppings out of the candidate set.
     const untracked = git(root, [
       'ls-files',
       '--others',
-      '--exclude-standard',
       '--',
       MIGRATION_DIR,
     ]).split('\n');
@@ -346,7 +357,9 @@ export function splitSqlStatements(sql: string): string[] {
       continue;
     }
     if (ch === '$') {
-      const tag = sql.slice(i).match(/^\$[A-Za-z_]*\$/)?.[0];
+      // Postgres dollar-quote tags: empty ($$) or an identifier that may
+      // contain digits after the first character ($q1$).
+      const tag = sql.slice(i).match(/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/)?.[0];
       if (tag) {
         dollarTag = tag;
         current += tag;

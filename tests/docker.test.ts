@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   digestFromBuildMetadata,
   buildTargets,
   buildxArgs,
   deployTag,
   deployTagSha,
+  assertAppRepo,
+  repoRoot,
 } from '../src/build/docker.js';
 import { testEnv } from './fixtures.js';
 
@@ -70,6 +75,51 @@ describe('buildxArgs (Fargate-critical build flags)', () => {
     assert.equal(flyway.some((a) => a.startsWith('GIT_SHA=')), false);
     assert.equal(backend.at(-1), '.');
     assert.equal(flyway.at(-1), 'backend');
+  });
+});
+
+describe('assertAppRepo (build the right codebase or not at all)', () => {
+  it('accepts a directory carrying both app-repo Dockerfile markers', () => {
+    const root = mkdtempSync(join(tmpdir(), 'uct-repo-'));
+    try {
+      mkdirSync(join(root, 'backend'), { recursive: true });
+      writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+      assert.doesNotThrow(() => assertAppRepo(root));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a directory missing the markers, naming them', () => {
+    const root = mkdtempSync(join(tmpdir(), 'uct-notrepo-'));
+    try {
+      assert.throws(
+        () => assertAppRepo(root),
+        (e: Error) =>
+          e.message.includes('backend/Dockerfile') &&
+          e.message.includes('backend/flyway.Dockerfile') &&
+          e.message.includes('UNITSYNC_REPO'),
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('repoRoot', () => {
+  it('fails loudly when HOME is unset and no override was given', () => {
+    const savedHome = process.env.HOME;
+    const savedRepo = process.env.UNITSYNC_REPO;
+    try {
+      delete process.env.HOME;
+      delete process.env.UNITSYNC_REPO;
+      assert.throws(() => repoRoot(), /HOME is unset/);
+      assert.equal(repoRoot('/explicit/path'), '/explicit/path');
+    } finally {
+      if (savedHome !== undefined) process.env.HOME = savedHome;
+      if (savedRepo !== undefined) process.env.UNITSYNC_REPO = savedRepo;
+    }
   });
 });
 

@@ -5,7 +5,7 @@
  *   the mandatory --platform linux/amd64 (Fargate defaults x86_64; an arm64
  *   image = exec format error at task start), and the GIT_SHA build-arg.
  *   Captures the pushed immutable digest from buildx metadata for deploy.
- * Consumers: commands/build.ts, commands/migration-safety.ts.
+ * Consumers: commands/build.ts, commands/migration-safety.ts, index.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 

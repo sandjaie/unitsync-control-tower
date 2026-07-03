@@ -1,7 +1,7 @@
 # CI quality gate: the same npm-only checks agents run locally (lint, both
-# test suites, typecheck, build). Deliberately NO AWS credentials and no
-# Docker — mirrors the pre-commit doctrine that automated gates never touch
-# cloud resources.
+# test suites, typecheck, build) plus a server-side secret scan. Deliberately
+# NO AWS credentials and no Docker — mirrors the pre-commit doctrine that
+# automated gates never touch cloud resources.
 name: ci
 
 on:
@@ -9,14 +9,25 @@ on:
   push:
     branches: [develop, main]
 
+# The job runs third-party code (npm lifecycle scripts, toolchains); the token
+# must not be able to write to the repo.
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: npm run verify
+      # Server-side backstop for the local secret-scan hook (which a
+      # --no-verify commit or unhooked clone bypasses).
+      - name: scan tracked files for credential literals
+        run: git ls-files -z | xargs -0 node scripts/pre-commit/scan-secrets.mjs

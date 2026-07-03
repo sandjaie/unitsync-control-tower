@@ -1,9 +1,38 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { assertAccount } from '../src/aws/clients.js';
+import { assertAccount, makeClients } from '../src/aws/clients.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
 const env = testEnv();
+
+describe('makeClients profile pinning (fromIni fails closed)', () => {
+  it('fails on a missing profile even when ambient env credentials exist', async () => {
+    const saved = {
+      AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID,
+      AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY,
+      AWS_PROFILE: process.env.AWS_PROFILE,
+    };
+    try {
+      // Plant ambient credentials that the OLD default-chain behavior could
+      // have silently fallen through to. fromIni must ignore them and fail on
+      // the nonexistent profile instead.
+      process.env.AWS_ACCESS_KEY_ID = 'AKIAAMBIENTAMBIENT';
+      process.env.AWS_SECRET_ACCESS_KEY = 'ambient-secret-that-must-not-be-used';
+      delete process.env.AWS_PROFILE;
+
+      const clients = makeClients({ ...env, profile: 'uct-nonexistent-profile-for-tests' });
+      await assert.rejects(
+        assertAccount(clients, { ...env, profile: 'uct-nonexistent-profile-for-tests' }),
+        /Could not resolve credentials for profile 'uct-nonexistent-profile-for-tests'/,
+      );
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+});
 
 describe('assertAccount (the wrong-account guard)', () => {
   it('passes when the resolved account matches the environment', async () => {

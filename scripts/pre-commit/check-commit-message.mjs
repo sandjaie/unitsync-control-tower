@@ -9,7 +9,9 @@
 
 import { readFileSync } from 'node:fs';
 
-const TYPES = ['feature', 'fix', 'chore', 'docs', 'test', 'refactor', 'security', 'ci', 'build'];
+// 'feat' accepted as an alias — it is the conventional-commits spelling and
+// appears throughout this repo's history; 'feature' is the documented canonical.
+const TYPES = ['feature', 'feat', 'fix', 'chore', 'docs', 'test', 'refactor', 'security', 'ci', 'build'];
 const PATTERN = new RegExp(`^(${TYPES.join('|')})(\\([a-z0-9][a-z0-9-]*\\))?: \\S.+`);
 
 const messageFile = process.argv[2];

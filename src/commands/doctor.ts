@@ -44,8 +44,10 @@ export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<vo
   try {
     await ecrLogin(clients, env);
     add('ecr', true, 'authorization token obtained');
-  } catch {
-    add('ecr', false, 'GetAuthorizationToken failed (IAM?)');
+  } catch (e) {
+    // ecrLogin can also fail on a missing/malformed token — report the real
+    // cause, not a blanket IAM guess.
+    add('ecr', false, (e as Error).message.split('\n')[0] ?? 'GetAuthorizationToken failed');
   }
 
   // 3. Service

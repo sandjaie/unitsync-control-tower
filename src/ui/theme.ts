@@ -4,7 +4,8 @@
  *   and color helpers. Emerald accent (matching the CAC visual language),
  *   grayscale neutrals, one accent. Keeps the look consistent across the
  *   clack wizard flows.
- * Consumers: index.ts, commands/status.ts, commands/doctor.ts, commands/deploy.ts.
+ * Consumers: index.ts, commands/status.ts, commands/doctor.ts, commands/deploy.ts,
+ *   commands/logs.ts.
  * Feature: UnitSync deploy control tower — theme.
  */
 

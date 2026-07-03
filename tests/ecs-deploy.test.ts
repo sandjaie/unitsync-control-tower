@@ -5,6 +5,8 @@ import {
   previousBackendRevision,
   waitServiceStable,
   rolloutSettledOn,
+  registerRevisionWithImage,
+  pruneDeployTaskDefinitions,
 } from '../src/aws/ecs.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
@@ -208,6 +210,22 @@ describe('waitServiceStable', () => {
     assert.equal(progress.expectedDeploymentGone, true);
   });
 
+  it('does NOT end the watch on a stale first poll showing the PRE-deploy service settled', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [
+        settled(OLD), // stale snapshot: one COMPLETED PRIMARY on the old revision
+        rolling(NEW, [{ td: NEW }, { td: OLD }]),
+        settled(NEW),
+      ],
+    });
+    const progress = await waitServiceStable(clients, env, {
+      expectedTaskDefArn: NEW,
+      intervalMs: 1,
+    });
+    assert.equal(progress.stable, true);
+    assert.equal(progress.serviceTaskDef, NEW);
+  });
+
   it('does NOT treat a lagging first poll (expected not yet visible) as gone', async () => {
     const { clients } = fakeClients({
       DescribeServicesCommand: [
@@ -250,6 +268,78 @@ describe('waitServiceStable', () => {
       },
     });
     assert.equal(progress.stable, true);
+  });
+});
+
+describe('registerRevisionWithImage', () => {
+  it('swaps ONLY the target container image and registers the described shape', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: {
+          family: 'backend-family',
+          taskRoleArn: 'arn:role/task',
+          executionRoleArn: 'arn:role/exec',
+          cpu: '512',
+          memory: '1024',
+          containerDefinitions: [
+            { name: 'backend-api', image: 'old-image' },
+            { name: 'sidecar', image: 'sidecar-image' },
+          ],
+        },
+      },
+      RegisterTaskDefinitionCommand: { taskDefinition: { taskDefinitionArn: NEW } },
+    });
+    const arn = await registerRevisionWithImage(clients, 'backend-family', 'backend-api', 'new@sha256:x');
+    assert.equal(arn, NEW);
+
+    const register = calls.find((c) => c.name === 'RegisterTaskDefinitionCommand');
+    const input = register?.input as {
+      containerDefinitions: Array<{ name: string; image: string }>;
+      taskRoleArn: string;
+      executionRoleArn: string;
+    };
+    assert.equal(input.containerDefinitions.find((c) => c.name === 'backend-api')?.image, 'new@sha256:x');
+    assert.equal(input.containerDefinitions.find((c) => c.name === 'sidecar')?.image, 'sidecar-image');
+    assert.equal(input.taskRoleArn, 'arn:role/task');
+    assert.equal(input.executionRoleArn, 'arn:role/exec');
+  });
+
+  it('throws when the target container is missing', async () => {
+    const { clients } = fakeClients({
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: {
+          family: 'backend-family',
+          containerDefinitions: [{ name: 'other', image: 'x' }],
+        },
+      },
+    });
+    await assert.rejects(
+      registerRevisionWithImage(clients, 'backend-family', 'backend-api', 'new@sha256:x'),
+      /not found in task-def/,
+    );
+  });
+});
+
+describe('pruneDeployTaskDefinitions (live-revision protection)', () => {
+  it('never deregisters the revision the service is currently on', async () => {
+    const family = 'arn:aws:ecs:ap-south-1:1:task-definition/backend-family';
+    const arns = [`${family}:45`, `${family}:44`, `${family}:43`, `${family}:42`, `${family}:41`];
+    const liveOld = `${family}:41`; // outside the keep window (breaker rollback scenario)
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: liveOld }] },
+      ListTaskDefinitionsCommand: { taskDefinitionArns: arns },
+      DeregisterTaskDefinitionCommand: {},
+    });
+
+    const results = await pruneDeployTaskDefinitions(clients, env, 2);
+
+    const deregistered = calls
+      .filter((c) => c.name === 'DeregisterTaskDefinitionCommand')
+      .map((c) => (c.input as { taskDefinition: string }).taskDefinition);
+    assert.equal(deregistered.includes(liveOld), false);
+    assert.equal(deregistered.length > 0, true); // other stale revisions still pruned
+    const backend = results.find((r) => r.family === env.ecs.backendTaskFamily);
+    assert.equal(backend?.kept.includes(liveOld), true);
   });
 });
 

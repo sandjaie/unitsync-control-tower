@@ -18,7 +18,7 @@ import {
   frontendDeployBlockedReason,
   type BuildTargetKey,
 } from './commands/build.js';
-import { deployBackend, migrateOnly } from './commands/deploy.js';
+import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
 import { repoRoot } from './build/docker.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
@@ -75,7 +75,7 @@ async function runAction(
   ctx: { commandMode: boolean; opts: ParsedArgs },
 ): Promise<void> {
   const assumeYes = ctx.opts.yes || ctx.opts.ci;
-  const pruneKeep = ctx.opts.keep ?? 20;
+  const pruneKeep = ctx.opts.keep ?? DEFAULT_PRUNE_KEEP;
   switch (action) {
     case 'status':
       await showStatus(clients, env);
@@ -227,7 +227,7 @@ Options:
   --backend-only                   With deploy, roll backend without Flyway
   --allow-contract-migrations      Override additive-only migration preflight
   --since MINUTES                  Logs lookback window (default: 10)
-  --keep COUNT                     Task-definition revisions to keep per family (default: 20)
+  --keep COUNT                     Task-definition revisions to keep per family (default: 20, minimum 2)
   --help, -h                       Show this help
 `);
 }

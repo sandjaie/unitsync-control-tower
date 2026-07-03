@@ -63,7 +63,8 @@ export interface DeployDeps {
 }
 
 const DIGEST_REF = /@sha256:[0-9a-f]{64}$/;
-const DEFAULT_PRUNE_KEEP = 20;
+/** Task-def revisions kept per family after a successful deploy/migrate. */
+export const DEFAULT_PRUNE_KEEP = 20;
 
 /**
  * Run the full backend deploy. Returns a structured result; the caller renders
@@ -164,7 +165,20 @@ export async function deployBackend(
   );
 
   // ── 4. Circuit-breaker rollback detection ───────────────────────────────────
-  const live = await liveTaskDef(clients, env);
+  // These verification reads run AFTER a migration may have been applied and
+  // the service re-pointed — a transient read failure here must produce a
+  // structured failure (and the forward-only notice), never an unhandled throw.
+  let live: string;
+  try {
+    live = await liveTaskDef(clients, env);
+  } catch (e) {
+    p.log.error(
+      `Could not verify the post-roll service state: ${(e as Error).message}. ` +
+        `Check the service with 'uct status' NOW.`,
+    );
+    if (migrationApplied) logForwardOnlyNotice(newTaskDef);
+    return { ok: false, failedStage: 'post-roll-verify', deployedTaskDef: newTaskDef };
+  }
   if (live !== newTaskDef) {
     p.log.error(
       `The circuit breaker ROLLED BACK the deploy — the service settled on ${shortArn(live)}, ` +
@@ -188,14 +202,23 @@ export async function deployBackend(
   // matched, rollout completed) before proceeding — otherwise the smoke probe
   // would hit old tasks still in the target group and a breaker rollback after
   // we exit would go unreported.
-  if (!stabilised && !(await rolloutSettledOn(clients, env, newTaskDef))) {
-    p.log.error(
-      `Rollout of ${shortArn(newTaskDef)} did not converge within the watch window. ` +
-        `The service still has unsettled deployments — NOT declaring success. ` +
-        `Watch it with 'uct status'; the circuit breaker may still roll back.`,
-    );
-    if (migrationApplied) logForwardOnlyNotice(newTaskDef);
-    return { ok: false, failedStage: 'rollout-timeout', deployedTaskDef: newTaskDef };
+  if (!stabilised) {
+    let settled: boolean;
+    try {
+      settled = await rolloutSettledOn(clients, env, newTaskDef);
+    } catch (e) {
+      p.log.error(`Could not verify the rollout settled: ${(e as Error).message}.`);
+      settled = false; // fail closed — never smoke-green an unverified rollout
+    }
+    if (!settled) {
+      p.log.error(
+        `Rollout of ${shortArn(newTaskDef)} did not converge within the watch window. ` +
+          `The service still has unsettled deployments — NOT declaring success. ` +
+          `Watch it with 'uct status'; the circuit breaker may still roll back.`,
+      );
+      if (migrationApplied) logForwardOnlyNotice(newTaskDef);
+      return { ok: false, failedStage: 'rollout-timeout', deployedTaskDef: newTaskDef };
+    }
   }
 
   // ── 5. Post-deploy smoke — with active rollback on failure ──────────────────

@@ -22,8 +22,7 @@ repos:
         entry: node scripts/pre-commit/scan-secrets.mjs
         language: system
         types: [text]
-        # The scanner's own pattern literals would match themselves.
-        exclude: ^(dist|node_modules)/|^scripts/pre-commit/scan-secrets\.mjs$
+        exclude: ^(dist|node_modules)/
 
       - id: source-file-headers
         name: enforce source file headers
