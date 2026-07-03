@@ -93,7 +93,7 @@ npm run dev -- doctor --env staging              # tsx, no build
 
 ## 7. Known gaps
 
-See [`GAP-REGISTER.md`](GAP-REGISTER.md): UCT-1..8, UCT-10, and UCT-11 are closed; UCT-9 (branch protection) is explicitly waived by the operator; UCT-12 (test-runner IPC flake) is closed — root-caused and filtered in the test fixtures. Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
+See [`GAP-REGISTER.md`](GAP-REGISTER.md) — open work at the top, waivers next, closed history collapsed below. Currently open: UCT-13 (doctor exit code). Standing waiver: UCT-9 (branch protection — operator decision). Everything else (UCT-1..8, 10..12) is closed with evidence. Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
 
 ## 8. Related docs (across the three repos)
 
