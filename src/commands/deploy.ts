@@ -167,7 +167,7 @@ export async function deployBackend(
     p.log.warn(`Smoke failed — reverting to the pre-deploy revision ${shortArn(preDeployLive)}.`);
     const rb = p.spinner();
     rb.start(`Rolling back to ${shortArn(preDeployLive)}`);
-    let reverted = false;
+    let reverted: boolean;
     try {
       await rollService(clients, env, preDeployLive);
       await waitServiceStable(clients, env, { expectedTaskDefArn: preDeployLive });

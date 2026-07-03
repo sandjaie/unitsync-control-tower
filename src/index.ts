@@ -130,7 +130,6 @@ async function main(): Promise<void> {
   // Interactive mode.
   process.stdout.write(banner(env.label));
   p.intro('UnitSync Control Tower');
-  // eslint-disable-next-line no-constant-condition
   for (;;) {
     const choice = await pickAction();
     if (choice === 'quit') break;

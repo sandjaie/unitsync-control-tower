@@ -1,0 +1,88 @@
+# AGENTS.md
+
+## Read First
+
+Follow this order before changing behavior:
+
+1. `AGENTS.md`
+2. `docs/HANDOFF.md`
+3. `docs/README.md`
+4. `docs/deploy-sequence.md`
+5. `GAP-REGISTER.md`
+
+This repository is the UnitSync Control Tower (`uct`): a standalone TypeScript CLI for building, deploying, and operating the UnitSync backend on AWS. It is not the UnitSync app repo and not the Terraform/Terragrunt infra repo.
+
+## Current Documentation
+
+Use the `ctx7` CLI to fetch current documentation whenever a task asks about a library, framework, SDK, API, CLI tool, or cloud service. This includes API syntax, configuration, version migration, library-specific debugging, setup instructions, and CLI usage.
+
+Do not use Context7 for ordinary refactors, scripts written from scratch, business logic debugging, code review, or general programming concepts.
+
+Workflow:
+
+1. Resolve the library: `npx ctx7@latest library <name> "<user's question>"`
+2. Pick the best `/org/project` match by exact name, relevance, snippet count, source reputation, and benchmark score.
+3. Fetch docs: `npx ctx7@latest docs <libraryId> "<user's question>"`
+4. Answer or implement using the fetched docs.
+
+Use the user's full question as the query, omit secrets from queries, and do not run more than three Context7 commands for one question. Run Context7 outside Codex's default sandbox. If a command fails with quota errors, tell the user and suggest `npx ctx7@latest login` or `CONTEXT7_API_KEY`.
+
+## Required Agent Skills
+
+- For library, framework, SDK, API, CLI, or cloud-service work, use the documentation lookup workflow above before answering or changing code.
+- For GitHub PR feedback or failing CI, inspect the actual PR/check/log context first; do not infer failures from filenames or stale local state.
+- For code review requests, lead with bugs, regressions, risks, and missing tests, with file/line references where possible.
+- For AWS behavior, prefer typed SDK/API documentation and this repo's AWS wrappers over AWS CLI text parsing.
+- For frontend or browser work, first confirm it belongs in this repo; most frontend deploy work is currently infra-gated or belongs in the app repo.
+
+## Commands
+
+Use these local checks before handing work back:
+
+```bash
+npm run lint
+npm run typecheck
+npm run build
+pre-commit run --all-files
+```
+
+Use `npm run verify` for the npm-only subset: lint, typecheck, and build.
+
+## Pre-Commit Hooks
+
+The repo uses local pre-commit hooks in `.pre-commit-config.yaml` and `scripts/pre-commit/`.
+
+Install them with:
+
+```bash
+pre-commit install
+```
+
+The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any command that mutates cloud resources. They check text file hygiene, credential-like files, credential literals, required source headers, package-lock consistency, generated `dist/` commits, ESLint, and TypeScript correctness.
+
+## Agent Guardrails
+
+- Never print, persist, or commit secret values. Use placeholders in docs and environment examples.
+- Do not add `.env`, `.env.*`, key, certificate, or token files to the repo.
+- Do not run mutating AWS operations unless the user explicitly asks for that action. Read-only orientation commands are fine when needed.
+- The only live environment today is `staging`. `production` intentionally fails until Epic 62 Phase E.
+- The staging AWS profile is `unitsync-staging-admin`, account `928747699841`, region `ap-south-1`. The tool's `assertAccount()` guard must stay in front of mutations.
+- Resource names belong only in `src/config/environments.ts`; do not scatter AWS names through commands or docs as new source of truth.
+- Database migrations are forward-only. If Flyway succeeds and app rollout fails, do not suggest a DB rollback; roll forward with a compatible fix.
+- Frontend deploy remains infra-gated. Keep deploy behavior blocked until `frontends.deployEnabled` is true and infra permissions/buckets exist.
+- If you find a gap and do not fix it in the same change, record it in `GAP-REGISTER.md` with evidence and a corrective seed.
+
+## Code Conventions
+
+- Keep source file headers with `File:`, `Purpose:`, `Consumers:`, and `Feature:`.
+- This is strict TypeScript, ESM, and `NodeNext`; use `.js` suffixes in relative imports.
+- Keep AWS SDK access in `src/aws/` wrappers. Command modules orchestrate behavior and should not parse AWS CLI text.
+- Keep operator prompts and display details in `src/ui/`.
+- Build/deploy code must use immutable image digests, not mutable tags, when mutating ECS revisions.
+- Do not introduce hidden production behavior or fallback to default AWS credentials.
+
+## Repository Boundaries
+
+- The app repo defaults to `~/dev/unitsync` and can be overridden by `--repo` or `UNITSYNC_REPO`.
+- The future GitHub Actions deploy wrapper belongs in the app repo, not here.
+- Terraform/Terragrunt changes belong in the infra repo, not here.

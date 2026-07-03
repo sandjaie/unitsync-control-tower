@@ -44,7 +44,7 @@ export async function rollbackBackend(
 
   const s = p.spinner();
   s.start(`Rolling back to ${shortArn(prev)}`);
-  let verified = false;
+  let verified: boolean;
   try {
     await rollService(clients, env, prev);
     await waitServiceStable(clients, env);
