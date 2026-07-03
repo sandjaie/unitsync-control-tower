@@ -160,7 +160,9 @@ export async function runAction(
       if (ctx.opts.dryRun) {
         // Read-only preview; a real run's build already pushes, so a dry run
         // must stop before building. No confirm gate — nothing will mutate.
-        await deployDryRun(clients, env, repo, plan);
+        await deployDryRun(clients, env, repo, plan, {
+          allowContractMigrations: ctx.opts.allowContractMigrations,
+        });
         break;
       }
       if (!assumeYes && !(await confirmDeploy(env.label, plan, repoRoot(repo)))) {

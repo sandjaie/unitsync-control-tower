@@ -28,6 +28,7 @@ export async function deployDryRun(
   env: EnvConfig,
   repoOverride: string | undefined,
   plan: { deployBackend: boolean; runMigrate: boolean },
+  options: { allowContractMigrations?: boolean } = {},
 ): Promise<void> {
   const root = repoRoot(repoOverride);
   assertAppRepo(root);
@@ -52,12 +53,19 @@ export async function deployDryRun(
     const scan = await scanCandidateMigrations(clients, env, repoOverride);
     if (scan.findings.length === 0) {
       lines.push(`preflight   scanned ${scan.scannedFiles.length} migration file(s) — no contract SQL`);
+    } else if (options.allowContractMigrations) {
+      // Parity with reality: the real run honors the explicit override.
+      lines.push(
+        `preflight   ${scan.findings.length} CONTRACT finding(s) — --allow-contract-migrations ` +
+          `supplied, the real run would PROCEED: ${scan.findings
+            .map((f) => `${f.file} (${f.rule})`)
+            .join('; ')}`,
+      );
     } else {
       blocking = true;
       lines.push(
-        `preflight   BLOCKING: ${scan.findings.length} CONTRACT finding(s): ${scan.findings
-          .map((f) => `${f.file} (${f.rule})`)
-          .join('; ')}`,
+        `preflight   BLOCKING (without --allow-contract-migrations): ${scan.findings.length} ` +
+          `CONTRACT finding(s): ${scan.findings.map((f) => `${f.file} (${f.rule})`).join('; ')}`,
       );
     }
   }
@@ -106,13 +114,15 @@ export function buildDryRun(
   const sha = gitSha(root);
   const all = buildTargets(env);
   const wanted = targets.filter((t): t is 'backend' | 'flyway' => t === 'backend' || t === 'flyway');
+  const frontends = targets.filter((t) => t === 'cac' || t === 'platform' || t === 'docs');
   const lines = [
     `repo        ${root}`,
     `git sha     ${sha}`,
     ...wanted.map(
       (t) => `would build ${t} (${all[t].dockerfile}, context ${all[t].context}) → push to ${env.ecr.registry}/${all[t].repo}`,
     ),
-    ...(wanted.length === 0 ? ['would build (no backend image targets selected)'] : []),
+    ...frontends.map((t) => `would build ${t} locally (frontend artifact — no push; deploy is infra-gated)`),
+    ...(wanted.length + frontends.length === 0 ? ['would build (nothing selected)'] : []),
   ];
   p.note(lines.join('\n'), 'DRY RUN — build (nothing built or pushed)');
 }

@@ -370,6 +370,51 @@ describe('dry-run edge branches', () => {
   });
 });
 
+describe('dry-run override parity', () => {
+  it('with --allow-contract-migrations, contract findings do not block the preview', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'uct-override-'));
+    const savedExitCode = process.exitCode;
+    try {
+      mkdirSync(join(root, 'backend/src/db/migrations'), { recursive: true });
+      writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(root, 'backend/src/db/migrations/V0001__drop.sql'), 'DROP TABLE x;\n');
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      execFileSync('git', ['add', '.'], { cwd: root });
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
+        cwd: root,
+      });
+      const { clients } = fakeClients({
+        DescribeServicesCommand: {
+          services: [
+            {
+              taskDefinition: `${FAMILY}:42`,
+              deployments: [
+                { status: 'PRIMARY', rolloutState: 'COMPLETED', taskDefinition: `${FAMILY}:42` },
+              ],
+            },
+          ],
+        },
+        DescribeTaskDefinitionCommand: () => {
+          throw new Error('unavailable'); // fallback scan
+        },
+      });
+      await deployDryRun(
+        clients,
+        env,
+        root,
+        { deployBackend: true, runMigrate: true },
+        { allowContractMigrations: true },
+      );
+      // Parity with reality: the real run would proceed under the override.
+      assert.notEqual(process.exitCode, 1);
+    } finally {
+      process.exitCode = savedExitCode;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('dry-run migrate-only parity', () => {
   it('reports an in-flight rollout as informational (no exit 1) — the real migrate does not refuse', async () => {
     const root = mkdtempSync(join(tmpdir(), 'uct-migdry-'));
