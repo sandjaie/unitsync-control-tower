@@ -3,7 +3,7 @@
  * Purpose: Manually roll the backend service back to its previous ACTIVE
  *   task-def revision (operator escape hatch — distinct from the automatic
  *   circuit-breaker + smoke-failure reverts in the deploy path).
- * Consumers: the interactive menu + `rollback` command.
+ * Consumers: index.ts (interactive menu + `rollback` command).
  * Feature: UnitSync deploy control tower — manual rollback.
  */
 
@@ -16,6 +16,8 @@ import {
   rollService,
   waitServiceStable,
 } from '../aws/ecs.js';
+import { shortArn } from '../ui/format.js';
+import { recordAudit } from '../audit.js';
 
 /** Roll the service back one revision, with a confirm gate unless assumeYes. */
 export async function rollbackBackend(
@@ -52,6 +54,14 @@ export async function rollbackBackend(
   } catch {
     verified = false;
   }
+  recordAudit({
+    env: env.key,
+    action: 'rollback',
+    ok: verified,
+    preDeployLive: live,
+    rolledBackTo: prev,
+    detail: verified ? 'revert verified' : 'revert did NOT verify',
+  });
   if (verified) {
     s.stop(`Rolled back to ${shortArn(prev)} ✔`);
   } else {
@@ -59,9 +69,4 @@ export async function rollbackBackend(
     s.stop(`Rollback to ${shortArn(prev)} did NOT verify — check the service state now.`, 1);
     process.exitCode = 1;
   }
-}
-
-function shortArn(arn: string): string {
-  const i = arn.lastIndexOf('/');
-  return i >= 0 ? arn.slice(i + 1) : arn;
 }

@@ -4,7 +4,8 @@
  *   digests. Backend + Flyway are fully wired; frontend targets (cac/platform/
  *   docs) build locally but their DEPLOY is infra-gated (S3/CloudFront) — build
  *   here reports that honestly rather than pretending.
- * Consumers: the build wizard + deploy (which builds before rolling).
+ * Consumers: index.ts, cli/args.ts and ui/wizard.ts (target types),
+ *   commands/dry-run.ts (gitSha) — the build wizard + the deploy path.
  * Feature: UnitSync deploy control tower — build orchestration.
  */
 
@@ -13,7 +14,14 @@ import { execFileSync } from 'node:child_process';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
 import { ecrLogin } from '../aws/ecr.js';
-import { buildTargets, dockerLogin, buildAndPush, repoRoot, type BackendImage } from '../build/docker.js';
+import {
+  buildTargets,
+  dockerLogin,
+  buildAndPush,
+  repoRoot,
+  assertAppRepo,
+  type BackendImage,
+} from '../build/docker.js';
 import {
   buildFrontendTargets,
   frontendLabel,
@@ -34,6 +42,8 @@ export interface BuiltImage {
 export interface BuildResult {
   readonly images: BuiltImage[];
   readonly frontends: FrontendBuildResult[];
+  /** App-repo commit the backend images were built from (audit trail). */
+  readonly gitSha?: string;
 }
 
 /** Resolve the current git SHA of the app repo (full 40-char). */
@@ -43,21 +53,28 @@ export function gitSha(root: string): string {
   return out;
 }
 
-/** Build + push the backend/flyway targets that were selected; return refs. */
+/** Build + push the backend/flyway targets that were selected; return refs
+ * plus the exact SHA the images were built from (audit trail). */
 export async function buildBackendImages(
   clients: AwsClients,
   env: EnvConfig,
   targets: BackendImage[],
   repoOverride?: string,
-): Promise<BuiltImage[]> {
+): Promise<{ images: BuiltImage[]; gitSha: string }> {
   const root = repoRoot(repoOverride);
+  assertAppRepo(root); // fail before building if this isn't the app repo
   const sha = gitSha(root);
   const all = buildTargets(env);
 
   const login = p.spinner();
   login.start('Authenticating docker to ECR');
-  const cred = await ecrLogin(clients, env);
-  await dockerLogin(cred, root);
+  try {
+    const cred = await ecrLogin(clients, env);
+    await dockerLogin(cred, root);
+  } catch (e) {
+    login.stop(`ECR login failed: ${(e as Error).message}`, 1);
+    throw e;
+  }
   login.stop('ECR login ✔');
 
   const built: BuiltImage[] = [];
@@ -65,12 +82,19 @@ export async function buildBackendImages(
     const target = all[key];
     const s = p.spinner();
     s.start(`Building ${key} (linux/amd64) → ECR`);
-    const { tag, digest } = await buildAndPush(target, env, root, sha);
+    let tag: string;
+    let digest: string;
+    try {
+      ({ tag, digest } = await buildAndPush(target, env, root, sha));
+    } catch (e) {
+      s.stop(`${key} build failed: ${(e as Error).message}`, 1);
+      throw e;
+    }
     const ref = `${env.ecr.registry}/${target.repo}@${digest}`;
     built.push({ target: key, tag, digest, ref });
     s.stop(`${key} pushed ${tag} (${digest.slice(0, 19)}…) ✔`);
   }
-  return built;
+  return { images: built, gitSha: sha };
 }
 
 /** Build backend images and/or local frontend artifacts for a selected target set. */
@@ -85,10 +109,14 @@ export async function buildTargetsForSelection(
     t === 'cac' || t === 'platform' || t === 'docs',
   );
 
-  const images =
+  // The SHA comes from the SAME resolution the images were tagged/built with —
+  // never re-derived, so the audit record cannot drift from the artifacts.
+  const backendBuild =
     backendTargets.length > 0
       ? await buildBackendImages(clients, env, backendTargets, repoOverride)
-      : [];
+      : undefined;
+  const images = backendBuild?.images ?? [];
+  const sha = backendBuild?.gitSha;
 
   const root = repoRoot(repoOverride);
   const frontends: FrontendBuildResult[] = [];
@@ -105,7 +133,7 @@ export async function buildTargetsForSelection(
     }
   }
 
-  return { images, frontends };
+  return { images, frontends, ...(sha ? { gitSha: sha } : {}) };
 }
 
 /** Frontend build is local Vite/Docusaurus; DEPLOY is infra-gated — report it. */

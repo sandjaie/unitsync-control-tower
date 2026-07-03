@@ -1,0 +1,492 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
+import { runAction } from '../src/index.js';
+import { pruneCandidates } from '../src/aws/ecs.js';
+import { deployDryRun, rollbackDryRun, pruneDryRun } from '../src/commands/dry-run.js';
+import { showStatus } from '../src/commands/status.js';
+import { runDoctor } from '../src/commands/doctor.js';
+import type { smoke } from '../src/aws/health.js';
+import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
+
+muteStdoutForFile(); // clack note ANSI vs runner IPC (UCT-12)
+
+const env = testEnv();
+const FAMILY = 'arn:aws:ecs:ap-south-1:1:task-definition/backend-family';
+
+const smokeGreen: typeof smoke = () =>
+  Promise.resolve({
+    ok: true,
+    results: [
+      { path: 'healthz', url: 'u', status: 200, ok: true },
+      { path: 'readyz', url: 'u', status: 200, ok: true },
+    ],
+  });
+
+function captureStdout(fn: () => Promise<void>): Promise<string> {
+  const written: string[] = [];
+  const realWrite = process.stdout.write.bind(process.stdout);
+  // Mirror the file-level filter: capture STRING chunks only; Buffer chunks
+  // (the runner's protocol frames) pass through untouched.
+  process.stdout.write = ((chunk: unknown, ...rest: unknown[]) => {
+    if (typeof chunk === 'string') {
+      written.push(chunk);
+      return true;
+    }
+    return realWrite(chunk as never, ...(rest as never[]));
+  });
+  return fn()
+    .then(() => written.join(''))
+    .finally(() => {
+      process.stdout.write = realWrite;
+    });
+}
+
+describe('new CLI flags', () => {
+  it('parses --version, --json, and --dry-run', () => {
+    const parsed = parseArgs(['node', 'uct', 'status', '--json', '--dry-run', '-V']);
+    assert.equal(parsed.version, true);
+    assert.equal(parsed.json, true);
+    assert.equal(parsed.dryRun, true);
+  });
+
+  it('defaults the new flags to false', () => {
+    const parsed = parseArgs(['node', 'uct', 'status']);
+    assert.deepEqual(
+      [parsed.version, parsed.json, parsed.dryRun],
+      [false, false, false],
+    );
+  });
+});
+
+describe('uct --version', () => {
+  it('prints the package.json version and exits cleanly', () => {
+    const out = execFileSync(
+      process.execPath,
+      ['--import', 'tsx', 'src/index.ts', '--version'],
+      { encoding: 'utf8', timeout: 15_000 }, // a routing regression falls into the interactive menu — fail, don't hang
+    ).trim();
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
+    assert.equal(out, pkg.version);
+  });
+});
+
+describe('pruneCandidates (dry-run preview)', () => {
+  it('previews deregistrations with live protection and mutates nothing', async () => {
+    const arns = [`${FAMILY}:45`, `${FAMILY}:44`, `${FAMILY}:43`, `${FAMILY}:42`, `${FAMILY}:41`];
+    const liveOld = `${FAMILY}:41`;
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: liveOld }] },
+      ListTaskDefinitionsCommand: { taskDefinitionArns: arns },
+    });
+
+    const preview = await pruneCandidates(clients, env, 2);
+
+    const backend = preview.find((c) => c.family === env.ecs.backendTaskFamily);
+    assert.deepEqual(backend?.wouldDeregister, [`${FAMILY}:43`, `${FAMILY}:42`]);
+    assert.equal(backend?.kept.includes(liveOld), true);
+    assert.equal(calls.some((c) => c.name === 'DeregisterTaskDefinitionCommand'), false);
+  });
+});
+
+describe('--dry-run previews issue no mutating calls', () => {
+  // Allowlist, not denylist: a FUTURE mutating command name is rejected by
+  // default instead of failing open. (fakeClients also rejects any unscripted
+  // command, so unknown calls fail closed twice over.)
+  const READ_ONLY = [
+    'DescribeServicesCommand',
+    'DescribeTaskDefinitionCommand',
+    'DescribeTasksCommand',
+    'ListTaskDefinitionsCommand',
+    'DescribeImagesCommand',
+  ];
+
+  it('rollbackDryRun reads and reports only', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: `${FAMILY}:42` }] },
+      ListTaskDefinitionsCommand: { taskDefinitionArns: [`${FAMILY}:42`, `${FAMILY}:41`] },
+    });
+    await rollbackDryRun(clients, env);
+    assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
+  });
+
+  it('pruneDryRun reads and reports only', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: `${FAMILY}:42` }] },
+      ListTaskDefinitionsCommand: { taskDefinitionArns: [`${FAMILY}:42`, `${FAMILY}:41`] },
+    });
+    await pruneDryRun(clients, env, 2);
+    assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
+  });
+
+  it('deployDryRun previews from a real repo without building or mutating', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'uct-dryrun-'));
+    try {
+      mkdirSync(join(root, 'backend'), { recursive: true });
+      writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      execFileSync('git', ['add', '.'], { cwd: root });
+      execFileSync(
+        'git',
+        ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'],
+        { cwd: root },
+      );
+
+      const { clients, calls } = fakeClients({
+        DescribeServicesCommand: {
+          services: [
+            {
+              taskDefinition: `${FAMILY}:42`,
+              deployments: [
+                { status: 'PRIMARY', rolloutState: 'COMPLETED', taskDefinition: `${FAMILY}:42` },
+              ],
+            },
+          ],
+        },
+      });
+      await deployDryRun(clients, env, root, { deployBackend: true, runMigrate: false });
+      assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('--json output', () => {
+  it('status --json emits the typed snapshot as one JSON object', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            taskDefinition: `${FAMILY}:42`,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: {
+        DBInstances: [{ DBInstanceStatus: 'available', Endpoint: { Address: 'db.internal' } }],
+      },
+    });
+    const out = await captureStdout(() =>
+      showStatus(clients, env, true, { smokeFn: smokeGreen }),
+    );
+    const parsed = JSON.parse(out) as {
+      env: string;
+      service: { rollout: string; circuitBreakerEnabled: boolean };
+      rds: { status: string };
+      health: { ok: boolean };
+    };
+    assert.equal(parsed.env, 'staging');
+    assert.equal(parsed.service.rollout, 'COMPLETED');
+    assert.equal(parsed.service.circuitBreakerEnabled, true);
+    assert.equal(parsed.rds.status, 'available');
+    assert.equal(parsed.health.ok, true);
+  });
+
+  it('doctor --json emits ok + per-check results', async () => {
+    const token = Buffer.from('AWS:pw', 'utf8').toString('base64');
+    const { clients } = fakeClients({
+      GetCallerIdentityCommand: { Account: env.accountId },
+      GetAuthorizationTokenCommand: { authorizationData: [{ authorizationToken: token }] },
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      DescribeTargetGroupsCommand: { TargetGroups: [{ HealthCheckPath: '/healthz' }] },
+      DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
+      DescribeSecretCommand: {},
+      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: env.logs.backendGroup }] },
+    });
+    const out = await captureStdout(() => runDoctor(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ name: string; ok: boolean }> };
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.checks.length >= 8, true);
+    assert.equal(parsed.checks.every((check) => check.ok), true);
+  });
+});
+
+function cliOpts(over: Partial<ParsedArgs> = {}): ParsedArgs {
+  return {
+    env: 'staging',
+    yes: false,
+    ci: false,
+    skipMigrate: false,
+    migrateOnly: false,
+    backendOnly: false,
+    allowContractMigrations: false,
+    help: false,
+    version: false,
+    json: false,
+    dryRun: false,
+    ...over,
+  };
+}
+
+describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promise)', () => {
+  const READ_ONLY = [
+    'DescribeServicesCommand',
+    'DescribeTaskDefinitionCommand',
+    'ListTaskDefinitionsCommand',
+    'DescribeImagesCommand',
+  ];
+
+  function appRepo(withContractMigration: boolean): string {
+    const root = mkdtempSync(join(tmpdir(), 'uct-dispatch-'));
+    mkdirSync(join(root, 'backend/src/db/migrations'), { recursive: true });
+    writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+    writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+    if (withContractMigration) {
+      writeFileSync(
+        join(root, 'backend/src/db/migrations/V0001__drop.sql'),
+        'DROP TABLE residents;\n',
+      );
+    }
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '.'], { cwd: root });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
+      cwd: root,
+    });
+    return root;
+  }
+
+  const settledService = {
+    services: [
+      {
+        taskDefinition: `${FAMILY}:42`,
+        deployments: [
+          { status: 'PRIMARY', rolloutState: 'COMPLETED', taskDefinition: `${FAMILY}:42` },
+        ],
+      },
+    ],
+  };
+
+  it('deploy --dry-run (with migrate + a CONTRACT finding) mutates nothing and exits 1', async () => {
+    const root = appRepo(true);
+    const savedExitCode = process.exitCode;
+    try {
+      const { clients, calls } = fakeClients({
+        DescribeServicesCommand: settledService,
+        // Live-basis derivation fails -> fallback scans ALL migration files.
+        DescribeTaskDefinitionCommand: () => {
+          throw new Error('unavailable');
+        },
+      });
+      await runAction('deploy', clients, env, root, {
+        commandMode: true,
+        opts: cliOpts({ dryRun: true, ci: true }),
+      });
+      assert.equal(
+        calls.every((c) => READ_ONLY.includes(c.name)),
+        true,
+        JSON.stringify(calls.map((c) => c.name)),
+      );
+      // The contract finding is a blocking condition -> machine-readable exit 1.
+      assert.equal(process.exitCode, 1);
+    } finally {
+      process.exitCode = savedExitCode;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rollback --dry-run and prune --dry-run mutate nothing through the dispatch', async () => {
+    for (const action of ['rollback', 'prune'] as const) {
+      const { clients, calls } = fakeClients({
+        DescribeServicesCommand: { services: [{ taskDefinition: `${FAMILY}:42` }] },
+        ListTaskDefinitionsCommand: { taskDefinitionArns: [`${FAMILY}:42`, `${FAMILY}:41`] },
+      });
+      await runAction(action, clients, env, undefined, {
+        commandMode: true,
+        opts: cliOpts({ dryRun: true }),
+      });
+      assert.equal(
+        calls.every((c) => READ_ONLY.includes(c.name)),
+        true,
+        `${action}: ${JSON.stringify(calls.map((c) => c.name))}`,
+      );
+    }
+  });
+
+  it('build --dry-run touches NO AWS at all (a real build would push)', async () => {
+    const root = appRepo(false);
+    try {
+      const { clients, calls } = fakeClients({});
+      await runAction('build', clients, env, root, {
+        commandMode: true,
+        opts: cliOpts({ dryRun: true, targets: ['backend', 'flyway'] }),
+      });
+      assert.equal(calls.length, 0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('read-only actions REJECT --dry-run instead of silently ignoring it', async () => {
+    const { clients } = fakeClients({});
+    for (const action of ['status', 'logs', 'doctor']) {
+      await assert.rejects(
+        runAction(action, clients, env, undefined, {
+          commandMode: true,
+          opts: cliOpts({ dryRun: true }),
+        }),
+        /--dry-run is not applicable/,
+        action,
+      );
+    }
+  });
+});
+
+describe('dry-run edge branches', () => {
+  it('rollbackDryRun reports when there is NO previous revision, read-only', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: `${FAMILY}:42` }] },
+      ListTaskDefinitionsCommand: { taskDefinitionArns: [`${FAMILY}:42`] },
+    });
+    await rollbackDryRun(clients, env);
+    assert.equal(
+      calls.every((c) =>
+        ['DescribeServicesCommand', 'ListTaskDefinitionsCommand'].includes(c.name),
+      ),
+      true,
+    );
+  });
+});
+
+describe('dry-run override parity', () => {
+  it('with --allow-contract-migrations, contract findings do not block the preview', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'uct-override-'));
+    const savedExitCode = process.exitCode;
+    try {
+      mkdirSync(join(root, 'backend/src/db/migrations'), { recursive: true });
+      writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(root, 'backend/src/db/migrations/V0001__drop.sql'), 'DROP TABLE x;\n');
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      execFileSync('git', ['add', '.'], { cwd: root });
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
+        cwd: root,
+      });
+      const { clients } = fakeClients({
+        DescribeServicesCommand: {
+          services: [
+            {
+              taskDefinition: `${FAMILY}:42`,
+              deployments: [
+                { status: 'PRIMARY', rolloutState: 'COMPLETED', taskDefinition: `${FAMILY}:42` },
+              ],
+            },
+          ],
+        },
+        DescribeTaskDefinitionCommand: () => {
+          throw new Error('unavailable'); // fallback scan
+        },
+      });
+      await deployDryRun(
+        clients,
+        env,
+        root,
+        { deployBackend: true, runMigrate: true },
+        { allowContractMigrations: true },
+      );
+      // Parity with reality: the real run would proceed under the override.
+      assert.notEqual(process.exitCode, 1);
+    } finally {
+      process.exitCode = savedExitCode;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('dry-run migrate-only parity', () => {
+  it('reports an in-flight rollout as informational (no exit 1) — the real migrate does not refuse', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'uct-migdry-'));
+    const savedExitCode = process.exitCode;
+    try {
+      mkdirSync(join(root, 'backend/src/db/migrations'), { recursive: true });
+      writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+      writeFileSync(
+        join(root, 'backend/src/db/migrations/V0001__additive.sql'),
+        'CREATE TABLE a (id int);\n',
+      );
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      execFileSync('git', ['add', '.'], { cwd: root });
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
+        cwd: root,
+      });
+
+      const inFlight = {
+        services: [
+          {
+            taskDefinition: `${FAMILY}:42`,
+            deployments: [
+              { status: 'PRIMARY', rolloutState: 'IN_PROGRESS', taskDefinition: `${FAMILY}:42` },
+              { status: 'ACTIVE', rolloutState: 'COMPLETED', taskDefinition: `${FAMILY}:41` },
+            ],
+          },
+        ],
+      };
+      const { clients } = fakeClients({
+        DescribeServicesCommand: inFlight,
+        DescribeTaskDefinitionCommand: () => {
+          throw new Error('unavailable'); // clean-SQL fallback scan
+        },
+      });
+      await deployDryRun(clients, env, root, { deployBackend: false, runMigrate: true });
+      // In-flight is informational for migrate-only: no blocking exit code.
+      assert.notEqual(process.exitCode, 1);
+    } finally {
+      process.exitCode = savedExitCode;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('--json red paths', () => {
+  it('doctor --json reports ok:false when a check fails', async () => {
+    const { clients } = fakeClients({
+      GetCallerIdentityCommand: { Account: env.accountId },
+      GetAuthorizationTokenCommand: () => {
+        throw new Error('AccessDenied');
+      },
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      DescribeTargetGroupsCommand: { TargetGroups: [{ HealthCheckPath: '/healthz' }] },
+      DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
+      DescribeSecretCommand: {},
+      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: env.logs.backendGroup }] },
+    });
+    const out = await captureStdout(() => runDoctor(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ name: string; ok: boolean }> };
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.checks.find((c) => c.name === 'ecr')?.ok, false);
+  });
+});

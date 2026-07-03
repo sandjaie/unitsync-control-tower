@@ -5,17 +5,16 @@
  *   the ALB target-group health-check path (the circuit breaker's trigger), and
  *   HTTP health. Absorbs + extends aws-ops.sh `doctor`. Always completes and
  *   prints a per-category report; never throws mid-report.
- * Consumers: the interactive menu + `doctor` command.
+ * Consumers: index.ts (interactive menu + `doctor` command).
  * Feature: UnitSync deploy control tower — doctor/preflight.
  */
 
 import * as p from '@clack/prompts';
-import { DescribeTargetGroupsCommand, ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balancing-v2';
-import { GetAuthorizationTokenCommand } from '@aws-sdk/client-ecr';
-import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
 import { assertAccount } from '../aws/clients.js';
+import { ecrLogin } from '../aws/ecr.js';
+import { targetGroupHealthCheckPath } from '../aws/alb.js';
 import { serviceStatus, rdsStatus, secretReachable } from '../aws/status.js';
 import { logGroupExists } from '../aws/logs.js';
 import { smoke } from '../aws/health.js';
@@ -27,8 +26,13 @@ interface Check {
   readonly detail: string;
 }
 
-/** Run every preflight check and print a categorised report. */
-export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<void> {
+/** Run every preflight check and print a categorised report (or JSON). */
+export async function runDoctor(
+  clients: AwsClients,
+  env: EnvConfig,
+  json = false,
+  deps: { smokeFn?: typeof smoke } = {},
+): Promise<void> {
   const checks: Check[] = [];
   const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
 
@@ -40,12 +44,15 @@ export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<vo
     add('credentials', false, (e as Error).message.split('\n')[0] ?? 'not logged in');
   }
 
-  // 2. ECR reachability (can we get a push token?)
+  // 2. ECR reachability (can we get a push token?). The credentials are
+  // discarded — this only proves the role can obtain them.
   try {
-    await clients.ecr.send(new GetAuthorizationTokenCommand({}));
+    await ecrLogin(clients, env);
     add('ecr', true, 'authorization token obtained');
-  } catch {
-    add('ecr', false, 'GetAuthorizationToken failed (IAM?)');
+  } catch (e) {
+    // ecrLogin can also fail on a missing/malformed token — report the real
+    // cause, not a blanket IAM guess.
+    add('ecr', false, (e as Error).message.split('\n')[0] ?? 'GetAuthorizationToken failed');
   }
 
   // 3. Service
@@ -63,14 +70,7 @@ export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<vo
 
   // 4. ALB target-group health-check path — the circuit breaker's trigger.
   try {
-    const elb = new ElasticLoadBalancingV2Client({
-      region: env.region,
-      credentials: fromNodeProviderChain({ profile: env.profile }),
-    });
-    const tg = await elb.send(
-      new DescribeTargetGroupsCommand({ TargetGroupArns: [env.alb.targetGroupArn] }),
-    );
-    const path = tg.TargetGroups?.[0]?.HealthCheckPath;
+    const path = await targetGroupHealthCheckPath(clients, env);
     const healthy = path === '/healthz';
     add(
       'alb-healthcheck',
@@ -96,10 +96,14 @@ export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<vo
   add('log-group', await logGroupExists(clients, env), env.logs.backendGroup);
 
   // 7. HTTP health
-  const health = await smoke(env);
+  const health = await (deps.smokeFn ?? smoke)(env);
   for (const r of health.results) add(`http:${r.path}`, r.ok, `${r.status}`);
 
   const failed = checks.filter((ch) => !ch.ok).length;
+  if (json) {
+    process.stdout.write(`${JSON.stringify({ env: env.key, ok: failed === 0, checks })}\n`);
+    return;
+  }
   const body = checks
     .map((ch) => `${ch.ok ? glyph.ok : glyph.err} ${c.bold(ch.name.padEnd(16))} ${c.dim(ch.detail)}`)
     .join('\n');

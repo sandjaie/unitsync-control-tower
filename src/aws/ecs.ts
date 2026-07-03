@@ -8,7 +8,8 @@
  *   the SDK's RegisterTaskDefinition input type structurally excludes the
  *   read-only describe-only fields, which is why this avoids the whole class
  *   of bugs the YAML+jq approach had.
- * Consumers: commands/deploy.ts, commands/rollback.ts.
+ * Consumers: commands/deploy.ts, commands/rollback.ts, commands/prune.ts,
+ *   commands/migration-safety.ts, commands/dry-run.ts.
  * Feature: UnitSync deploy control tower — ECS deploy mechanics.
  */
 
@@ -137,10 +138,18 @@ export interface WaitServiceStableOptions {
  * be baked into a revision), then runs it with FLYWAY_URL + FLYWAY_USER env
  * overrides. FLYWAY_PASSWORD is already a task-def secret.
  */
+export interface FlywayWaitOptions {
+  /** Seconds to wait for the migrate task to stop (default 600). */
+  readonly maxWaitSeconds?: number;
+  /** Waiter poll floor in seconds (default SDK's 6; tests shrink it). */
+  readonly minDelaySeconds?: number;
+}
+
 export async function runFlywayMigrate(
   clients: AwsClients,
   env: EnvConfig,
   migrateImage: string,
+  wait: FlywayWaitOptions = {},
 ): Promise<MigrateResult> {
   const revisionArn = await registerRevisionWithImage(
     clients,
@@ -185,7 +194,11 @@ export async function runFlywayMigrate(
   // the exitCode read (which treats a null/absent exitCode as a failure).
   try {
     await waitUntilTasksStopped(
-      { client: clients.ecs, maxWaitTime: 600 },
+      {
+        client: clients.ecs,
+        maxWaitTime: wait.maxWaitSeconds ?? 600,
+        ...(wait.minDelaySeconds !== undefined ? { minDelay: wait.minDelaySeconds } : {}),
+      },
       { cluster: env.ecs.cluster, tasks: [taskArn] },
     );
   } catch {
@@ -251,6 +264,11 @@ export async function waitServiceStable(
   const startedAt = Date.now();
   const maxWaitMs = (options.maxWaitSeconds ?? 900) * 1000;
   const intervalMs = options.intervalMs ?? 15_000;
+  // DescribeServices can lag the just-issued UpdateService: on the very first
+  // polls the new PRIMARY deployment may not be visible yet, which would make
+  // "expected deployment gone" fire seconds into a healthy roll. Only honor it
+  // after the expected deployment has been SEEN at least once.
+  let expectedSeen = false;
 
   for (;;) {
     const progress = await serviceWaitProgress(
@@ -259,15 +277,111 @@ export async function waitServiceStable(
       startedAt,
       options.expectedTaskDefArn,
     );
-    await options.onProgress?.(progress);
+    try {
+      await options.onProgress?.(progress);
+    } catch {
+      // Progress reporting is cosmetic (spinner text, checkpoint log lines).
+      // A throw here must never decide the deploy outcome.
+    }
 
-    if (progress.stable || progress.expectedDeploymentGone) return progress;
+    // "Seen" = the expected deployment is visible, or the service's desired
+    // task-def is already the expected one (UpdateService has taken effect).
+    if (
+      !options.expectedTaskDefArn ||
+      progress.deployments.some((d) => d.taskDef === options.expectedTaskDefArn) ||
+      progress.serviceTaskDef === options.expectedTaskDefArn
+    ) {
+      expectedSeen = true;
+    }
+    // A `stable` snapshot only ends the watch if the single settled deployment
+    // is actually ON the expected revision (or no expectation was given).
+    // Two stale-read shapes must not end the watch early:
+    //   - the whole snapshot is pre-deploy (desired AND deployment still old);
+    //   - the desired task-def already shows the new revision (UpdateService
+    //     sets it immediately) while `deployments` still lags with a single
+    //     COMPLETED PRIMARY on the OLD revision — the desired field alone
+    //     proves nothing about what is serving.
+    // So gate on the DEPLOYMENT's task definition, the same signal
+    // rolloutSettledOn uses. Stability on a different revision ends the watch
+    // only through the gone-after-seen path below (a real breaker rollback).
+    const stableOnExpected =
+      progress.stable &&
+      (!options.expectedTaskDefArn ||
+        (progress.serviceTaskDef === options.expectedTaskDefArn &&
+          progress.deployments[0]?.taskDef === options.expectedTaskDefArn));
+    if (stableOnExpected || (progress.expectedDeploymentGone && expectedSeen)) return progress;
     if (Date.now() - startedAt >= maxWaitMs) {
       throw new Error(`ECS service did not stabilise within ${Math.round(maxWaitMs / 1000)}s`);
     }
 
     await sleep(intervalMs);
   }
+}
+
+/**
+ * Whether the service has actually SETTLED on `taskDefArn`: a single PRIMARY
+ * deployment on that revision, counts matched, rollout completed. Unlike
+ * `liveTaskDef` (which reads `service.taskDefinition` — the DESIRED config that
+ * UpdateService sets immediately), this cannot report success while old tasks
+ * are still serving and the rollout is unconverged.
+ */
+export async function rolloutSettledOn(
+  clients: AwsClients,
+  env: EnvConfig,
+  taskDefArn: string,
+): Promise<boolean> {
+  const progress = await serviceWaitProgress(clients, env, Date.now(), taskDefArn);
+  return (
+    progress.stable &&
+    progress.serviceTaskDef === taskDefArn &&
+    progress.deployments.length === 1 &&
+    progress.deployments[0]?.taskDef === taskDefArn
+  );
+}
+
+/**
+ * Refuse to start a deploy while another rollout is in flight (UCT-11), and
+ * return the service's current task-def from the SAME snapshot so the caller's
+ * pre-deploy capture cannot describe a different state than the clearance.
+ * The breaker/arbiter logic in deployBackend assumes a single actor: two
+ * interleaved UpdateService calls make "which revision rolled back?"
+ * unanswerable. In flight = more than one deployment, OR a sole deployment
+ * still IN_PROGRESS (e.g. the tail of a breaker rollback) — a deploy started
+ * then would capture a still-converging revision as its revert target.
+ * A sole COMPLETED (or rolloutState-less) deployment passes even with
+ * mismatched counts: deploying a fix over a crash-looping revision is
+ * legitimate operator action. The manual `uct rollback` escape hatch
+ * deliberately does NOT use this guard.
+ */
+export async function assertNoRolloutInFlight(
+  clients: AwsClients,
+  env: EnvConfig,
+): Promise<string> {
+  const desc = await clients.ecs.send(
+    new DescribeServicesCommand({ cluster: env.ecs.cluster, services: [env.ecs.service] }),
+  );
+  const svc = desc.services?.[0];
+  if (!svc?.taskDefinition) {
+    throw new Error(`Could not read service '${env.ecs.service}' for the in-flight check`);
+  }
+  const deployments = svc.deployments ?? [];
+  const soleInProgress =
+    deployments.length === 1 && deployments[0]?.rolloutState === 'IN_PROGRESS';
+  if (deployments.length > 1 || soleInProgress) {
+    const summary = deployments
+      .map(
+        (d) =>
+          `${d.status ?? '?'}:${(d.taskDefinition ?? '?').split('/').pop() ?? '?'}` +
+          `/${d.rolloutState ?? '?'}`,
+      )
+      .join(', ');
+    throw new Error(
+      `A rollout is already in flight on '${env.ecs.service}' (${summary}). ` +
+        `Refusing to start a concurrent deploy — wait for it to settle ('uct status') ` +
+        `or intervene with 'uct rollback'.`,
+    );
+  }
+  return svc.taskDefinition;
 }
 
 /** The task-def ARN the service is currently running. */
@@ -367,23 +481,33 @@ export async function previousBackendRevision(
   env: EnvConfig,
   afterArn: string,
 ): Promise<string | null> {
-  const list = await clients.ecs.send(
-    new ListTaskDefinitionsCommand({
-      familyPrefix: env.ecs.backendTaskFamily,
-      status: 'ACTIVE',
-      sort: 'DESC',
-      maxResults: 100,
-    }),
-  );
-  const arns = (list.taskDefinitionArns ?? []).filter(
-    (a) => familyOf(a) === env.ecs.backendTaskFamily,
-  );
+  const arns = await listActiveFamilyArns(clients, env.ecs.backendTaskFamily);
   const idx = arns.indexOf(afterArn);
   if (idx === -1) {
     // afterArn not in the ACTIVE list — can't reason about "before" it safely.
     return null;
   }
   return arns[idx + 1] ?? null; // the next-older revision, or none
+}
+
+/** All ACTIVE revisions of the EXACT family, newest first, fully paginated. */
+async function listActiveFamilyArns(clients: AwsClients, family: string): Promise<string[]> {
+  const arns: string[] = [];
+  let nextToken: string | undefined;
+  do {
+    const list = await clients.ecs.send(
+      new ListTaskDefinitionsCommand({
+        familyPrefix: family,
+        status: 'ACTIVE',
+        sort: 'DESC',
+        maxResults: 100,
+        ...(nextToken ? { nextToken } : {}),
+      }),
+    );
+    arns.push(...(list.taskDefinitionArns ?? []).filter((a) => familyOf(a) === family));
+    nextToken = list.nextToken;
+  } while (nextToken);
+  return arns;
 }
 
 /** Deregister ACTIVE task-definition revisions older than the newest `keep`. */
@@ -400,44 +524,72 @@ export function selectStaleTaskDefinitions(
   };
 }
 
-export async function pruneTaskDefinitionFamily(
-  clients: AwsClients,
-  family: string,
-  keep: number,
-): Promise<PruneResult> {
-  const arns: string[] = [];
-  let nextToken: string | undefined;
-  do {
-    const list = await clients.ecs.send(
-      new ListTaskDefinitionsCommand({
-        familyPrefix: family,
-        status: 'ACTIVE',
-        sort: 'DESC',
-        maxResults: 100,
-        ...(nextToken ? { nextToken } : {}),
-      }),
-    );
-    arns.push(...(list.taskDefinitionArns ?? []).filter((a) => familyOf(a) === family));
-    nextToken = list.nextToken;
-  } while (nextToken);
 
-  const { kept, stale } = selectStaleTaskDefinitions(arns, keep);
-  const deregistered: string[] = [];
-  for (const arn of stale) {
-    await clients.ecs.send(new DeregisterTaskDefinitionCommand({ taskDefinition: arn }));
-    deregistered.push(arn);
-  }
-  return { family, kept, deregistered };
+export interface FamilyPrunePlan {
+  readonly family: string;
+  readonly kept: string[];
+  readonly wouldDeregister: string[];
 }
 
-/** Prune both UnitSync backend task-definition families. */
+/** The pure kept/doomed partition shared by the preview AND the real prune —
+ * one implementation, so `--dry-run` can never lie about what prune does. */
+export function planFamilyPrune(
+  family: string,
+  arnsNewestFirst: readonly string[],
+  keep: number,
+  protectedArns: readonly string[],
+): FamilyPrunePlan {
+  const { kept, stale } = selectStaleTaskDefinitions(arnsNewestFirst, keep);
+  const guarded = new Set(protectedArns);
+  return {
+    family,
+    kept: [...kept, ...stale.filter((a) => guarded.has(a))],
+    wouldDeregister: stale.filter((a) => !guarded.has(a)),
+  };
+}
+
+/**
+ * What a prune WOULD deregister, per family, without touching anything.
+ * This is BOTH the `--dry-run` preview and the plan the real prune executes —
+ * the family list and live-revision protection live only here.
+ */
+export async function pruneCandidates(
+  clients: AwsClients,
+  env: EnvConfig,
+  keep: number,
+): Promise<FamilyPrunePlan[]> {
+  const live = await liveTaskDef(clients, env);
+  const plan = async (family: string, protectedArns: readonly string[]) =>
+    planFamilyPrune(family, await listActiveFamilyArns(clients, family), keep, protectedArns);
+  return Promise.all([
+    plan(env.ecs.backendTaskFamily, [live]),
+    plan(env.ecs.flywayTaskFamily, []),
+  ]);
+}
+
+/**
+ * Prune both UnitSync backend task-definition families by EXECUTING the same
+ * plan `pruneCandidates` previews (compute-then-execute — no second copy of
+ * the protection policy). The revision the service is CURRENTLY on is never
+ * deregistered, even when it has fallen outside the keep window (e.g. an
+ * operator prune while the service sits on an old revision after a breaker
+ * rollback) — deregistering it would make it impossible to re-point the
+ * service back to it.
+ */
 export async function pruneDeployTaskDefinitions(
   clients: AwsClients,
   env: EnvConfig,
   keep: number,
 ): Promise<PruneResult[]> {
-  return Promise.all([
-    pruneTaskDefinitionFamily(clients, env.ecs.backendTaskFamily, keep),
-    pruneTaskDefinitionFamily(clients, env.ecs.flywayTaskFamily, keep),
-  ]);
+  const plans = await pruneCandidates(clients, env, keep);
+  const results: PruneResult[] = [];
+  for (const plan of plans) {
+    const deregistered: string[] = [];
+    for (const arn of plan.wouldDeregister) {
+      await clients.ecs.send(new DeregisterTaskDefinitionCommand({ taskDefinition: arn }));
+      deregistered.push(arn);
+    }
+    results.push({ family: plan.family, kept: plan.kept, deregistered });
+  }
+  return results;
 }

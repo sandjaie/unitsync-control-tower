@@ -74,7 +74,7 @@ Required on every PR, before merge into `develop`.
 
 ## Severity scale
 
-- **Critical/Blocker** — secret exposure, account-guard bypass, production reachability,
+- **Blocker** — secret exposure, account-guard bypass, production reachability,
   or a silenced migration gate.
 - **High** — an exploitable or state-corrupting risk in normal staging use.
 - **Medium** — a risk needing a fix, explicit user acceptance, or a tracked gap.
@@ -98,7 +98,7 @@ Required on every PR, before merge into `develop`.
 
 ## Merge condition
 
-Fail if any critical or high security finding is unresolved. Medium findings need a fix,
+Fail if any blocker or high security finding is unresolved. Medium findings need a fix,
 explicit user acceptance, or a tracked gap in `docs/GAP-REGISTER.md`.
 
 Verdict aside, the Review-and-Fix Loop in `docs/agent-workflow.md` governs the merge:

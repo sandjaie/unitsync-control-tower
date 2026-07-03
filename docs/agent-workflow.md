@@ -60,9 +60,9 @@ Before editing:
 type(scope): summary
 ```
 
-Allowed common types:
+Allowed common types (enforced by the commit-msg hook):
 
-- `feature`
+- `feature` (alias `feat` accepted)
 - `fix`
 - `chore`
 - `docs`
@@ -149,7 +149,7 @@ Focus:
 - Dependency or supply-chain risk introduced by the change.
 - Database migration safety and forward-only rollback behavior.
 
-Merge condition: no unresolved critical or high security findings. Medium findings need either a fix, explicit user acceptance, or a tracked gap.
+Merge condition: no unresolved blocker or high security findings. Medium findings need either a fix, explicit user acceptance, or a tracked gap.
 
 ### Test Auditor
 
@@ -225,6 +225,12 @@ Release PRs must:
 - Be approved by the user or release owner.
 
 Hotfix PRs to `main` require explicit user approval and must be back-merged or cherry-picked into `develop` immediately after release.
+
+### Release Tagging (UCT-7)
+
+- On every promotion to `main`, tag the merge commit `v<version>` (e.g. `v0.1.1`) and bump `package.json` `version` on `develop` afterwards.
+- Consumers (the future app-repo GitHub Actions wrapper) pin a build with `npm install github:sandjaie/unitsync-control-tower#v<version>` — the `prepare` script builds `dist/` on install, and `uct --version` reports what is running.
+- CI credential seam: `uct` resolves AWS credentials ONLY via `fromIni` on the env's named profile. A CI wrapper with OIDC credentials must materialize that profile in shared config before invoking `uct` (e.g. `aws configure set profile.unitsync-staging-admin.credential_process ...` or writing the profile file) — do NOT weaken `makeClients` to accept ambient env credentials.
 
 ## Agent Handoff
 

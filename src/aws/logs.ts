@@ -1,8 +1,9 @@
 /**
  * File: src/aws/logs.ts
- * Purpose: CloudWatch Logs reads for the backend service — a recent window and
- *   a live tail (the ops surface absorbed from aws-ops.sh `logs`).
- * Consumers: commands/logs.ts.
+ * Purpose: CloudWatch Logs reads for the backend service — recent-window
+ *   fetches (the ops surface absorbed from aws-ops.sh `logs`; a live tail is a
+ *   possible future addition).
+ * Consumers: commands/logs.ts, commands/doctor.ts, commands/deploy.ts.
  * Feature: UnitSync deploy control tower — CloudWatch log reads.
  */
 

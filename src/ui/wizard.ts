@@ -97,17 +97,20 @@ export async function pickDeployPlan(): Promise<{ deployBackend: boolean; runMig
   return { deployBackend: targets.includes('backend'), runMigrate: targets.includes('migrate') };
 }
 
-/** Confirm a write action against a live environment. */
+/** Confirm a write action against a live environment. Shows the resolved app
+ * repo path — what gets BUILT is whatever this points at, so the operator must
+ * see it before approving. */
 export async function confirmDeploy(
   envLabel: string,
   plan: { deployBackend: boolean; runMigrate: boolean },
+  repoPath: string,
 ): Promise<boolean> {
   const actions = [
     ...(plan.runMigrate ? ['run Flyway migrations'] : []),
     ...(plan.deployBackend ? ['roll the backend service'] : []),
   ].join(' and ');
   const go = await p.confirm({
-    message: `Deploy to ${envLabel} (live)? This will build, ${actions}.`,
+    message: `Deploy to ${envLabel} (live)? This will build ${repoPath}, ${actions}.`,
     initialValue: false,
   });
   return unwrap(go);

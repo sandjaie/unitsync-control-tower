@@ -20,6 +20,11 @@ export interface ParsedArgs {
   readonly backendOnly: boolean;
   readonly allowContractMigrations: boolean;
   readonly help: boolean;
+  readonly version: boolean;
+  /** Machine-readable JSON output for read commands (status, doctor). */
+  readonly json: boolean;
+  /** Print intended actions from read-only lookups; exit before any mutation. */
+  readonly dryRun: boolean;
   readonly sinceMinutes?: number;
   readonly keep?: number;
 }
@@ -40,6 +45,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   let backendOnly = false;
   let allowContractMigrations = false;
   let help = false;
+  let version = false;
+  let json = false;
+  let dryRun = false;
   let sinceMinutes: number | undefined;
   let keep: number | undefined;
 
@@ -50,6 +58,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '-h' || a === '--help') help = true;
+    else if (a === '-V' || a === '--version') version = true;
+    else if (a === '--json') json = true;
+    else if (a === '--dry-run') dryRun = true;
     else if (a === '--env') env = requireValue(args, ++i, '--env') as EnvKey;
     else if (a?.startsWith('--env=')) env = a.slice('--env='.length) as EnvKey;
     else if (a === '--repo') repo = requireValue(args, ++i, '--repo');
@@ -65,8 +76,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     else if (a === '--allow-contract-migrations') allowContractMigrations = true;
     else if (a === '--since') sinceMinutes = parsePositiveInt(requireValue(args, ++i, '--since'), '--since');
     else if (a?.startsWith('--since=')) sinceMinutes = parsePositiveInt(a.slice('--since='.length), '--since');
-    else if (a === '--keep') keep = parsePositiveInt(requireValue(args, ++i, '--keep'), '--keep');
-    else if (a?.startsWith('--keep=')) keep = parsePositiveInt(a.slice('--keep='.length), '--keep');
+    else if (a === '--keep') keep = parseKeep(requireValue(args, ++i, '--keep'));
+    else if (a?.startsWith('--keep=')) keep = parseKeep(a.slice('--keep='.length));
     else if (a?.startsWith('-')) throw new Error(`Unknown option '${a}'. Use --help for usage.`);
     else if (!action) action = a;
     else throw new Error(`Unexpected argument '${a}'. Use --help for usage.`);
@@ -83,6 +94,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
     backendOnly,
     allowContractMigrations,
     help,
+    version,
+    json,
+    dryRun,
     ...(sinceMinutes !== undefined ? { sinceMinutes } : {}),
     ...(keep !== undefined ? { keep } : {}),
   };
@@ -97,6 +111,14 @@ function requireValue(args: string[], index: number, flag: string): string {
 function parsePositiveInt(raw: string, flag: string): number {
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) throw new Error(`${flag} must be a positive integer.`);
+  return value;
+}
+
+/** The prune domain requires keep >= 2 — enforce it at parse time so every
+ * path (prune command, deploy post-success prune) fails fast and identically. */
+function parseKeep(raw: string): number {
+  const value = parsePositiveInt(raw, '--keep');
+  if (value < 2) throw new Error('--keep must be an integer >= 2.');
   return value;
 }
 

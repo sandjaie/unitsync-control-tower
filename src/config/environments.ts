@@ -4,7 +4,7 @@
  *   touches, per environment. Every literal here comes from the infra repo's
  *   `dump-staging-outputs.sh --flat` (Terragrunt outputs); when infra changes
  *   a resource name, this is the ONE place to update.
- * Consumers: the AWS client factory + every command (build/deploy/status/…).
+ * Consumers: (many) — the client factory, every aws/* wrapper and command, index.ts.
  * Feature: UnitSync deploy control tower — environment/resource registry.
  */
 
@@ -16,7 +16,6 @@ export interface EnvConfig {
   readonly profile: string;
   readonly accountId: string;
   readonly region: string;
-  /** us-east-1 for ACM certs consumed by CloudFront (frontends). */
   readonly ecr: {
     readonly registry: string;
     /** The account that OWNS the ECR repos — cross-account (shared) from the env's own account. */
@@ -49,12 +48,9 @@ export interface EnvConfig {
   };
   readonly secrets: {
     readonly runtime: string;
-    readonly databaseUrl: string;
-    readonly ssmConfigPrefix: string;
   };
   readonly alb: {
     readonly targetGroupArn: string;
-    readonly dnsName: string;
   };
   readonly api: {
     /** Public API host for /healthz + /readyz smoke checks. */
@@ -116,14 +112,14 @@ const STAGING: EnvConfig = {
     backendGroup: '/ecs/us-stg-ap-south-1-backend-api',
   },
   secrets: {
+    // Only the runtime secret is read (doctor reachability). Other infra
+    // outputs (database-url secret, SSM prefix, ALB DNS) are re-added from
+    // dump-staging-outputs.sh when a command actually needs them.
     runtime: '/us/stg/backend/runtime',
-    databaseUrl: '/us/stg/backend/database-url',
-    ssmConfigPrefix: '/us/stg/backend/config',
   },
   alb: {
     targetGroupArn:
       'arn:aws:elasticloadbalancing:ap-south-1:928747699841:targetgroup/us-stg-api-tg-01/41e03e1c09fcd638',
-    dnsName: 'us-stg-api-alb-01-1008341804.ap-south-1.elb.amazonaws.com',
   },
   api: {
     baseHost: 'api.stg.unitsync.one',
@@ -156,5 +152,3 @@ export function resolveEnv(key: EnvKey): EnvConfig {
   }
   return env;
 }
-
-export const AVAILABLE_ENVS = Object.keys(ENVIRONMENTS) as EnvKey[];

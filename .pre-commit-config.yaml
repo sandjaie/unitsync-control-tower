@@ -1,5 +1,5 @@
 minimum_pre_commit_version: "4.5.1"
-default_install_hook_types: [pre-commit]
+default_install_hook_types: [pre-commit, commit-msg]
 
 repos:
   - repo: local
@@ -22,13 +22,20 @@ repos:
         entry: node scripts/pre-commit/scan-secrets.mjs
         language: system
         types: [text]
-        exclude: ^(dist|node_modules|package-lock\.json)$
+        exclude: ^(dist|node_modules)/
 
       - id: source-file-headers
         name: enforce source file headers
         entry: node scripts/pre-commit/check-source-headers.mjs
         language: system
-        files: ^src/.*\.tsx?$
+        files: ^src/.*\.ts$
+
+      - id: header-consumers-truth
+        name: enforce Consumers header truth
+        entry: node scripts/pre-commit/check-header-consumers.mjs
+        language: system
+        files: ^src/.*\.ts$
+        pass_filenames: false
 
       - id: package-lock-sanity
         name: package lock sanity
@@ -50,6 +57,19 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+
+      - id: npm-test
+        name: npm test
+        entry: npm test
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: commit-message-format
+        name: commit message format
+        entry: node scripts/pre-commit/check-commit-message.mjs
+        language: system
+        stages: [commit-msg]
 
       - id: block-generated-dist
         name: block generated dist commits

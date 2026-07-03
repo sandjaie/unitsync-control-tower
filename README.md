@@ -41,34 +41,51 @@ uct migrate              # build flyway image + run migration gate only
 uct build                # prompt for backend images and/or local frontend artifacts
 uct build --targets backend,flyway
 uct build --targets frontends
+uct deploy --dry-run     # read-only preview: repo/sha, preflight, service state — mutates nothing
 uct status               # service / tasks / RDS / health snapshot
+uct status --json        # same, machine-readable (doctor supports --json too)
 uct logs --since 30      # recent backend CloudWatch logs
 uct doctor               # preflight: creds, ECR, service, ALB health-check path, RDS, secret
-uct rollback             # revert to the previous task-def revision
-uct prune --keep 20      # deregister stale backend/flyway task-def revisions
+uct rollback             # revert to the previous task-def revision (--dry-run previews)
+uct prune --keep 20      # deregister stale task-def revisions (--dry-run lists candidates)
+uct --version            # print the running uct version
 uct <action> --env staging --repo /path/to/unitsync
 ```
 
 `--repo` (or `UNITSYNC_REPO`) points at the app repo for docker and frontend builds; defaults to `~/dev/unitsync`.
 
+Every deploy/migrate/rollback/prune run that reaches its mutation phase —
+including ones that end in a thrown refusal there — appends a JSON audit line
+to `~/.uct/audit.log` (`UCT_AUDIT_DIR` overrides); `--ci` also prints it to
+stdout. Runs cancelled before mutating (confirm gate, preflight block, build
+failure, flag validation) append nothing. (`uct build` pushes are not audited;
+the pushed ECR tags are their record.)
+
 ## Deploy sequence (the safety gates)
 
-1. **Migration safety preflight.** Before Flyway runs, scans candidate migration
-   SQL for contract/destructive statements (`DROP`, `RENAME`, `SET NOT NULL`,
-   etc.) and requires an explicit confirmation or `--allow-contract-migrations`.
-2. **Flyway migrate — hard gate.** Registers a fresh migrate task-def revision at
+0. **Single-actor guard.** Refuses to start while another rollout is already
+   in flight on the service (more than one deployment, or a sole deployment
+   still converging).
+1. **Migration safety preflight.** Before anything is built, scans candidate
+   migration SQL (including uncommitted working-tree changes) for contract/
+   destructive statements (`DROP`, `RENAME`, `SET NOT NULL`, etc.) and requires
+   an explicit confirmation or `--allow-contract-migrations`.
+2. **Build + push** both images to ECR by immutable digest (after verifying the
+   resolved `--repo` actually is the app repo).
+3. **Flyway migrate — hard gate.** Registers a fresh migrate task-def revision at
    the built digest (RunTask can't override an image), runs it, **aborts unless exit 0**.
-3. **Register** a new backend task-def revision at the built digest (preserves the
+4. **Register** a new backend task-def revision at the built digest (preserves the
    infra-owned shape via the typed SDK input).
-4. **Roll** the service with the deployment **circuit breaker** (auto-rollback on
+5. **Roll** the service with the deployment **circuit breaker** (auto-rollback on
    the ALB `/healthz` check).
-5. **Rollback detection** — if the service settles on a different task-def, the
-   breaker reverted it; report failure.
-6. **Smoke** `/healthz` + `/readyz` — and on smoke failure **actively re-point** to
+6. **Rollback detection** — if the service settles on a different task-def, the
+   breaker reverted it; report failure. If the rollout never verifiably settles
+   on the new revision, fail as `rollout-timeout` rather than declaring success.
+7. **Smoke** `/healthz` + `/readyz` — and on smoke failure **actively re-point** to
    the previous revision (the breaker only reacts to `/healthz`, so a broken
    `/readyz` needs an explicit revert).
-7. **Prune** stale backend + Flyway task-definition revisions, keeping the newest
-   20 per family by default (`--keep` overrides).
+8. **Prune** stale backend + Flyway task-definition revisions, keeping the newest
+   20 per family by default (`--keep` overrides; the live revision is never pruned).
 
 ## Scope today
 
