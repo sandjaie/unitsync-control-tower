@@ -35,7 +35,13 @@ export async function pruneTaskDefinitions(
 
   const s = p.spinner();
   s.start(`Pruning task-definition revisions (keep ${keep})`);
-  const results = await pruneDeployTaskDefinitions(clients, env, keep);
+  let results;
+  try {
+    results = await pruneDeployTaskDefinitions(clients, env, keep);
+  } catch (e) {
+    s.stop(`Prune failed: ${(e as Error).message}`, 1);
+    throw e;
+  }
   const total = results.reduce((sum, result) => sum + result.deregistered.length, 0);
   s.stop(`Pruned ${total} stale revision(s); kept newest ${keep} per family ✔`);
 }

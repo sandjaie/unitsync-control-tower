@@ -15,32 +15,36 @@ This is part of **UnitSync Epic 62 — the DigitalOcean → AWS migration**, Pha
 - **The app repo owns build + deploy; the infra repo owns the runtime shape.** The ECS task-def *image tag* is a *release pointer*, not infrastructure — so the deploy pipeline (this tool) registers new task-def revisions, and Terraform `ignore_changes` the image so it never reverts a deployed revision. (See the app repo's `docs/infra/aws/62-phase-b-infra-prerequisites.md`.)
 - **A control tower, not a bash script.** An earlier bash MVP (`scripts/aws-ops.sh` in the app repo) proved the read-only ops surface. This tool supersedes it: a real TypeScript CLI using the AWS SDK directly is far more robust than parsing CLI text output, and it can own the *write* side (deploy) that `aws-ops.sh` deliberately excluded.
 - **"Use the tool first, then the GitHub workflow."** The operator drives deploys by hand through this tool to prove the AWS path. *Later*, the GitHub Actions deploy workflow becomes a **thin wrapper** that runs this same tool in CI (`uct deploy --ci`) — one implementation of the deploy logic, no duplication, no YAML+jq bugs.
-- **TypeScript + Ink + @clack/prompts.** The whole ecosystem is TypeScript; the modern TUI libraries (Ink for live dashboards, clack for gorgeous wizards) are the 2026 standard, and staying in one language keeps agents productive.
+- **TypeScript + @clack/prompts.** The whole ecosystem is TypeScript; clack drives the wizard flows, and staying in one language keeps agents productive. (An Ink live-dashboard was considered and dropped — the dependency stack was removed in 2026-07 after sitting unused; re-add it only together with an actual dashboard.)
 
 ## 3. The deploy sequence (and why each gate exists)
 
 The heart of the tool. Every gate here came from an **adversarial review** — they are not decorative:
 
-1. **Build** both images to ECR by immutable digest. Backend (`backend/Dockerfile`, **repo-root** context) and Flyway (`backend/flyway.Dockerfile`, **`backend/`** context — the two contexts are OPPOSITE). Both use `docker buildx build --platform linux/amd64 --metadata-file` so the deploy ref comes from the digest just pushed, not a tag re-lookup.
-2. **Migration safety preflight.** Before Flyway runs, scan candidate app-repo migration SQL for UnitSync additive-only policy violations (`DROP`, `RENAME`, contract `NOT NULL`, enum removal). A finding requires confirmation or explicit `--allow-contract-migrations`; CI fails closed without it.
+1. **Migration safety preflight.** Before anything is built, scan candidate app-repo migration SQL (including uncommitted working-tree changes — the build bakes the working tree) for UnitSync additive-only policy violations (`DROP`, `RENAME`, contract `NOT NULL`, enum removal). A finding requires confirmation or explicit `--allow-contract-migrations`; CI fails closed without it. Failing before the build means a blocked deploy costs seconds, not a full image build.
+2. **Build** both images to ECR by immutable digest. Backend (`backend/Dockerfile`, **repo-root** context) and Flyway (`backend/flyway.Dockerfile`, **`backend/`** context — the two contexts are OPPOSITE). Both use `docker buildx build --platform linux/amd64 --metadata-file` so the deploy ref comes from the digest just pushed, not a tag re-lookup.
 3. **Flyway migrate — HARD GATE.** RunTask *cannot* override a container image (only command/env/cpu/memory), so the tool **registers a fresh migrate task-def revision at the new digest first**, then runs it with `FLYWAY_URL`(JDBC)/`FLYWAY_USER` env overrides (`FLYWAY_PASSWORD` is a task-def secret). **Rollout proceeds only on exit 0**; a null/never-started exit is a failure; a timeout returns a clean gate-failure (not a throw).
 4. **Register** a new backend task-def revision at the built digest — preserving the entire infra-owned shape (secrets, roles, log config) via the *typed* SDK input (no jq field-stripping).
-5. **Roll** the service with the deployment **circuit breaker** (`rollback: true`) — a task that fails its ALB `/healthz` check auto-reverts.
+5. **Roll** the service with the deployment **circuit breaker** (`rollback: true`) — a task that fails its ALB `/healthz` check auto-reverts. An `UpdateService` failure is its own failure stage (`roll`), never misread as a breaker rollback.
 6. **Rollback detection** — if the service settles on a *different* task-def than we deployed, the breaker reverted it → report failure.
-7. **Smoke** `/healthz` + `/readyz`. The breaker only reacts to `/healthz`, so a broken `/readyz` passes the ALB but fails here — on smoke failure the tool **actively reverts to the pre-deploy revision it captured up front** (not a computed neighbour).
-8. **Prune** old backend + Flyway task-definition revisions after a successful migrate/deploy, keeping the newest 20 ACTIVE revisions per family by default.
+7. **Rollout-timeout arbiter.** If the rollout watcher did not see convergence, the deploy only proceeds when the service has verifiably SETTLED on the new revision (single PRIMARY deployment, counts matched, rollout completed). The service's *desired* task-def alone proves nothing — without this, a slow rollout could smoke-test against old tasks and report a false success.
+8. **Smoke** `/healthz` + `/readyz`. The breaker only reacts to `/healthz`, so a broken `/readyz` passes the ALB but fails here — on smoke failure the tool **actively reverts to the pre-deploy revision it captured up front** (not a computed neighbour).
+9. **Prune** old backend + Flyway task-definition revisions after a successful migrate/deploy, keeping the newest 20 ACTIVE revisions per family by default (never the revision currently live).
 
 ## 4. Architecture (module map)
 
 ```
 src/
-├── index.ts              entry — parse argv, account guard, interactive/command dispatch
+├── index.ts              entry — account guard, interactive/command dispatch
+├── cli/
+│   └── args.ts           argv parsing (flags, targets, validation) — no side effects
 ├── config/
 │   └── environments.ts   SINGLE SOURCE OF TRUTH for every AWS resource name (from infra outputs)
 ├── aws/                  thin, typed SDK wrappers — one concern each
 │   ├── clients.ts        profile-pinned SDK client factory + assertAccount() guard
 │   ├── ecs.ts            register-revision, migrate gate, roll, waiters, previous-revision, prune
-│   ├── ecr.ts            cross-account auth token + digest lookup (registryId!)
+│   ├── ecr.ts            cross-account auth token + digest→tags lookup (registryId!)
+│   ├── alb.ts            target-group health-check path read
 │   ├── logs.ts           CloudWatch reads
 │   ├── health.ts         /healthz + /readyz probes
 │   └── status.ts         read-only service/task/RDS/secret status
@@ -53,7 +57,8 @@ src/
 │   ├── build.ts  status.ts  logs.ts  doctor.ts  rollback.ts  prune.ts
 └── ui/
     ├── wizard.ts         @clack/prompts flows (action menu, target selection, confirm)
-    └── theme.ts          banner, glyphs, emerald accent — the "wow"
+    ├── theme.ts          banner, glyphs, emerald accent — the "wow"
+    └── format.ts         shared display formatters (shortArn)
 ```
 
 **Golden rule:** AWS resource names live ONLY in `config/environments.ts`. They come from the infra repo's `dump-staging-outputs.sh --flat`. When infra renames a resource, that file is the one place to change.
@@ -85,7 +90,7 @@ npm run dev -- doctor --env staging              # tsx, no build
 
 ## 7. Known gaps
 
-See [`GAP-REGISTER.md`](GAP-REGISTER.md): UCT-1 through UCT-4 are closed. Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
+See [`GAP-REGISTER.md`](GAP-REGISTER.md): UCT-1 through UCT-4 are closed; UCT-5 through UCT-11 are open (audit trail, dry-run, versioning, JSON output, branch protection, header enforcement, deploy lock). Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
 
 ## 8. Related docs (across the three repos)
 

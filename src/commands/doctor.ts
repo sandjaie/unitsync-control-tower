@@ -10,12 +10,11 @@
  */
 
 import * as p from '@clack/prompts';
-import { DescribeTargetGroupsCommand, ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balancing-v2';
-import { GetAuthorizationTokenCommand } from '@aws-sdk/client-ecr';
-import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
 import { assertAccount } from '../aws/clients.js';
+import { ecrLogin } from '../aws/ecr.js';
+import { targetGroupHealthCheckPath } from '../aws/alb.js';
 import { serviceStatus, rdsStatus, secretReachable } from '../aws/status.js';
 import { logGroupExists } from '../aws/logs.js';
 import { smoke } from '../aws/health.js';
@@ -40,12 +39,15 @@ export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<vo
     add('credentials', false, (e as Error).message.split('\n')[0] ?? 'not logged in');
   }
 
-  // 2. ECR reachability (can we get a push token?)
+  // 2. ECR reachability (can we get a push token?). The credentials are
+  // discarded — this only proves the role can obtain them.
   try {
-    await clients.ecr.send(new GetAuthorizationTokenCommand({}));
+    await ecrLogin(clients, env);
     add('ecr', true, 'authorization token obtained');
-  } catch {
-    add('ecr', false, 'GetAuthorizationToken failed (IAM?)');
+  } catch (e) {
+    // ecrLogin can also fail on a missing/malformed token — report the real
+    // cause, not a blanket IAM guess.
+    add('ecr', false, (e as Error).message.split('\n')[0] ?? 'GetAuthorizationToken failed');
   }
 
   // 3. Service
@@ -63,14 +65,7 @@ export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<vo
 
   // 4. ALB target-group health-check path — the circuit breaker's trigger.
   try {
-    const elb = new ElasticLoadBalancingV2Client({
-      region: env.region,
-      credentials: fromNodeProviderChain({ profile: env.profile }),
-    });
-    const tg = await elb.send(
-      new DescribeTargetGroupsCommand({ TargetGroupArns: [env.alb.targetGroupArn] }),
-    );
-    const path = tg.TargetGroups?.[0]?.HealthCheckPath;
+    const path = await targetGroupHealthCheckPath(clients, env);
     const healthy = path === '/healthz';
     add(
       'alb-healthcheck',

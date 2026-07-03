@@ -50,7 +50,7 @@
 
 ```bash
 cd ~/dev/unitsync-control-tower
-git log --oneline            # 3 commits: scaffold, docs, (this handoff)
+git log --oneline            # recent history — the working log of this tool
 npm install && npm run typecheck
 aws sso login --profile unitsync-staging-admin
 npm run dev -- doctor --env staging   # see it work

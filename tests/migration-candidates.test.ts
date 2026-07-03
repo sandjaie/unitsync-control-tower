@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { describe, it, before, after } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { scanCandidateMigrations } from '../src/commands/migration-safety.js';
+import { testEnv, fakeClients } from './fixtures.js';
+
+const env = testEnv();
+const MIGRATION_DIR = 'backend/src/db/migrations';
+
+function git(root: string, args: string[]): string {
+  return execFileSync('git', ['-c', 'user.email=t@test', '-c', 'user.name=t', ...args], {
+    cwd: root,
+    encoding: 'utf8',
+  }).trim();
+}
+
+/**
+ * The candidate set is THE safety property of the preflight: it must contain
+ * everything the Docker build would bake that the live image does not have —
+ * commits since live, uncommitted working-tree edits, untracked files, even
+ * gitignored and renamed migrations.
+ */
+describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
+  let root: string;
+  let liveSha: string;
+
+  before(() => {
+    root = mkdtempSync(join(tmpdir(), 'uct-appreo-'));
+    mkdirSync(join(root, MIGRATION_DIR), { recursive: true });
+    // App-repo identity markers (assertAppRepo runs inside the scan).
+    writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+    writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+
+    git(root, ['init', '-q']);
+    writeFileSync(join(root, MIGRATION_DIR, 'V0001__base.sql'), 'CREATE TABLE a (id int);\n');
+    git(root, ['add', '.']);
+    git(root, ['commit', '-q', '-m', 'live state']);
+    liveSha = git(root, ['rev-parse', 'HEAD']);
+
+    // 1. Committed after the live image was built.
+    writeFileSync(join(root, MIGRATION_DIR, 'V0002__committed.sql'), 'SELECT 1;\n');
+    git(root, ['add', '.']);
+    git(root, ['commit', '-q', '-m', 'post-live commit']);
+
+    // 2. Renamed-and-modified (git rename detection would classify this R;
+    //    --no-renames must surface it as an added file).
+    git(root, ['mv', `${MIGRATION_DIR}/V0001__base.sql`, `${MIGRATION_DIR}/V0005__renamed.sql`]);
+    appendFileSync(join(root, MIGRATION_DIR, 'V0005__renamed.sql'), 'SELECT 2;\n');
+    git(root, ['add', '.']);
+    git(root, ['commit', '-q', '-m', 'rename migration']);
+
+    // 3. Tracked working-tree edit, NOT committed.
+    appendFileSync(join(root, MIGRATION_DIR, 'V0002__committed.sql'), 'SELECT 3;\n');
+
+    // 4. Untracked new migration.
+    writeFileSync(join(root, MIGRATION_DIR, 'V0003__untracked.sql'), 'SELECT 4;\n');
+
+    // 5. GITIGNORED migration — still baked into the image by the build.
+    writeFileSync(join(root, '.gitignore'), `${MIGRATION_DIR}/V0004__ignored.sql\n`);
+    writeFileSync(join(root, MIGRATION_DIR, 'V0004__ignored.sql'), 'SELECT 5;\n');
+
+    // Non-migration noise that must NOT enter the candidate set.
+    writeFileSync(join(root, MIGRATION_DIR, 'notes.txt'), 'not sql\n');
+  });
+
+  after(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function awsHandlersForLive(sha: string) {
+    const digest = `sha256:${'d'.repeat(64)}`;
+    return {
+      DescribeServicesCommand: {
+        services: [{ taskDefinition: 'arn:aws:ecs:x:1:task-definition/backend-family:7' }],
+      },
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: {
+          containerDefinitions: [
+            { name: 'backend-api', image: `${env.ecr.registry}/${env.ecr.backendRepo}@${digest}` },
+          ],
+        },
+      },
+      DescribeImagesCommand: {
+        imageDetails: [{ imageTags: [`develop-${sha.slice(0, 7)}-20260703-1`] }],
+      },
+    };
+  }
+
+  it('includes commits since live, working-tree edits, untracked, gitignored, and renamed migrations', async () => {
+    const { clients } = fakeClients(awsHandlersForLive(liveSha));
+    const result = await scanCandidateMigrations(clients, env, root);
+
+    const names = result.scannedFiles.map((f) => f.split('/').pop());
+    assert.deepEqual(names, [
+      'V0002__committed.sql',
+      'V0003__untracked.sql',
+      'V0004__ignored.sql',
+      'V0005__renamed.sql',
+    ]);
+    assert.match(result.basis, /working tree \+ untracked included/);
+  });
+
+  it('falls back to scanning ALL migration files when the live basis cannot be derived', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: () => {
+        throw new Error('DescribeServices unavailable');
+      },
+    });
+    const result = await scanCandidateMigrations(clients, env, root);
+
+    const names = result.scannedFiles.map((f) => f.split('/').pop());
+    // Every V####__*.sql in the directory, regardless of git state.
+    assert.deepEqual(names, [
+      'V0002__committed.sql',
+      'V0003__untracked.sql',
+      'V0004__ignored.sql',
+      'V0005__renamed.sql',
+    ]);
+    assert.match(result.basis, /ALL .* migration file\(s\) as fallback/);
+  });
+
+  it('refuses to scan a directory that is not the app repo', async () => {
+    const notRepo = mkdtempSync(join(tmpdir(), 'uct-notrepo-'));
+    try {
+      const { clients } = fakeClients({});
+      await assert.rejects(
+        scanCandidateMigrations(clients, env, notRepo),
+        /does not look like the UnitSync app repo/,
+      );
+    } finally {
+      rmSync(notRepo, { recursive: true, force: true });
+    }
+  });
+});

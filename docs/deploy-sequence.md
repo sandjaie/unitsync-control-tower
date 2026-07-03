@@ -14,14 +14,15 @@ Companion to [`README.md`](./README.md). This is the one path that **mutates liv
 
 | Stage | Success | Failure handling |
 |-------|---------|------------------|
-| **Build + push** | both images pushed, digests captured from `docker buildx --metadata-file` | push denied → surfaces as a docker error (shared ECR repo policy/IAM); missing metadata digest → explicit throw before deploy |
-| **Migration safety preflight** | candidate migration files contain no `DROP`/`RENAME`/contract `NOT NULL` statements | prints a policy-violation block and requires confirmation or `--allow-contract-migrations`; CI fails closed without the override |
+| **Migration safety preflight** | candidate migration files (including uncommitted working-tree changes) contain no `DROP`/`RENAME`/contract `NOT NULL` statements | prints a policy-violation block and requires confirmation or `--allow-contract-migrations`; CI fails closed without the override. Runs BEFORE the build so a blocked deploy costs seconds, not an image build |
+| **Build + push** | both images pushed, digests captured from `docker buildx --metadata-file` | resolved repo fails the app-repo marker check → explicit throw before any build; push denied → surfaces as a docker error (shared ECR repo policy/IAM); missing metadata digest → explicit throw before deploy |
 | **Migrate (gate)** | flyway revision registered at new digest → RunTask → exit 0 | exit ≠ 0 / null / timeout → **clean `{ok:false, failedStage:'migrate'}`, rollout aborted.** No throw on timeout (D1) |
 | **Register backend rev** | new revision ARN (infra shape preserved via typed SDK) | AWS throw → spinner stopped with error, rethrown (nothing rolled yet, safe) |
-| **Roll (circuit breaker)** | `update-service` + rollout watcher sees the service stabilise on the target revision | prints compact ECS deployment progress while waiting, with persistent checkpoints about every minute plus fresh backend log lines; if the target revision disappears, it stops waiting early and the task-def compare reports rollback |
-| **Rollback detection** | live task-def == the one we deployed | live ≠ deployed → breaker reverted it (bad `/healthz`) → `failedStage:'circuit-breaker-rollback'` |
+| **Roll (circuit breaker)** | `update-service` + rollout watcher sees the service stabilise on the target revision | `update-service` itself failing → `failedStage:'roll'` with the AWS error (no misdiagnosis as a breaker rollback); watcher prints compact ECS deployment progress with ~1-minute checkpoints plus fresh backend log lines; if the target revision disappears (after having been seen), it stops waiting early and the task-def compare reports rollback |
+| **Rollback detection** | live task-def == the one we deployed | live ≠ deployed → breaker reverted it (bad `/healthz`) → `failedStage:'circuit-breaker-rollback'`. If the verification READ itself fails (transient AWS error after a migration may already be applied), fail closed → `failedStage:'post-roll-verify'` + the forward-only notice (with the revision marked unverified) + "check `uct status` NOW" |
+| **Rollout-timeout arbiter** | watcher converged, or the service has verifiably SETTLED on the new revision (single PRIMARY deployment, counts matched, rollout completed) | watcher timed out AND the settled check fails → `failedStage:'rollout-timeout'` — never "smoke green" on a still-rolling service (the desired task-def alone proves nothing) |
 | **Smoke `/healthz`+`/readyz`** | both 200 → **done** | not 200 → revert to `preDeployLive`; verify the revert landed (`live === preDeployLive`) before claiming ✔ (M5); if no distinct prior revision, report the bad revision is LIVE |
-| **Prune** | old backend + Flyway ACTIVE task-def revisions deregistered; newest 20 kept by default | failure warns but does not flip an already-successful deploy to failed |
+| **Prune** | old backend + Flyway ACTIVE task-def revisions deregistered; newest 20 kept by default (the currently-live revision is never deregistered) | failure warns but does not flip an already-successful deploy to failed |
 
 ## Why the migrate image is baked into a fresh revision (the sharpest bug caught)
 
@@ -44,7 +45,7 @@ migration SQL appears to violate that policy.
 ## Cross-account ECR (UCT-2)
 
 The ECR repos live in the **shared** account `494506752611`; the deploy runs as the **staging** account `928747699841` role. Two consequences:
-1. **ECR read calls** must pass `registryId: '494506752611'` or they query the wrong (staging) registry. The old tag re-lookup path handled this in `aws/ecr.ts imageDigest`; the deploy path now captures the digest from Docker buildx metadata instead.
+1. **ECR read calls** must pass `registryId: '494506752611'` or they query the wrong (staging) registry. The deploy path captures the digest from Docker buildx metadata; the old tag→digest re-lookup helper has been deleted from `aws/ecr.ts` so it cannot be re-wired into a deploy path.
 2. **Push** requires the shared-account **repository policy** to grant the staging role `ecr:PutImage` + layer actions. This was verified by the first live staging deploy (UCT-2 closed); future `denied: not authorized` errors should be treated as IAM/repo-policy regressions.
 
 ## Deferred / hygiene

@@ -33,6 +33,34 @@ const patterns = [
     name: 'OpenAI-style API key',
     regex: /\bsk-[A-Za-z0-9_-]{32,}\b/,
   },
+  {
+    // The secret shape most likely in THIS repo's domain: a connection URL
+    // with an embedded password (a postgres/redis URL of the form
+    // scheme, colon-slash-slash, user, colon, password, at-sign, host).
+    // Built via concatenation so this source file cannot match its own
+    // pattern (the file scans itself).
+    name: 'connection URL with embedded credentials',
+    // The password class excludes <, >, $, {, } so documented placeholders
+    // (<password>, ${DB_PASSWORD}) never trip the scan.
+    regex: new RegExp(
+      String.raw`\b[a-z][a-z0-9+.-]*:` +
+        '//' +
+        String.raw`[^\s/:@'"]+:[^\s/@'"<>` +
+        '${}' +
+        String.raw`]{4,}@`,
+      'i',
+    ),
+  },
+  {
+    // Key names containing password/secret/token, with underscore-bounded
+    // prefixes/suffixes (FLYWAY_PASSWORD, JWT_SECRET_KEY, TOKEN_VALUE) =
+    // <long literal>, any key casing; trailing commas and #, ;, // comments
+    // allowed. The underscore bound keeps ordinary identifiers like
+    // `secrets: SomeType;` from matching; placeholders like <value>, ${VAR},
+    // 'changeme' stay under the length/charset bar.
+    name: 'password/secret/token assignment',
+    regex: /\b(?:[A-Z0-9_]*_)?(?:PASSWORD|SECRET|TOKEN)(?:_[A-Z0-9_]*)?\s*[=:]\s*["']?[A-Za-z0-9+/=_-]{16,}["']?\s*,?\s*(?:(?:[#;]|\/\/).*)?$/i,
+  },
 ];
 
 const files = process.argv.slice(2);

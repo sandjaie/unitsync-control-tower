@@ -1,9 +1,12 @@
 /**
  * File: src/aws/ecr.ts
  * Purpose: ECR helpers — obtain a docker-login password for the cross-account
- *   shared registry, and resolve an image's immutable digest after a push.
- * Consumers: build/docker.ts, commands/build.ts, commands/deploy.ts.
- * Feature: UnitSync deploy control tower — ECR auth + digest resolution.
+ *   shared registry, and look up tags attached to an immutable digest (used by
+ *   the migration-safety preflight to recover the live backend commit).
+ *   Deploy refs come from buildx metadata, never a tag→digest re-lookup.
+ * Consumers: commands/build.ts, commands/doctor.ts, commands/migration-safety.ts
+ *   (build/docker.ts imports only the EcrLogin type).
+ * Feature: UnitSync deploy control tower — ECR auth + tag lookup.
  */
 
 import {
@@ -31,6 +34,9 @@ export async function ecrLogin(clients: AwsClients, env: EnvConfig): Promise<Ecr
   if (!token) throw new Error('ECR GetAuthorizationToken returned no token');
   const decoded = Buffer.from(token, 'base64').toString('utf8');
   const sep = decoded.indexOf(':');
+  if (sep === -1) {
+    throw new Error('ECR authorization token was malformed (no user:password separator)');
+  }
   return {
     username: decoded.slice(0, sep),
     password: decoded.slice(sep + 1),
@@ -38,29 +44,10 @@ export async function ecrLogin(clients: AwsClients, env: EnvConfig): Promise<Ecr
   };
 }
 
-/**
- * Resolve the immutable digest (sha256:…) of an image pushed under a tag.
- * The repos are CROSS-ACCOUNT (shared account), so `registryId` MUST be the
- * repo-owning account — without it DescribeImages queries the caller's own
- * (staging) registry, where the repo does not exist, and fails.
- */
-export async function imageDigest(
-  clients: AwsClients,
-  env: EnvConfig,
-  repository: string,
-  tag: string,
-): Promise<string> {
-  const res = await clients.ecr.send(
-    new DescribeImagesCommand({
-      registryId: env.ecr.registryAccountId,
-      repositoryName: repository,
-      imageIds: [{ imageTag: tag }],
-    }),
-  );
-  const digest = res.imageDetails?.[0]?.imageDigest;
-  if (!digest) throw new Error(`No digest for ${repository}:${tag} in registry ${env.ecr.registryAccountId}`);
-  return digest;
-}
+// NOTE: a tag→digest re-lookup helper (`imageDigest`) used to live here. It was
+// deliberately DELETED: deploy refs must come from the digest buildx just
+// pushed (`--metadata-file`), never a mutable-tag re-lookup (UCT-3). Do not
+// reintroduce that pattern on any deploy path.
 
 /** Return tags currently attached to an immutable image digest. */
 export async function imageTagsForDigest(

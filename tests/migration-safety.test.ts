@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { scanMigrationSql } from '../src/commands/migration-safety.js';
+import {
+  scanMigrationSql,
+  splitSqlStatements,
+  decideMigrationSafety,
+  isMigrationFile,
+  type MigrationSafetyResult,
+} from '../src/commands/migration-safety.js';
 
 describe('scanMigrationSql', () => {
   it('flags destructive and contract-breaking statements', () => {
@@ -55,5 +61,127 @@ describe('scanMigrationSql', () => {
 
     assert.equal(findings.length, 1);
     assert.equal(findings[0]?.rule, 'enum value removal');
+  });
+
+  it('flags ADD without the optional COLUMN keyword (Postgres allows it)', () => {
+    const findings = scanMigrationSql(
+      'backend/src/db/migrations/V0305__add-shorthand.sql',
+      'ALTER TABLE residents ADD emergency_contact text NOT NULL;',
+    );
+    assert.deepEqual(
+      findings.map((f) => f.rule),
+      ['ADD COLUMN NOT NULL without DEFAULT'],
+    );
+  });
+
+  it('does not let a DEFAULT on a sibling column vouch for a defaultless one', () => {
+    const findings = scanMigrationSql(
+      'backend/src/db/migrations/V0306__multi-add.sql',
+      "ALTER TABLE residents ADD COLUMN a int NOT NULL, ADD COLUMN b int NOT NULL DEFAULT 0;",
+    );
+    assert.deepEqual(
+      findings.map((f) => f.rule),
+      ['ADD COLUMN NOT NULL without DEFAULT'],
+    );
+  });
+
+  it('does not flag ADD CONSTRAINT as a column addition', () => {
+    const findings = scanMigrationSql(
+      'backend/src/db/migrations/V0307__constraint.sql',
+      "ALTER TABLE residents ADD CONSTRAINT chk_status CHECK (status IS NOT NULL);",
+    );
+    assert.deepEqual(findings, []);
+  });
+});
+
+describe('splitSqlStatements', () => {
+  it('does not split on semicolons inside dollar-quoted bodies', () => {
+    const statements = splitSqlStatements(
+      "DO $$ BEGIN PERFORM 1; PERFORM 2; END $$ LANGUAGE plpgsql;\nSELECT 1",
+    );
+    assert.equal(statements.length, 2);
+    assert.match(statements[0] ?? '', /PERFORM 1; PERFORM 2;/);
+  });
+
+  it('does not split on semicolons inside tagged dollar quotes or strings', () => {
+    const statements = splitSqlStatements(
+      "CREATE FUNCTION f() RETURNS void AS $fn$ SELECT 'a;b'; $fn$ LANGUAGE sql;\nSELECT ';'",
+    );
+    assert.equal(statements.length, 2);
+  });
+
+  it('recognizes dollar-quote tags containing digits ($q1$)', () => {
+    const statements = splitSqlStatements(
+      'CREATE FUNCTION g() RETURNS void AS $q1$ SELECT 1; SELECT 2; $q1$ LANGUAGE sql;\nSELECT 3',
+    );
+    assert.equal(statements.length, 2);
+    assert.match(statements[0] ?? '', /SELECT 1; SELECT 2;/);
+  });
+
+  it('keeps a destructive statement attached to its trigger keywords', () => {
+    // A `;` inside a preceding dollar-quoted body must not fragment the DROP
+    // away from its TABLE keyword.
+    const findings = scanMigrationSql(
+      'backend/src/db/migrations/V0308__do-block.sql',
+      'DO $$ BEGIN PERFORM 1; END $$; DROP TABLE residents;',
+    );
+    assert.deepEqual(
+      findings.map((f) => f.rule),
+      ['DROP TABLE'],
+    );
+  });
+});
+
+describe('decideMigrationSafety (the policy gate over a scan result)', () => {
+  const clean: MigrationSafetyResult = { ok: true, scannedFiles: [], findings: [], basis: 'test' };
+  const dirty: MigrationSafetyResult = {
+    ok: false,
+    scannedFiles: ['V0400__x.sql'],
+    findings: [{ file: 'V0400__x.sql', rule: 'DROP TABLE', snippet: 'DROP TABLE x' }],
+    basis: 'test',
+  };
+  const neverConfirm = () => Promise.reject(new Error('confirm must not be called'));
+
+  it('passes a clean scan without prompting', async () => {
+    const result = await decideMigrationSafety(clean, { allowContractMigrations: false, ci: true }, neverConfirm);
+    assert.equal(result.ok, true);
+  });
+
+  it('fails CLOSED in CI when findings exist and no override was given', async () => {
+    const result = await decideMigrationSafety(dirty, { allowContractMigrations: false, ci: true }, neverConfirm);
+    assert.equal(result.ok, false);
+  });
+
+  it('passes only with the explicit override flag', async () => {
+    const result = await decideMigrationSafety(dirty, { allowContractMigrations: true, ci: true }, neverConfirm);
+    assert.equal(result.ok, true);
+  });
+
+  it('interactively, a declined confirmation blocks the deploy', async () => {
+    const result = await decideMigrationSafety(
+      dirty,
+      { allowContractMigrations: false, ci: false },
+      () => Promise.resolve(false),
+    );
+    assert.equal(result.ok, false);
+  });
+
+  it('interactively, an explicit confirmation proceeds', async () => {
+    const result = await decideMigrationSafety(
+      dirty,
+      { allowContractMigrations: false, ci: false },
+      () => Promise.resolve(true),
+    );
+    assert.equal(result.ok, true);
+  });
+});
+
+describe('isMigrationFile', () => {
+  it('accepts the Flyway naming scheme and rejects everything else', () => {
+    assert.equal(isMigrationFile('backend/src/db/migrations/V0301__add_table.sql'), true);
+    assert.equal(isMigrationFile('V0301__add_table.sql'), true);
+    assert.equal(isMigrationFile('V301__short.sql'), false);
+    assert.equal(isMigrationFile('R__repeatable.sql'), false);
+    assert.equal(isMigrationFile('V0301__add_table.sql.bak'), false);
   });
 });

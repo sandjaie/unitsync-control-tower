@@ -13,7 +13,14 @@ import { execFileSync } from 'node:child_process';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
 import { ecrLogin } from '../aws/ecr.js';
-import { buildTargets, dockerLogin, buildAndPush, repoRoot, type BackendImage } from '../build/docker.js';
+import {
+  buildTargets,
+  dockerLogin,
+  buildAndPush,
+  repoRoot,
+  assertAppRepo,
+  type BackendImage,
+} from '../build/docker.js';
 import {
   buildFrontendTargets,
   frontendLabel,
@@ -51,13 +58,19 @@ export async function buildBackendImages(
   repoOverride?: string,
 ): Promise<BuiltImage[]> {
   const root = repoRoot(repoOverride);
+  assertAppRepo(root); // fail before building if this isn't the app repo
   const sha = gitSha(root);
   const all = buildTargets(env);
 
   const login = p.spinner();
   login.start('Authenticating docker to ECR');
-  const cred = await ecrLogin(clients, env);
-  await dockerLogin(cred, root);
+  try {
+    const cred = await ecrLogin(clients, env);
+    await dockerLogin(cred, root);
+  } catch (e) {
+    login.stop(`ECR login failed: ${(e as Error).message}`, 1);
+    throw e;
+  }
   login.stop('ECR login ✔');
 
   const built: BuiltImage[] = [];
@@ -65,7 +78,14 @@ export async function buildBackendImages(
     const target = all[key];
     const s = p.spinner();
     s.start(`Building ${key} (linux/amd64) → ECR`);
-    const { tag, digest } = await buildAndPush(target, env, root, sha);
+    let tag: string;
+    let digest: string;
+    try {
+      ({ tag, digest } = await buildAndPush(target, env, root, sha));
+    } catch (e) {
+      s.stop(`${key} build failed: ${(e as Error).message}`, 1);
+      throw e;
+    }
     const ref = `${env.ecr.registry}/${target.repo}@${digest}`;
     built.push({ target: key, tag, digest, ref });
     s.stop(`${key} pushed ${tag} (${digest.slice(0, 19)}…) ✔`);

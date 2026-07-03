@@ -5,11 +5,12 @@
  *   the mandatory --platform linux/amd64 (Fargate defaults x86_64; an arm64
  *   image = exec format error at task start), and the GIT_SHA build-arg.
  *   Captures the pushed immutable digest from buildx metadata for deploy.
- * Consumers: commands/build.ts, commands/deploy.ts.
+ * Consumers: commands/build.ts, commands/migration-safety.ts, index.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -28,9 +29,35 @@ export interface BuildTarget {
 
 /** Resolve the app repo root: --repo flag > UNITSYNC_REPO env > sensible default. */
 export function repoRoot(override?: string): string {
-  const root =
-    override ?? process.env.UNITSYNC_REPO ?? `${process.env.HOME ?? ''}/dev/unitsync`;
+  const root = override ?? process.env.UNITSYNC_REPO ?? defaultRepoRoot();
   return resolve(root);
+}
+
+function defaultRepoRoot(): string {
+  const home = process.env.HOME;
+  if (!home) {
+    throw new Error(
+      'Cannot locate the app repo: HOME is unset and neither --repo nor UNITSYNC_REPO was given.',
+    );
+  }
+  return `${home}/dev/unitsync`;
+}
+
+/**
+ * Verify the resolved directory actually IS the UnitSync app repo before
+ * building anything from it. Whatever this path points at gets built, pushed
+ * to shared ECR, and (on deploy) rolled to staging — a stale or wrong
+ * `UNITSYNC_REPO` must fail here, not deploy the wrong codebase.
+ */
+export function assertAppRepo(root: string): void {
+  const markers = ['backend/Dockerfile', 'backend/flyway.Dockerfile'];
+  const missing = markers.filter((marker) => !existsSync(join(root, marker)));
+  if (missing.length > 0) {
+    throw new Error(
+      `'${root}' does not look like the UnitSync app repo (missing ${missing.join(', ')}). ` +
+        `Check --repo / UNITSYNC_REPO.`,
+    );
+  }
 }
 
 export function buildTargets(env: EnvConfig): Record<BackendImage, BuildTarget> {
@@ -74,23 +101,38 @@ export async function dockerLogin(login: EcrLogin, root: string): Promise<void> 
 }
 
 /**
- * Build ONE image for linux/amd64 and push it under a unique `:develop-*` tag.
- * Returns the tag and immutable digest from buildx's metadata file.
+ * The pushed-tag scheme is `develop-<sha>-<unique>`. The migration-safety
+ * preflight recovers the live backend commit by parsing this scheme back out
+ * of ECR tags — keep the writer (deployTag) and the parser (deployTagSha)
+ * together so they cannot drift apart.
  */
-export async function buildAndPush(
-  target: BuildTarget,
-  env: EnvConfig,
-  root: string,
-  gitSha: string,
-): Promise<{ tag: string; digest: string }> {
-  const shortSha = gitSha.slice(0, 7);
-  const tag = `develop-${shortSha}-${uniqueTagSuffix()}`;
-  const ref = `${env.ecr.registry}/${target.repo}:${tag}`;
-  const context = target.context === 'repo-root' ? '.' : 'backend';
-  const metaDir = await mkdtemp(join(tmpdir(), 'uct-docker-'));
-  const metadataFile = join(metaDir, `${target.image}.json`);
+const DEPLOY_TAG = /^develop-([0-9a-f]{7,40})(?:-|$)/;
 
-  const args = [
+/** A unique push tag for a build of `gitSha`. */
+export function deployTag(gitSha: string): string {
+  return `develop-${gitSha.slice(0, 7)}-${uniqueTagSuffix()}`;
+}
+
+/** The (short) git sha encoded in a deploy tag, or null if not a deploy tag. */
+export function deployTagSha(tag: string): string | null {
+  return tag.match(DEPLOY_TAG)?.[1] ?? null;
+}
+
+/**
+ * The exact buildx argv for one target. Pure — extracted so tests can assert
+ * the invariants that only fail at Fargate task start: --platform linux/amd64
+ * (arm64 image = exec format error), --provenance=false (multi-manifest would
+ * break digest-addressing), GIT_SHA only for the backend image, and the
+ * OPPOSITE build contexts.
+ */
+export function buildxArgs(
+  target: BuildTarget,
+  ref: string,
+  metadataFile: string,
+  gitSha: string,
+): string[] {
+  const context = target.context === 'repo-root' ? '.' : 'backend';
+  return [
     'buildx',
     'build',
     '--platform', 'linux/amd64',
@@ -102,8 +144,25 @@ export async function buildAndPush(
     '--push',
     context,
   ];
+}
+
+/**
+ * Build ONE image for linux/amd64 and push it under a unique `:develop-*` tag.
+ * Returns the tag and immutable digest from buildx's metadata file.
+ */
+export async function buildAndPush(
+  target: BuildTarget,
+  env: EnvConfig,
+  root: string,
+  gitSha: string,
+): Promise<{ tag: string; digest: string }> {
+  const tag = deployTag(gitSha);
+  const ref = `${env.ecr.registry}/${target.repo}:${tag}`;
+  const metaDir = await mkdtemp(join(tmpdir(), 'uct-docker-'));
+  const metadataFile = join(metaDir, `${target.image}.json`);
+
   try {
-    await run('docker', args, { cwd: root });
+    await run('docker', buildxArgs(target, ref, metadataFile, gitSha), { cwd: root });
     const digest = await readDigest(metadataFile);
     return { tag, digest };
   } finally {

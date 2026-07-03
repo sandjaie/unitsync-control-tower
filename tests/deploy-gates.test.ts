@@ -1,0 +1,341 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { deployBackend, migrateOnly, type DeployDeps } from '../src/commands/deploy.js';
+import type { smoke } from '../src/aws/health.js';
+import { testEnv, fakeClients } from './fixtures.js';
+
+const env = testEnv();
+const DIGEST = `sha256:${'a'.repeat(64)}`;
+const BACKEND_IMG = `registry/backend-repo@${DIGEST}`;
+const FLYWAY_IMG = `registry/migrate-repo@${DIGEST}`;
+const NEW = 'arn:aws:ecs:ap-south-1:1:task-definition/backend-family:42';
+const OLD = 'arn:aws:ecs:ap-south-1:1:task-definition/backend-family:41';
+
+const smokeGreen: typeof smoke = () =>
+  Promise.resolve({
+    ok: true,
+    results: [
+      { path: 'healthz', url: 'u', status: 200, ok: true },
+      { path: 'readyz', url: 'u', status: 200, ok: true },
+    ],
+  });
+const smokeRed: typeof smoke = () =>
+  Promise.resolve({
+    ok: false,
+    results: [
+      { path: 'healthz', url: 'u', status: 200, ok: true },
+      { path: 'readyz', url: 'u', status: 503, ok: false },
+    ],
+  });
+
+const fastWait: DeployDeps['rollWait'] = { intervalMs: 1, maxWaitSeconds: 5 };
+
+function liveOn(taskDef: string) {
+  return { services: [{ taskDefinition: taskDef }] };
+}
+
+function settled(taskDef: string) {
+  return {
+    services: [
+      {
+        taskDefinition: taskDef,
+        desiredCount: 2,
+        runningCount: 2,
+        pendingCount: 0,
+        deployments: [
+          {
+            status: 'PRIMARY',
+            rolloutState: 'COMPLETED',
+            taskDefinition: taskDef,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function rollingBoth(taskDef: string, other: string) {
+  return {
+    services: [
+      {
+        taskDefinition: taskDef,
+        desiredCount: 2,
+        runningCount: 1,
+        pendingCount: 1,
+        deployments: [
+          {
+            status: 'PRIMARY',
+            rolloutState: 'IN_PROGRESS',
+            taskDefinition: taskDef,
+            desiredCount: 2,
+            runningCount: 1,
+            pendingCount: 1,
+          },
+          {
+            status: 'ACTIVE',
+            rolloutState: 'COMPLETED',
+            taskDefinition: other,
+            desiredCount: 2,
+            runningCount: 1,
+            pendingCount: 0,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function registerHandlers(newArn: string) {
+  return {
+    DescribeTaskDefinitionCommand: {
+      taskDefinition: {
+        family: 'backend-family',
+        containerDefinitions: [
+          { name: 'backend-api', image: 'old-image' },
+          { name: 'flyway-migrate', image: 'old-image' },
+        ],
+      },
+    },
+    RegisterTaskDefinitionCommand: { taskDefinition: { taskDefinitionArn: newArn } },
+  };
+}
+
+const quietLogs = { FilterLogEventsCommand: { events: [] } };
+
+describe('deployBackend gate table', () => {
+  it('rejects non-digest image refs before touching AWS', async () => {
+    const { clients, calls } = fakeClients({});
+    await assert.rejects(
+      deployBackend(clients, env, {
+        runMigrate: false,
+        backendImage: 'registry/backend-repo:latest',
+        migrateImage: FLYWAY_IMG,
+      }),
+      /not a digest ref/,
+    );
+    assert.equal(calls.length, 0);
+  });
+
+  it('aborts the rollout when the migration gate fails', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: liveOn(OLD),
+      ...registerHandlers(NEW),
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:task/1' }] },
+      DescribeTasksCommand: {
+        tasks: [
+          { lastStatus: 'STOPPED', containers: [{ name: 'flyway-migrate', exitCode: 1 }] },
+        ],
+      },
+    });
+    const result = await deployBackend(clients, env, {
+      runMigrate: true,
+      backendImage: BACKEND_IMG,
+      migrateImage: FLYWAY_IMG,
+    });
+    assert.deepEqual(result, { ok: false, failedStage: 'migrate' });
+    // The backend service must never have been rolled.
+    assert.equal(calls.some((c) => c.name === 'UpdateServiceCommand'), false);
+  });
+
+  it('reports an UpdateService failure as its own stage, not a breaker rollback', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: liveOn(OLD),
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: () => {
+        throw new Error('AccessDeniedException: not authorized');
+      },
+    });
+    const result = await deployBackend(clients, env, {
+      runMigrate: false,
+      backendImage: BACKEND_IMG,
+      migrateImage: FLYWAY_IMG,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'roll');
+    assert.equal(result.rolledBackTo, undefined);
+  });
+
+  it('detects a circuit-breaker rollback when the service settles elsewhere', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD), // pre-deploy capture
+        rollingBoth(NEW, OLD), // watcher sees the new deployment...
+        settled(OLD), // ...then the breaker reverts to OLD
+        liveOn(OLD), // post-roll live check
+      ],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'circuit-breaker-rollback');
+    assert.equal(result.rolledBackTo, OLD);
+  });
+
+  it('fails as rollout-timeout instead of smoke-greening an unconverged service', async () => {
+    const { clients, calls } = fakeClients({
+      // The service NEVER settles: the desired task-def is NEW (UpdateService
+      // took effect) but old tasks are still serving.
+      DescribeServicesCommand: [liveOn(OLD), rollingBoth(NEW, OLD)],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: { intervalMs: 1, maxWaitSeconds: 0 }, smokeFn: smokeGreen },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'rollout-timeout');
+    // Neither the smoke probe nor pruning may have run.
+    assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), false);
+  });
+
+  it('fails closed as post-roll-verify when the verification read itself fails', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD), // pre-deploy capture
+        settled(NEW), // rollout converges
+        () => {
+          throw new Error('DescribeServices throttled');
+        }, // post-roll live read fails
+      ],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeGreen },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'post-roll-verify');
+    assert.equal(result.deployedTaskDef, NEW);
+    // No smoke, no prune, no further mutation after the failed verification.
+    assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), false);
+    assert.equal(calls.filter((c) => c.name === 'UpdateServiceCommand').length, 1);
+  });
+
+  it('fails as rollout-timeout when the settled-state check itself throws', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD), // pre-deploy capture
+        rollingBoth(NEW, OLD), // watcher: never converges (maxWaitSeconds 0)
+        liveOn(NEW), // stage-4 live read succeeds
+        () => {
+          throw new Error('DescribeServices throttled');
+        }, // rolloutSettledOn read fails → must fail CLOSED
+      ],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: { intervalMs: 1, maxWaitSeconds: 0 }, smokeFn: smokeGreen },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'rollout-timeout');
+  });
+
+  it('reverts to the CAPTURED pre-deploy revision on smoke failure and verifies it', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD), // pre-deploy capture
+        settled(NEW), // rollout converges
+        liveOn(NEW), // post-roll live check
+        settled(OLD), // revert watcher
+        liveOn(OLD), // revert verification
+      ],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeRed },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'smoke');
+    assert.equal(result.rolledBackTo, OLD);
+    // Exactly two rolls: the deploy and the revert — and the revert targeted OLD.
+    const rolls = calls.filter((c) => c.name === 'UpdateServiceCommand');
+    assert.equal(rolls.length, 2);
+    assert.equal((rolls[1]?.input as { taskDefinition?: string }).taskDefinition, OLD);
+  });
+
+  it('does not attempt a revert when there is no distinct prior revision', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: [liveOn(OLD), settled(OLD), liveOn(OLD)],
+      ...registerHandlers(OLD), // register returns the SAME revision that is live
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeRed },
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'smoke');
+    assert.equal(result.rolledBackTo, undefined);
+    assert.equal(calls.filter((c) => c.name === 'UpdateServiceCommand').length, 1);
+  });
+
+  it('succeeds end-to-end and prunes only after smoke green', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: [liveOn(OLD), settled(NEW), liveOn(NEW)],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ListTaskDefinitionsCommand: { taskDefinitionArns: [NEW, OLD] },
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG, pruneKeep: 2 },
+      { rollWait: fastWait, smokeFn: smokeGreen },
+    );
+    assert.deepEqual(result, { ok: true, deployedTaskDef: NEW });
+    assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), true);
+  });
+});
+
+describe('migrateOnly', () => {
+  it('rejects non-digest refs', async () => {
+    const { clients } = fakeClients({});
+    await assert.rejects(migrateOnly(clients, env, 'repo:latest'), /not a digest ref/);
+  });
+
+  it('returns the clean migrate failure without pruning', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: liveOn(OLD),
+      ...registerHandlers(NEW),
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:task/1' }] },
+      DescribeTasksCommand: {
+        tasks: [{ lastStatus: 'STOPPED', containers: [{ name: 'flyway-migrate' }] }],
+      },
+    });
+    const result = await migrateOnly(clients, env, FLYWAY_IMG);
+    assert.deepEqual(result, { ok: false, failedStage: 'migrate' });
+    assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), false);
+  });
+});
