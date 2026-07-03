@@ -41,11 +41,14 @@ uct migrate              # build flyway image + run migration gate only
 uct build                # prompt for backend images and/or local frontend artifacts
 uct build --targets backend,flyway
 uct build --targets frontends
+uct deploy --dry-run     # read-only preview: repo/sha, preflight, service state — mutates nothing
 uct status               # service / tasks / RDS / health snapshot
+uct status --json        # same, machine-readable (doctor supports --json too)
 uct logs --since 30      # recent backend CloudWatch logs
 uct doctor               # preflight: creds, ECR, service, ALB health-check path, RDS, secret
-uct rollback             # revert to the previous task-def revision
-uct prune --keep 20      # deregister stale backend/flyway task-def revisions
+uct rollback             # revert to the previous task-def revision (--dry-run previews)
+uct prune --keep 20      # deregister stale task-def revisions (--dry-run lists candidates)
+uct --version            # print the running uct version
 uct <action> --env staging --repo /path/to/unitsync
 ```
 

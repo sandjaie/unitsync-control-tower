@@ -20,6 +20,11 @@ export interface ParsedArgs {
   readonly backendOnly: boolean;
   readonly allowContractMigrations: boolean;
   readonly help: boolean;
+  readonly version: boolean;
+  /** Machine-readable JSON output for read commands (status, doctor). */
+  readonly json: boolean;
+  /** Print intended actions from read-only lookups; exit before any mutation. */
+  readonly dryRun: boolean;
   readonly sinceMinutes?: number;
   readonly keep?: number;
 }
@@ -40,6 +45,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   let backendOnly = false;
   let allowContractMigrations = false;
   let help = false;
+  let version = false;
+  let json = false;
+  let dryRun = false;
   let sinceMinutes: number | undefined;
   let keep: number | undefined;
 
@@ -50,6 +58,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '-h' || a === '--help') help = true;
+    else if (a === '-V' || a === '--version') version = true;
+    else if (a === '--json') json = true;
+    else if (a === '--dry-run') dryRun = true;
     else if (a === '--env') env = requireValue(args, ++i, '--env') as EnvKey;
     else if (a?.startsWith('--env=')) env = a.slice('--env='.length) as EnvKey;
     else if (a === '--repo') repo = requireValue(args, ++i, '--repo');
@@ -83,6 +94,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
     backendOnly,
     allowContractMigrations,
     help,
+    version,
+    json,
+    dryRun,
     ...(sinceMinutes !== undefined ? { sinceMinutes } : {}),
     ...(keep !== undefined ? { keep } : {}),
   };

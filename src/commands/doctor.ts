@@ -5,7 +5,7 @@
  *   the ALB target-group health-check path (the circuit breaker's trigger), and
  *   HTTP health. Absorbs + extends aws-ops.sh `doctor`. Always completes and
  *   prints a per-category report; never throws mid-report.
- * Consumers: the interactive menu + `doctor` command.
+ * Consumers: index.ts (interactive menu + `doctor` command).
  * Feature: UnitSync deploy control tower — doctor/preflight.
  */
 
@@ -26,8 +26,13 @@ interface Check {
   readonly detail: string;
 }
 
-/** Run every preflight check and print a categorised report. */
-export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<void> {
+/** Run every preflight check and print a categorised report (or JSON). */
+export async function runDoctor(
+  clients: AwsClients,
+  env: EnvConfig,
+  json = false,
+  deps: { smokeFn?: typeof smoke } = {},
+): Promise<void> {
   const checks: Check[] = [];
   const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
 
@@ -91,10 +96,14 @@ export async function runDoctor(clients: AwsClients, env: EnvConfig): Promise<vo
   add('log-group', await logGroupExists(clients, env), env.logs.backendGroup);
 
   // 7. HTTP health
-  const health = await smoke(env);
+  const health = await (deps.smokeFn ?? smoke)(env);
   for (const r of health.results) add(`http:${r.path}`, r.ok, `${r.status}`);
 
   const failed = checks.filter((ch) => !ch.ok).length;
+  if (json) {
+    process.stdout.write(`${JSON.stringify({ env: env.key, ok: failed === 0, checks })}\n`);
+    return;
+  }
   const body = checks
     .map((ch) => `${ch.ok ? glyph.ok : glyph.err} ${c.bold(ch.name.padEnd(16))} ${c.dim(ch.detail)}`)
     .join('\n');

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { deployBackend, migrateOnly, type DeployDeps } from '../src/commands/deploy.js';
 import type { smoke } from '../src/aws/health.js';
-import { testEnv, fakeClients } from './fixtures.js';
+import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
+
+muteStdoutForFile(); // clack spinner ANSI vs runner IPC (UCT-12)
 
 const env = testEnv();
 const DIGEST = `sha256:${'a'.repeat(64)}`;

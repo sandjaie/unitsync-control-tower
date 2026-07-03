@@ -66,7 +66,7 @@ Install them with:
 pre-commit install
 ```
 
-The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any command that mutates cloud resources. They check text file hygiene, credential-like files, credential literals, required source headers, package-lock consistency, generated `dist/` commits, ESLint, TypeScript correctness, the unit-test suite, and (at the commit-msg stage) commit-message format.
+The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any command that mutates cloud resources. They check text file hygiene, credential-like files, credential literals, required source headers (including `Consumers:` truth against real importers), package-lock consistency, generated `dist/` commits, ESLint, TypeScript correctness, the unit-test suite, and (at the commit-msg stage) commit-message format.
 
 ## Agent Guardrails
 

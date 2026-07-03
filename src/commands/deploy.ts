@@ -1,26 +1,17 @@
 /**
  * File: src/commands/deploy.ts
  * Purpose: The backend deploy sequence, end to end, with every safety gate the
- *   adversarial review demanded:
- *     0. Refuse to start while another rollout is in flight (single-actor
- *        guard, UCT-11); the same snapshot supplies the pre-deploy revision.
- *     1. Flyway migrate as a HARD GATE (register fresh migrate revision → run →
- *        exit 0 or abort — the image can't be run-task-overridden, so it's baked
- *        into a revision first).
- *     2. Register a new backend task-def revision at the built digest (preserving
- *        the infra-owned shape via the typed SDK — no jq field-stripping).
- *     3. Roll the service with the deployment circuit breaker (ALB /healthz
- *        auto-rollback); an UpdateService failure is its own stage ('roll').
- *     4. Detect a circuit-breaker rollback (live task-def != the one we
- *        deployed); a failed verification read fails closed ('post-roll-verify'),
- *        and an unconverged rollout must verifiably SETTLE on the new revision
- *        or fail ('rollout-timeout') — never smoke-green a still-rolling service.
- *     5. Post-deploy smoke /healthz + /readyz — and on smoke FAILURE actively
- *        re-point the service to the previous revision (the breaker only reacts
- *        to /healthz, so a broken /readyz needs an explicit revert).
- *     6. Prune stale task-def revisions after success (never the live revision).
- *   The full failure-mode table lives in docs/deploy-sequence.md.
- * Consumers: the deploy wizard + the (future) CI wrapper.
+ *   adversarial review demanded: single-actor in-flight guard (UCT-11) →
+ *   Flyway migrate as a HARD GATE (fresh revision at the new digest; exit 0 or
+ *   abort) → typed task-def registration → circuit-breaker roll ('roll' is its
+ *   own failure stage) → breaker-rollback detection with fail-closed
+ *   verification ('post-roll-verify') and a settled-state arbiter
+ *   ('rollout-timeout' — never smoke-green a still-rolling service) → smoke
+ *   with active revert to the CAPTURED pre-deploy revision → post-success
+ *   prune (never the live revision). Canonical failure-mode table:
+ *   docs/deploy-sequence.md.
+ * Consumers: index.ts, audit.ts (result types) — the deploy wizard + the
+ *   (future) CI wrapper.
  * Feature: UnitSync deploy control tower — deploy orchestration.
  */
 

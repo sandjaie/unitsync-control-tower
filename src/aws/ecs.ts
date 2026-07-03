@@ -9,7 +9,7 @@
  *   read-only describe-only fields, which is why this avoids the whole class
  *   of bugs the YAML+jq approach had.
  * Consumers: commands/deploy.ts, commands/rollback.ts, commands/prune.ts,
- *   commands/migration-safety.ts.
+ *   commands/migration-safety.ts, commands/dry-run.ts.
  * Feature: UnitSync deploy control tower — ECS deploy mechanics.
  */
 
@@ -524,39 +524,72 @@ export function selectStaleTaskDefinitions(
   };
 }
 
-export async function pruneTaskDefinitionFamily(
-  clients: AwsClients,
+
+export interface FamilyPrunePlan {
+  readonly family: string;
+  readonly kept: string[];
+  readonly wouldDeregister: string[];
+}
+
+/** The pure kept/doomed partition shared by the preview AND the real prune —
+ * one implementation, so `--dry-run` can never lie about what prune does. */
+export function planFamilyPrune(
   family: string,
+  arnsNewestFirst: readonly string[],
   keep: number,
-  neverDeregister: readonly string[] = [],
-): Promise<PruneResult> {
-  const arns = await listActiveFamilyArns(clients, family);
-  const { kept, stale } = selectStaleTaskDefinitions(arns, keep);
-  const protectedArns = new Set(neverDeregister);
-  const deregistered: string[] = [];
-  for (const arn of stale) {
-    if (protectedArns.has(arn)) continue;
-    await clients.ecs.send(new DeregisterTaskDefinitionCommand({ taskDefinition: arn }));
-    deregistered.push(arn);
-  }
-  return { family, kept: [...kept, ...stale.filter((a) => protectedArns.has(a))], deregistered };
+  protectedArns: readonly string[],
+): FamilyPrunePlan {
+  const { kept, stale } = selectStaleTaskDefinitions(arnsNewestFirst, keep);
+  const guarded = new Set(protectedArns);
+  return {
+    family,
+    kept: [...kept, ...stale.filter((a) => guarded.has(a))],
+    wouldDeregister: stale.filter((a) => !guarded.has(a)),
+  };
 }
 
 /**
- * Prune both UnitSync backend task-definition families. The revision the
- * service is CURRENTLY on is never deregistered, even when it has fallen
- * outside the keep window (e.g. an operator prune while the service sits on an
- * old revision after a breaker rollback) — deregistering it would make it
- * impossible to re-point the service back to it.
+ * What a prune WOULD deregister, per family, without touching anything.
+ * This is BOTH the `--dry-run` preview and the plan the real prune executes —
+ * the family list and live-revision protection live only here.
+ */
+export async function pruneCandidates(
+  clients: AwsClients,
+  env: EnvConfig,
+  keep: number,
+): Promise<FamilyPrunePlan[]> {
+  const live = await liveTaskDef(clients, env);
+  const plan = async (family: string, protectedArns: readonly string[]) =>
+    planFamilyPrune(family, await listActiveFamilyArns(clients, family), keep, protectedArns);
+  return Promise.all([
+    plan(env.ecs.backendTaskFamily, [live]),
+    plan(env.ecs.flywayTaskFamily, []),
+  ]);
+}
+
+/**
+ * Prune both UnitSync backend task-definition families by EXECUTING the same
+ * plan `pruneCandidates` previews (compute-then-execute — no second copy of
+ * the protection policy). The revision the service is CURRENTLY on is never
+ * deregistered, even when it has fallen outside the keep window (e.g. an
+ * operator prune while the service sits on an old revision after a breaker
+ * rollback) — deregistering it would make it impossible to re-point the
+ * service back to it.
  */
 export async function pruneDeployTaskDefinitions(
   clients: AwsClients,
   env: EnvConfig,
   keep: number,
 ): Promise<PruneResult[]> {
-  const live = await liveTaskDef(clients, env);
-  return Promise.all([
-    pruneTaskDefinitionFamily(clients, env.ecs.backendTaskFamily, keep, [live]),
-    pruneTaskDefinitionFamily(clients, env.ecs.flywayTaskFamily, keep),
-  ]);
+  const plans = await pruneCandidates(clients, env, keep);
+  const results: PruneResult[] = [];
+  for (const plan of plans) {
+    const deregistered: string[] = [];
+    for (const arn of plan.wouldDeregister) {
+      await clients.ecs.send(new DeregisterTaskDefinitionCommand({ taskDefinition: arn }));
+      deregistered.push(arn);
+    }
+    results.push({ family: plan.family, kept: plan.kept, deregistered });
+  }
+  return results;
 }

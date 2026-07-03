@@ -9,6 +9,9 @@
  */
 
 import * as p from '@clack/prompts';
+import { createRequire } from 'node:module';
+import { realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { resolveEnv } from './config/environments.js';
 import { makeClients, assertAccount } from './aws/clients.js';
 import { banner } from './ui/theme.js';
@@ -21,6 +24,7 @@ import {
 import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
 import { repoRoot } from './build/docker.js';
 import { configureAudit, recordAudit, buildDeployAuditRecord } from './audit.js';
+import { deployDryRun, rollbackDryRun, pruneDryRun, buildDryRun } from './commands/dry-run.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
 import { runDoctor } from './commands/doctor.js';
@@ -33,6 +37,12 @@ async function main(): Promise<void> {
   const opts = parseArgs(process.argv);
   if (opts.help || opts.action === 'help') {
     printHelp();
+    return;
+  }
+  if (opts.version || opts.action === 'version') {
+    // ../package.json resolves from both src/ (tsx) and dist/ (built).
+    const pkg = createRequire(import.meta.url)('../package.json') as { version: string };
+    process.stdout.write(`${pkg.version}\n`);
     return;
   }
 
@@ -68,8 +78,10 @@ async function main(): Promise<void> {
   p.outro('Tower out.');
 }
 
-/** Dispatch one action (shared by interactive + command mode). */
-async function runAction(
+/** Dispatch one action (shared by interactive + command mode). Exported for
+ * the dispatch-level dry-run tests — the dryRun branches ARE the no-mutation
+ * promise and must be testable end-to-end. */
+export async function runAction(
   action: string,
   clients: ReturnType<typeof makeClients>,
   env: ReturnType<typeof resolveEnv>,
@@ -78,24 +90,43 @@ async function runAction(
 ): Promise<void> {
   const assumeYes = ctx.opts.yes || ctx.opts.ci;
   const pruneKeep = ctx.opts.keep ?? DEFAULT_PRUNE_KEEP;
+  // --dry-run must never be silently ignored: read-only actions reject it
+  // (fail closed), and every write action below implements a preview.
+  if (ctx.opts.dryRun && ['status', 'logs', 'doctor'].includes(action)) {
+    throw new Error(`--dry-run is not applicable to the read-only '${action}' action.`);
+  }
   switch (action) {
     case 'status':
-      await showStatus(clients, env);
+      await showStatus(clients, env, ctx.opts.json);
       break;
     case 'logs':
       await showLogs(clients, env, ctx.opts.sinceMinutes ?? 10);
       break;
     case 'doctor':
-      await runDoctor(clients, env);
+      await runDoctor(clients, env, ctx.opts.json);
       break;
     case 'rollback':
+      if (ctx.opts.dryRun) {
+        await rollbackDryRun(clients, env);
+        break;
+      }
       await rollbackBackend(clients, env, assumeYes);
       break;
     case 'prune':
+      if (ctx.opts.dryRun) {
+        await pruneDryRun(clients, env, pruneKeep);
+        break;
+      }
       await pruneTaskDefinitions(clients, env, pruneKeep, assumeYes);
       break;
     case 'build': {
       const targets = ctx.opts.targets ?? (ctx.opts.ci ? ['backend', 'flyway'] : await pickBuildTargets());
+      if (ctx.opts.dryRun) {
+        // A build IS a push to shared ECR — silent ignore of --dry-run here
+        // would be a real cloud mutation under a mutate-nothing flag.
+        buildDryRun(env, repo, targets);
+        break;
+      }
       if (targets.length === 0) {
         p.log.info('No build targets selected.');
         break;
@@ -124,6 +155,14 @@ async function runAction(
           : await resolveDeployPlan(ctx);
       if (!plan.deployBackend && !plan.runMigrate) {
         p.log.info('Nothing selected to deploy.');
+        break;
+      }
+      if (ctx.opts.dryRun) {
+        // Read-only preview; a real run's build already pushes, so a dry run
+        // must stop before building. No confirm gate — nothing will mutate.
+        await deployDryRun(clients, env, repo, plan, {
+          allowContractMigrations: ctx.opts.allowContractMigrations,
+        });
         break;
       }
       if (!assumeYes && !(await confirmDeploy(env.label, plan, repoRoot(repo)))) {
@@ -240,6 +279,7 @@ Usage:
   uct deploy [options]             Build, migrate, roll backend, smoke, prune
   uct migrate [options]            Build Flyway image and run migration gate only
   uct build [options]              Build selected backend images/frontends
+  uct version | --version          Print the uct version
   uct status | doctor | logs       Read-only staging operations
   uct rollback [options]           Roll backend to previous ACTIVE revision
   uct prune [options]              Deregister stale task-definition revisions
@@ -254,13 +294,24 @@ Options:
   --migrate-only                   With deploy, run only the migration gate
   --backend-only                   With deploy, roll backend without Flyway
   --allow-contract-migrations      Override additive-only migration preflight
+  --dry-run                        Print what deploy/migrate/rollback/prune WOULD do; mutate nothing
+  --json                           Machine-readable output for status/doctor
   --since MINUTES                  Logs lookback window (default: 10)
   --keep COUNT                     Task-definition revisions to keep per family (default: 20, minimum 2)
+  --version, -V                    Print the uct version
   --help, -h                       Show this help
 `);
 }
 
-main().catch((err) => {
-  p.log.error(err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+// Run only when executed as the entry point (bin/dist, tsx src, or the npm
+// link symlink — hence realpath). Importing this module (dispatch tests) must
+// never launch the CLI.
+const invokedAsEntry =
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+if (invokedAsEntry) {
+  main().catch((err) => {
+    p.log.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}

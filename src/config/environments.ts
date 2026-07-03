@@ -4,7 +4,7 @@
  *   touches, per environment. Every literal here comes from the infra repo's
  *   `dump-staging-outputs.sh --flat` (Terragrunt outputs); when infra changes
  *   a resource name, this is the ONE place to update.
- * Consumers: the AWS client factory + every command (build/deploy/status/…).
+ * Consumers: (many) — the client factory, every aws/* wrapper and command, index.ts.
  * Feature: UnitSync deploy control tower — environment/resource registry.
  */
 

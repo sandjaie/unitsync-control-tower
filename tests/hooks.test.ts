@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -87,6 +87,55 @@ describe('scan-secrets hook', () => {
       withTempFile(`${line}\n`, (file) => {
         assert.equal(runHook('scan-secrets.mjs', [file]), 0, line);
       });
+    }
+  });
+});
+
+describe('check-header-consumers hook', () => {
+  function fixtureRepo(consumersLine: string): string {
+    const root = mkdtempSync(join(tmpdir(), 'uct-hdr-'));
+    mkdirSync(join(root, 'src'), { recursive: true });
+    writeFileSync(
+      join(root, 'src/a.ts'),
+      `/**\n * File: src/a.ts\n * Purpose: fixture.\n * Consumers: ${consumersLine}\n * Feature: fixture.\n */\nexport const a = 1;\n`,
+    );
+    writeFileSync(
+      join(root, 'src/b.ts'),
+      `/**\n * File: src/b.ts\n * Purpose: fixture.\n * Consumers: (many)\n * Feature: fixture.\n */\nimport { a } from './a.js';\nexport const b = a;\n`,
+    );
+    return root;
+  }
+
+  function runChecker(cwd: string): number {
+    try {
+      execFileSync(
+        process.execPath,
+        [join(process.cwd(), 'scripts/pre-commit/check-header-consumers.mjs')],
+        { cwd, stdio: 'pipe' },
+      );
+      return 0;
+    } catch (e) {
+      return (e as { status?: number }).status ?? 1;
+    }
+  }
+
+  it('flags a header that omits a real importer or names a stale one', () => {
+    for (const badLine of ['nobody yet.', 'c.ts.']) {
+      const root = fixtureRepo(badLine);
+      try {
+        assert.equal(runChecker(root), 1, badLine);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('passes a truthful header', () => {
+    const root = fixtureRepo('b.ts.');
+    try {
+      assert.equal(runChecker(root), 0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

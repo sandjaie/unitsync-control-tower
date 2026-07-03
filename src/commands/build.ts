@@ -4,7 +4,8 @@
  *   digests. Backend + Flyway are fully wired; frontend targets (cac/platform/
  *   docs) build locally but their DEPLOY is infra-gated (S3/CloudFront) — build
  *   here reports that honestly rather than pretending.
- * Consumers: the build wizard + deploy (which builds before rolling).
+ * Consumers: index.ts, cli/args.ts and ui/wizard.ts (target types),
+ *   commands/dry-run.ts (gitSha) — the build wizard + the deploy path.
  * Feature: UnitSync deploy control tower — build orchestration.
  */
 

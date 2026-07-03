@@ -55,6 +55,7 @@ src/
 │   └── frontends.ts      local CAC/platform/docs builds while deploy is infra-gated
 ├── commands/             one file per user action — orchestration, no raw SDK
 │   ├── deploy.ts         THE deploy sequence (all the gates above) + migrate-only
+│   ├── dry-run.ts        --dry-run previews (read-only "what would this do")
 │   ├── migration-safety.ts  additive-only SQL preflight before Flyway
 │   ├── build.ts  status.ts  logs.ts  doctor.ts  rollback.ts  prune.ts
 └── ui/
@@ -92,7 +93,7 @@ npm run dev -- doctor --env staging              # tsx, no build
 
 ## 7. Known gaps
 
-See [`GAP-REGISTER.md`](GAP-REGISTER.md): UCT-1..5 and UCT-11 are closed; UCT-9 (branch protection) is explicitly waived by the operator; UCT-6/7/8/10 are open (dry-run, versioning, JSON output, header enforcement). Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
+See [`GAP-REGISTER.md`](GAP-REGISTER.md): UCT-1..8, UCT-10, and UCT-11 are closed; UCT-9 (branch protection) is explicitly waived by the operator; UCT-12 (test-runner IPC flake) is closed — root-caused and filtered in the test fixtures. Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
 
 ## 8. Related docs (across the three repos)
 

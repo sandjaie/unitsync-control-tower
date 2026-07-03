@@ -7,7 +7,7 @@
  *   instead of falling through to ambient env/instance credentials. Also
  *   asserts the resolved STS account matches the env's expected account before
  *   any write, so a mis-set profile can't deploy to the wrong account.
- * Consumers: every aws/* module + command.
+ * Consumers: (many) — every aws/* wrapper, every command module, index.ts.
  * Feature: UnitSync deploy control tower — SDK client factory + account guard.
  */
 

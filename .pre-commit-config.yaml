@@ -30,6 +30,13 @@ repos:
         language: system
         files: ^src/.*\.ts$
 
+      - id: header-consumers-truth
+        name: enforce Consumers header truth
+        entry: node scripts/pre-commit/check-header-consumers.mjs
+        language: system
+        files: ^src/.*\.ts$
+        pass_filenames: false
+
       - id: package-lock-sanity
         name: package lock sanity
         entry: node scripts/pre-commit/check-package-lock.mjs
