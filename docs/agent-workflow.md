@@ -112,6 +112,20 @@ Use a merge from `develop` only when rebasing would create unreasonable churn or
 
 Every PR must run these review lanes before merge. Each lane must report `Pass` or `Fail`, list findings by severity, and call out any unresolved risk.
 
+Each lane has a full, runnable definition in [`.agents/`](../.agents/README.md) — checklist, severity scale, output format, and how to invoke it with Codex or Claude Code. The summaries below are the contract; the `.agents/` files are the execution detail and must stay in agreement with this document.
+
+### Review-and-Fix Loop
+
+This loop is mandatory for every PR, regardless of which agent (Codex, Claude, or another) authored the change. It is stricter than the per-lane merge conditions below; where they differ, this loop governs.
+
+1. Run every required lane against the PR's current HEAD: Code Reviewer, Security Reviewer, Test Auditor, Code Rot Auditor, and Deploy Safety Reviewer when its trigger paths changed.
+2. Fix every finding from every lane report — at any severity — in the same PR. Do not defer findings to follow-up PRs or "later".
+3. Only the user can waive a finding. A waiver must be quoted in the PR body, and any waived finding with residual risk must be recorded in `docs/GAP-REGISTER.md`.
+4. After fixing, re-run every lane that reported findings, plus any lane whose trigger paths the fixes touched, against the new HEAD. Repeat until every lane reports `Pass` with zero unfixed, unwaived findings.
+5. Keep the PR draft until the loop completes, and paste the final lane reports (or link to them) in the PR body.
+
+Reviewer lanes stay read-only: the lane reports, the implementer fixes. Never let the same session act as both reviewer and fixer of the same findings without a fresh re-review afterwards.
+
 ### Code Reviewer
 
 Focus:
@@ -148,7 +162,7 @@ Focus:
 
 Merge condition: either tests exist for risky behavior or the PR body explains why tests are not practical and lists the manual verification performed.
 
-### Code Rot Agent
+### Code Rot Auditor
 
 Focus:
 
@@ -160,6 +174,20 @@ Focus:
 
 Merge condition: no unresolved rot that increases maintenance risk without a recorded follow-up.
 
+### Deploy Safety Reviewer (conditional)
+
+Required only when the diff touches deploy-critical paths: `src/aws/`, `src/build/`, `src/commands/deploy.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`, `src/config/environments.ts`, `scripts/`, `.pre-commit-config.yaml`, or `docs/deploy-sequence.md`.
+
+Focus:
+
+- Immutable-digest deploys and the two opposite Docker build contexts.
+- Migration preflight failing closed and the Flyway hard gate ordering.
+- Typed task-def registration preserving the infra-owned shape.
+- Circuit breaker, rollback detection, and smoke-failure revert to the captured revision.
+- `assertAccount()`, profile pinning, and production remaining unreachable.
+
+Merge condition: no unresolved blocker or high deploy-safety findings. Medium findings need a fix, explicit user acceptance, or a tracked gap. If no trigger path changed, the lane reports `Pass — lane not triggered`.
+
 ## PR Body Requirements
 
 Every PR body must include:
@@ -169,7 +197,7 @@ Every PR body must include:
 - Base branch: `develop`.
 - Change type: one of `feature`, `fix`, `chore`, `docs`, `test`, `refactor`, `security`, `ci`, or `build`.
 - Local verification commands and results.
-- Reviewer-agent status for Code Reviewer, Security Reviewer, Test Auditor, and Code Rot Agent.
+- Reviewer-agent status for Code Reviewer, Security Reviewer, Test Auditor, and Code Rot Auditor — plus Deploy Safety Reviewer when its trigger paths changed.
 - AWS impact: none, read-only, or mutating.
 - Database migration impact: none, additive, or contract/destructive.
 - Rollback notes.
@@ -208,4 +236,4 @@ When handing work back, include:
 - Checks run.
 - Reviewer-agent results, if any.
 - Files intentionally left unstaged or out of scope.
-- Any gaps recorded in `GAP-REGISTER.md`.
+- Any gaps recorded in `docs/GAP-REGISTER.md`.

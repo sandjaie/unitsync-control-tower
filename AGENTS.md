@@ -9,7 +9,12 @@ Follow this order before changing behavior:
 3. `docs/README.md`
 4. `docs/agent-workflow.md`
 5. `docs/deploy-sequence.md`
-6. `GAP-REGISTER.md`
+6. `docs/GAP-REGISTER.md`
+
+Reviewer-agent lane definitions live in `.agents/`; read `.agents/README.md` when asked to
+review a PR or run a review lane. Before any PR merges, every required lane must run and
+every finding must be fixed in that same PR (or explicitly waived by the user), per the
+Review-and-Fix Loop in `docs/agent-workflow.md`.
 
 This repository is the UnitSync Control Tower (`uct`): a standalone TypeScript CLI for building, deploying, and operating the UnitSync backend on AWS. It is not the UnitSync app repo and not the Terraform/Terragrunt infra repo.
 
@@ -33,7 +38,7 @@ Use the user's full question as the query, omit secrets from queries, and do not
 - For library, framework, SDK, API, CLI, or cloud-service work, use the documentation lookup workflow above before answering or changing code.
 - For branch, commit, PR, and handoff behavior, follow `docs/agent-workflow.md`.
 - For GitHub PR feedback or failing CI, inspect the actual PR/check/log context first; do not infer failures from filenames or stale local state.
-- For code review requests, lead with bugs, regressions, risks, and missing tests, with file/line references where possible.
+- For code review requests, run the lane definitions in `.agents/` (see `.agents/README.md`); lead with bugs, regressions, risks, and missing tests, with file/line references where possible.
 - For AWS behavior, prefer typed SDK/API documentation and this repo's AWS wrappers over AWS CLI text parsing.
 - For frontend or browser work, first confirm it belongs in this repo; most frontend deploy work is currently infra-gated or belongs in the app repo.
 
@@ -72,7 +77,7 @@ The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any
 - Resource names belong only in `src/config/environments.ts`; do not scatter AWS names through commands or docs as new source of truth.
 - Database migrations are forward-only. If Flyway succeeds and app rollout fails, do not suggest a DB rollback; roll forward with a compatible fix.
 - Frontend deploy remains infra-gated. Keep deploy behavior blocked until `frontends.deployEnabled` is true and infra permissions/buckets exist.
-- If you find a gap and do not fix it in the same change, record it in `GAP-REGISTER.md` with evidence and a corrective seed.
+- If you find a gap and do not fix it in the same change, record it in `docs/GAP-REGISTER.md` with evidence and a corrective seed.
 
 ## Code Conventions
 

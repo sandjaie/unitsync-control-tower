@@ -2,7 +2,7 @@
 
 **To:** the agent picking up this tool.
 **Date:** 2026-07-03.
-**Read order:** this file → [`docs/README.md`](./docs/README.md) → [`docs/deploy-sequence.md`](./docs/deploy-sequence.md) → [`GAP-REGISTER.md`](./GAP-REGISTER.md). Do NOT re-derive the architecture — it's all there.
+**Read order:** this file → [`docs/README.md`](./README.md) → [`docs/deploy-sequence.md`](./deploy-sequence.md) → [`docs/GAP-REGISTER.md`](./GAP-REGISTER.md). Do NOT re-derive the architecture — it's all there.
 
 ---
 
@@ -43,7 +43,7 @@
 
 - File-header comments (`File:`/`Purpose:`/`Consumers:`/`Feature:`) on every source file — match the existing style.
 - Resource names ONLY in `config/environments.ts`.
-- Record any gap you find-but-don't-fix in `GAP-REGISTER.md` (ID · title · type · sev · evidence · seed · Status · Addressed-by), same as the app repo's doctrine.
+- Record any gap you find-but-don't-fix in `docs/GAP-REGISTER.md` (ID · title · type · sev · evidence · seed · Status · Addressed-by), same as the app repo's doctrine.
 - Never print secret values; the account guard runs before any mutation; deploys are by immutable digest.
 
 ## First commands to orient yourself
