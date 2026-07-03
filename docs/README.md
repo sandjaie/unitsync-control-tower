@@ -21,8 +21,8 @@ This is part of **UnitSync Epic 62 — the DigitalOcean → AWS migration**, Pha
 
 The heart of the tool. Every gate here came from an **adversarial review** — they are not decorative:
 
-1. **Build** both images to ECR by immutable digest. Backend (`backend/Dockerfile`, **repo-root** context) and Flyway (`backend/flyway.Dockerfile`, **`backend/`** context — the two contexts are OPPOSITE). Both use `docker buildx build --platform linux/amd64 --metadata-file` so the deploy ref comes from the digest just pushed, not a tag re-lookup.
-2. **Migration safety preflight.** Before Flyway runs, scan candidate app-repo migration SQL for UnitSync additive-only policy violations (`DROP`, `RENAME`, contract `NOT NULL`, enum removal). A finding requires confirmation or explicit `--allow-contract-migrations`; CI fails closed without it.
+1. **Migration safety preflight.** Before anything is built, scan candidate app-repo migration SQL (including uncommitted working-tree changes — the build bakes the working tree) for UnitSync additive-only policy violations (`DROP`, `RENAME`, contract `NOT NULL`, enum removal). A finding requires confirmation or explicit `--allow-contract-migrations`; CI fails closed without it. Failing before the build means a blocked deploy costs seconds, not a full image build.
+2. **Build** both images to ECR by immutable digest. Backend (`backend/Dockerfile`, **repo-root** context) and Flyway (`backend/flyway.Dockerfile`, **`backend/`** context — the two contexts are OPPOSITE). Both use `docker buildx build --platform linux/amd64 --metadata-file` so the deploy ref comes from the digest just pushed, not a tag re-lookup.
 3. **Flyway migrate — HARD GATE.** RunTask *cannot* override a container image (only command/env/cpu/memory), so the tool **registers a fresh migrate task-def revision at the new digest first**, then runs it with `FLYWAY_URL`(JDBC)/`FLYWAY_USER` env overrides (`FLYWAY_PASSWORD` is a task-def secret). **Rollout proceeds only on exit 0**; a null/never-started exit is a failure; a timeout returns a clean gate-failure (not a throw).
 4. **Register** a new backend task-def revision at the built digest — preserving the entire infra-owned shape (secrets, roles, log config) via the *typed* SDK input (no jq field-stripping).
 5. **Roll** the service with the deployment **circuit breaker** (`rollback: true`) — a task that fails its ALB `/healthz` check auto-reverts.
@@ -34,13 +34,16 @@ The heart of the tool. Every gate here came from an **adversarial review** — t
 
 ```
 src/
-├── index.ts              entry — parse argv, account guard, interactive/command dispatch
+├── index.ts              entry — account guard, interactive/command dispatch
+├── cli/
+│   └── args.ts           argv parsing (flags, targets, validation) — no side effects
 ├── config/
 │   └── environments.ts   SINGLE SOURCE OF TRUTH for every AWS resource name (from infra outputs)
 ├── aws/                  thin, typed SDK wrappers — one concern each
 │   ├── clients.ts        profile-pinned SDK client factory + assertAccount() guard
 │   ├── ecs.ts            register-revision, migrate gate, roll, waiters, previous-revision, prune
-│   ├── ecr.ts            cross-account auth token + digest lookup (registryId!)
+│   ├── ecr.ts            cross-account auth token + digest→tags lookup (registryId!)
+│   ├── alb.ts            target-group health-check path read
 │   ├── logs.ts           CloudWatch reads
 │   ├── health.ts         /healthz + /readyz probes
 │   └── status.ts         read-only service/task/RDS/secret status
@@ -53,7 +56,8 @@ src/
 │   ├── build.ts  status.ts  logs.ts  doctor.ts  rollback.ts  prune.ts
 └── ui/
     ├── wizard.ts         @clack/prompts flows (action menu, target selection, confirm)
-    └── theme.ts          banner, glyphs, emerald accent — the "wow"
+    ├── theme.ts          banner, glyphs, emerald accent — the "wow"
+    └── format.ts         shared display formatters (shortArn)
 ```
 
 **Golden rule:** AWS resource names live ONLY in `config/environments.ts`. They come from the infra repo's `dump-staging-outputs.sh --flat`. When infra renames a resource, that file is the one place to change.

@@ -65,8 +65,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     else if (a === '--allow-contract-migrations') allowContractMigrations = true;
     else if (a === '--since') sinceMinutes = parsePositiveInt(requireValue(args, ++i, '--since'), '--since');
     else if (a?.startsWith('--since=')) sinceMinutes = parsePositiveInt(a.slice('--since='.length), '--since');
-    else if (a === '--keep') keep = parsePositiveInt(requireValue(args, ++i, '--keep'), '--keep');
-    else if (a?.startsWith('--keep=')) keep = parsePositiveInt(a.slice('--keep='.length), '--keep');
+    else if (a === '--keep') keep = parseKeep(requireValue(args, ++i, '--keep'));
+    else if (a?.startsWith('--keep=')) keep = parseKeep(a.slice('--keep='.length));
     else if (a?.startsWith('-')) throw new Error(`Unknown option '${a}'. Use --help for usage.`);
     else if (!action) action = a;
     else throw new Error(`Unexpected argument '${a}'. Use --help for usage.`);
@@ -97,6 +97,14 @@ function requireValue(args: string[], index: number, flag: string): string {
 function parsePositiveInt(raw: string, flag: string): number {
   const value = Number(raw);
   if (!Number.isInteger(value) || value <= 0) throw new Error(`${flag} must be a positive integer.`);
+  return value;
+}
+
+/** The prune domain requires keep >= 2 — enforce it at parse time so every
+ * path (prune command, deploy post-success prune) fails fast and identically. */
+function parseKeep(raw: string): number {
+  const value = parsePositiveInt(raw, '--keep');
+  if (value < 2) throw new Error('--keep must be an integer >= 2.');
   return value;
 }
 

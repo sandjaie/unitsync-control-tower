@@ -2,9 +2,9 @@
  * File: src/ui/theme.ts
  * Purpose: The visual language of the control tower — the banner, status glyphs,
  *   and color helpers. Emerald accent (matching the CAC visual language),
- *   grayscale neutrals, one accent. Keeps the "wow" consistent across the
- *   clack wizards and the Ink dashboard.
- * Consumers: every command + the UI layer.
+ *   grayscale neutrals, one accent. Keeps the look consistent across the
+ *   clack wizard flows.
+ * Consumers: index.ts, commands/status.ts, commands/doctor.ts, commands/deploy.ts.
  * Feature: UnitSync deploy control tower — theme.
  */
 
@@ -14,14 +14,9 @@ export const glyph = {
   ok: pc.green('●'),
   warn: pc.yellow('▲'),
   err: pc.red('✗'),
-  info: pc.cyan('▸'),
-  bullet: pc.dim('·'),
-  arrow: pc.dim('→'),
 } as const;
 
 export const c = {
-  accent: (s: string) => pc.green(s),
-  accentBold: (s: string) => pc.bold(pc.green(s)),
   dim: (s: string) => pc.dim(s),
   bold: (s: string) => pc.bold(s),
   ok: (s: string) => pc.green(s),
@@ -31,12 +26,12 @@ export const c = {
 } as const;
 
 /** The control-tower banner shown at the top of the interactive session. */
-export function banner(env: string): string {
+export function banner(env: string, region: string): string {
   const bar = pc.green('▚▚▚');
   return [
     '',
     `  ${bar}  ${pc.bold('UnitSync Control Tower')} ${pc.dim('· uct')}`,
-    `       ${pc.dim('env')} ${pc.green(env)}   ${pc.dim('AWS ap-south-1')}`,
+    `       ${pc.dim('env')} ${pc.green(env)}   ${pc.dim(`AWS ${region}`)}`,
     '',
   ].join('\n');
 }

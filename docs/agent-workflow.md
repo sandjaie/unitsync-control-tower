@@ -149,7 +149,7 @@ Focus:
 - Dependency or supply-chain risk introduced by the change.
 - Database migration safety and forward-only rollback behavior.
 
-Merge condition: no unresolved critical or high security findings. Medium findings need either a fix, explicit user acceptance, or a tracked gap.
+Merge condition: no unresolved blocker or high security findings. Medium findings need either a fix, explicit user acceptance, or a tracked gap.
 
 ### Test Auditor
 

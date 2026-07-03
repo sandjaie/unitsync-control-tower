@@ -16,6 +16,7 @@ import {
   rollService,
   waitServiceStable,
 } from '../aws/ecs.js';
+import { shortArn } from '../ui/format.js';
 
 /** Roll the service back one revision, with a confirm gate unless assumeYes. */
 export async function rollbackBackend(
@@ -59,9 +60,4 @@ export async function rollbackBackend(
     s.stop(`Rollback to ${shortArn(prev)} did NOT verify — check the service state now.`, 1);
     process.exitCode = 1;
   }
-}
-
-function shortArn(arn: string): string {
-  const i = arn.lastIndexOf('/');
-  return i >= 0 ? arn.slice(i + 1) : arn;
 }

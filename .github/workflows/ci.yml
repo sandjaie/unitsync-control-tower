@@ -1,0 +1,22 @@
+# CI quality gate: the same npm-only checks agents run locally (lint, both
+# test suites, typecheck, build). Deliberately NO AWS credentials and no
+# Docker — mirrors the pre-commit doctrine that automated gates never touch
+# cloud resources.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run verify

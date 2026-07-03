@@ -3,6 +3,8 @@
  * Purpose: Preflight guardrail for UnitSync's forward-only deploy contract.
  *   Before Flyway runs, scan candidate migration SQL for contract/destructive
  *   statements that would break app rollback after the DB has moved forward.
+ *   Candidates include WORKING-TREE changes, not just commits — the Docker
+ *   build bakes the working tree, so the scan must cover exactly what ships.
  * Consumers: index.ts deploy/migrate path.
  * Feature: UnitSync deploy control tower — migration safety preflight.
  */
@@ -15,7 +17,7 @@ import type { AwsClients } from '../aws/clients.js';
 import { imageTagsForDigest } from '../aws/ecr.js';
 import { liveBackendImage } from '../aws/ecs.js';
 import type { EnvConfig } from '../config/environments.js';
-import { repoRoot } from '../build/docker.js';
+import { repoRoot, deployTagSha } from '../build/docker.js';
 
 interface ContractRule {
   readonly id: string;
@@ -38,8 +40,11 @@ export interface MigrationSafetyResult {
 
 const MIGRATION_DIR = 'backend/src/db/migrations';
 const MIGRATION_FILE = /^V[0-9]{4}__.+\.sql$/;
-const LIVE_TAG = /^develop-([0-9a-f]{7,40})(?:-|$)/;
-const FALLBACK_SCAN_COUNT = 20;
+
+/** Whether a path's basename matches the Flyway migration naming scheme. */
+export function isMigrationFile(name: string): boolean {
+  return MIGRATION_FILE.test(basename(name));
+}
 
 const CONTRACT_RULES: readonly ContractRule[] = [
   {
@@ -70,9 +75,13 @@ const CONTRACT_RULES: readonly ContractRule[] = [
   {
     id: 'add-not-null-without-default',
     label: 'ADD COLUMN NOT NULL without DEFAULT',
+    // Postgres allows `ADD` without the COLUMN keyword, and one ALTER TABLE can
+    // add several columns — so evaluate each ADD clause on its own (a DEFAULT
+    // on a sibling column must not vouch for this one).
     test: (statement) =>
-      /\bADD\s+COLUMN\b[\s\S]*?\bNOT\s+NULL\b/i.test(statement) &&
-      !/\bDEFAULT\b/i.test(statement),
+      addColumnClauses(statement).some(
+        (clause) => /\bNOT\s+NULL\b/i.test(clause) && !/\bDEFAULT\b/i.test(clause),
+      ),
   },
   {
     id: 'drop-type',
@@ -88,10 +97,49 @@ const CONTRACT_RULES: readonly ContractRule[] = [
   },
 ];
 
+/**
+ * The `ADD [COLUMN] …` clauses of a statement (excluding `ADD CONSTRAINT`),
+ * each clause cut at the next top-level comma.
+ */
+function addColumnClauses(statement: string): string[] {
+  const clauses: string[] = [];
+  const re = /\bADD\s+(?:COLUMN\s+)?(?!CONSTRAINT\b)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(statement)) !== null) {
+    const rest = statement.slice(match.index + match[0].length);
+    const end = topLevelCommaIndex(rest);
+    clauses.push(rest.slice(0, end === -1 ? undefined : end));
+  }
+  return clauses;
+}
+
+/** Index of the first comma outside parentheses/quotes, or -1. */
+function topLevelCommaIndex(text: string): number {
+  let depth = 0;
+  let inQuote = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuote) {
+      if (ch === "'") inQuote = false;
+      continue;
+    }
+    if (ch === "'") inQuote = true;
+    else if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    else if (ch === ',' && depth === 0) return i;
+  }
+  return -1;
+}
+
 interface CandidateSelection {
   readonly files: string[];
   readonly basis: string;
   readonly reliable: boolean;
+}
+
+export interface MigrationSafetyOptions {
+  readonly allowContractMigrations: boolean;
+  readonly ci: boolean;
 }
 
 /** Scan candidate migration SQL and require confirmation/override on violations. */
@@ -99,11 +147,27 @@ export async function confirmMigrationSafety(
   clients: AwsClients,
   env: EnvConfig,
   repoOverride: string | undefined,
-  options: { allowContractMigrations: boolean; ci: boolean },
+  options: MigrationSafetyOptions,
 ): Promise<MigrationSafetyResult> {
   const result = await scanCandidateMigrations(clients, env, repoOverride);
+  return decideMigrationSafety(result, options, interactiveContractConfirm);
+}
+
+/**
+ * The pure(ish) policy gate over a scan result: clean scans pass; findings
+ * pass only via the explicit override flag or (interactively) an operator
+ * confirmation that defaults to No; CI fails closed. Split from the scan so
+ * the gating matrix is unit-testable without AWS or a filesystem.
+ */
+export async function decideMigrationSafety(
+  result: MigrationSafetyResult,
+  options: MigrationSafetyOptions,
+  confirm: () => Promise<boolean>,
+): Promise<MigrationSafetyResult> {
   if (result.findings.length === 0) {
-    p.log.info(`Migration safety preflight: scanned ${result.scannedFiles.length} file(s); no contract SQL found.`);
+    p.log.info(
+      `Migration safety preflight: scanned ${result.scannedFiles.length} file(s); no contract SQL found.`,
+    );
     return { ...result, ok: true };
   }
 
@@ -117,12 +181,15 @@ export async function confirmMigrationSafety(
     return { ...result, ok: false };
   }
 
+  return { ...result, ok: await confirm() };
+}
+
+async function interactiveContractConfirm(): Promise<boolean> {
   const go = await p.confirm({
     message: 'Continue despite this UnitSync additive-only policy violation?',
     initialValue: false,
   });
-  if (p.isCancel(go) || !go) return { ...result, ok: false };
-  return { ...result, ok: true };
+  return !p.isCancel(go) && go;
 }
 
 async function scanCandidateMigrations(
@@ -132,11 +199,10 @@ async function scanCandidateMigrations(
 ): Promise<MigrationSafetyResult> {
   const root = repoRoot(repoOverride);
   const fromLive = await migrationFilesChangedSinceLive(clients, env, root);
-  const files = fromLive.reliable ? fromLive.files : fallbackLatestMigrations(root);
-  const basis =
-    fromLive.reliable
-      ? fromLive.basis
-      : `${fromLive.basis}; scanned newest ${files.length} migration file(s) as fallback`;
+  const files = fromLive.reliable ? fromLive.files : allMigrationFiles(root);
+  const basis = fromLive.reliable
+    ? fromLive.basis
+    : `${fromLive.basis}; scanned ALL ${files.length} migration file(s) as fallback`;
   const findings = files.flatMap((file) => scanMigrationFile(root, file));
   return { ok: findings.length === 0, scannedFiles: files, findings, basis };
 }
@@ -154,7 +220,7 @@ async function migrationFilesChangedSinceLive(
     }
 
     const tags = await imageTagsForDigest(clients, env, env.ecr.backendRepo, digest);
-    const shortSha = tags.map((tag) => tag.match(LIVE_TAG)?.[1]).find(Boolean);
+    const shortSha = tags.map((tag) => deployTagSha(tag)).find((sha): sha is string => sha !== null);
     if (!shortSha) {
       return {
         files: [],
@@ -164,18 +230,33 @@ async function migrationFilesChangedSinceLive(
     }
 
     const liveCommit = git(root, ['rev-parse', '--verify', `${shortSha}^{commit}`]);
-    const names = git(root, [
+    // Diff the WORKING TREE against the live commit (no `..HEAD`): the Docker
+    // build bakes the working tree, so uncommitted migration edits MUST be in
+    // the candidate set. Untracked migration files are unioned in separately —
+    // `git diff` cannot see them.
+    const changed = git(root, [
       'diff',
       '--name-only',
       '--diff-filter=AM',
-      `${liveCommit}..HEAD`,
+      liveCommit,
       '--',
       MIGRATION_DIR,
-    ])
-      .split('\n')
-      .filter((name) => MIGRATION_FILE.test(basename(name)))
+    ]).split('\n');
+    const untracked = git(root, [
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '--',
+      MIGRATION_DIR,
+    ]).split('\n');
+    const names = [...new Set([...changed, ...untracked])]
+      .filter((name) => isMigrationFile(name))
       .sort();
-    return { files: names, basis: `changed migrations since live backend ${shortSha}`, reliable: true };
+    return {
+      files: names,
+      basis: `migrations changed since live backend ${shortSha} (working tree + untracked included)`,
+      reliable: true,
+    };
   } catch (e) {
     return {
       files: [],
@@ -185,12 +266,16 @@ async function migrationFilesChangedSinceLive(
   }
 }
 
-function fallbackLatestMigrations(root: string): string[] {
+/**
+ * Fallback when the live basis cannot be derived: scan EVERY migration file.
+ * A bounded newest-N window would silently leave a large backlog unscanned —
+ * over-scanning only costs false-positive prompts, never a missed contract.
+ */
+function allMigrationFiles(root: string): string[] {
   const dir = join(root, MIGRATION_DIR);
   return readdirSync(dir)
     .filter((name) => MIGRATION_FILE.test(name))
     .sort()
-    .slice(-FALLBACK_SCAN_COUNT)
     .map((name) => `${MIGRATION_DIR}/${name}`);
 }
 
@@ -200,11 +285,7 @@ function scanMigrationFile(root: string, file: string): ContractMigrationFinding
 }
 
 export function scanMigrationSql(file: string, sql: string): ContractMigrationFinding[] {
-  const stripped = stripSqlComments(sql);
-  const statements = stripped
-    .split(';')
-    .map((statement) => statement.trim())
-    .filter(Boolean);
+  const statements = splitSqlStatements(stripSqlComments(sql));
   const findings: ContractMigrationFinding[] = [];
   for (const statement of statements) {
     for (const rule of CONTRACT_RULES) {
@@ -218,6 +299,70 @@ export function scanMigrationSql(file: string, sql: string): ContractMigrationFi
     }
   }
   return findings;
+}
+
+/**
+ * Split SQL on statement-terminating semicolons ONLY — a `;` inside a string
+ * literal or a dollar-quoted body ($$…$$ / $tag$…$tag$, e.g. a DO block or
+ * function definition) must not fragment the statement, or a destructive
+ * statement could be split away from its trigger keywords.
+ */
+export function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = '';
+  let inQuote = false;
+  let dollarTag: string | null = null;
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i] as string;
+
+    if (dollarTag !== null) {
+      if (ch === '$' && sql.startsWith(dollarTag, i)) {
+        current += dollarTag;
+        i += dollarTag.length - 1;
+        dollarTag = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+
+    if (inQuote) {
+      current += ch;
+      if (ch === "'") {
+        if (sql[i + 1] === "'") {
+          current += "'";
+          i++; // escaped quote
+        } else {
+          inQuote = false;
+        }
+      }
+      continue;
+    }
+
+    if (ch === "'") {
+      inQuote = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '$') {
+      const tag = sql.slice(i).match(/^\$[A-Za-z_]*\$/)?.[0];
+      if (tag) {
+        dollarTag = tag;
+        current += tag;
+        i += tag.length - 1;
+        continue;
+      }
+    }
+    if (ch === ';') {
+      statements.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  statements.push(current);
+  return statements.map((statement) => statement.trim()).filter(Boolean);
 }
 
 function stripSqlComments(sql: string): string {

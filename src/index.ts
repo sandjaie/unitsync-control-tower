@@ -19,6 +19,7 @@ import {
   type BuildTargetKey,
 } from './commands/build.js';
 import { deployBackend, migrateOnly } from './commands/deploy.js';
+import { repoRoot } from './build/docker.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
 import { runDoctor } from './commands/doctor.js';
@@ -49,12 +50,18 @@ async function main(): Promise<void> {
   }
 
   // Interactive mode.
-  process.stdout.write(banner(env.label));
+  process.stdout.write(banner(env.label, env.region));
   p.intro('UnitSync Control Tower');
   for (;;) {
     const choice = await pickAction();
     if (choice === 'quit') break;
-    await runAction(choice, clients, env, repo, { commandMode: false, opts });
+    // One failed action (transient AWS read, cancelled prompt path, etc.) must
+    // not kill the whole cockpit — report it and return to the menu.
+    try {
+      await runAction(choice, clients, env, repo, { commandMode: false, opts });
+    } catch (err) {
+      p.log.error(err instanceof Error ? err.message : String(err));
+    }
   }
   p.outro('Tower out.');
 }
@@ -117,7 +124,7 @@ async function runAction(
         p.log.info('Nothing selected to deploy.');
         break;
       }
-      if (!assumeYes && !(await confirmDeploy(env.label, plan))) {
+      if (!assumeYes && !(await confirmDeploy(env.label, plan, repoRoot(repo)))) {
         p.cancel('Deploy cancelled.');
         break;
       }

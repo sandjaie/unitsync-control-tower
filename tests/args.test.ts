@@ -66,4 +66,10 @@ describe('parseArgs', () => {
     assert.throws(() => parseArgs(['node', 'uct', 'logs', '--since']), /--since requires a value/);
     assert.throws(() => parseArgs(['node', 'uct', 'prune', '--keep=0']), /--keep must be a positive integer/);
   });
+
+  it('enforces the prune domain floor (keep >= 2) at parse time on every path', () => {
+    assert.throws(() => parseArgs(['node', 'uct', 'prune', '--keep=1']), /--keep must be an integer >= 2/);
+    assert.throws(() => parseArgs(['node', 'uct', 'deploy', '--keep', '1']), /--keep must be an integer >= 2/);
+    assert.equal(parseArgs(['node', 'uct', 'prune', '--keep=2']).keep, 2);
+  });
 });

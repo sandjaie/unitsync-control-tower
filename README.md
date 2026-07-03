@@ -53,22 +53,26 @@ uct <action> --env staging --repo /path/to/unitsync
 
 ## Deploy sequence (the safety gates)
 
-1. **Migration safety preflight.** Before Flyway runs, scans candidate migration
-   SQL for contract/destructive statements (`DROP`, `RENAME`, `SET NOT NULL`,
-   etc.) and requires an explicit confirmation or `--allow-contract-migrations`.
-2. **Flyway migrate — hard gate.** Registers a fresh migrate task-def revision at
+1. **Migration safety preflight.** Before anything is built, scans candidate
+   migration SQL (including uncommitted working-tree changes) for contract/
+   destructive statements (`DROP`, `RENAME`, `SET NOT NULL`, etc.) and requires
+   an explicit confirmation or `--allow-contract-migrations`.
+2. **Build + push** both images to ECR by immutable digest (after verifying the
+   resolved `--repo` actually is the app repo).
+3. **Flyway migrate — hard gate.** Registers a fresh migrate task-def revision at
    the built digest (RunTask can't override an image), runs it, **aborts unless exit 0**.
-3. **Register** a new backend task-def revision at the built digest (preserves the
+4. **Register** a new backend task-def revision at the built digest (preserves the
    infra-owned shape via the typed SDK input).
-4. **Roll** the service with the deployment **circuit breaker** (auto-rollback on
+5. **Roll** the service with the deployment **circuit breaker** (auto-rollback on
    the ALB `/healthz` check).
-5. **Rollback detection** — if the service settles on a different task-def, the
-   breaker reverted it; report failure.
-6. **Smoke** `/healthz` + `/readyz` — and on smoke failure **actively re-point** to
+6. **Rollback detection** — if the service settles on a different task-def, the
+   breaker reverted it; report failure. If the rollout never verifiably settles
+   on the new revision, fail as `rollout-timeout` rather than declaring success.
+7. **Smoke** `/healthz` + `/readyz` — and on smoke failure **actively re-point** to
    the previous revision (the breaker only reacts to `/healthz`, so a broken
    `/readyz` needs an explicit revert).
-7. **Prune** stale backend + Flyway task-definition revisions, keeping the newest
-   20 per family by default (`--keep` overrides).
+8. **Prune** stale backend + Flyway task-definition revisions, keeping the newest
+   20 per family by default (`--keep` overrides; the live revision is never pruned).
 
 ## Scope today
 

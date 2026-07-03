@@ -33,6 +33,18 @@ const patterns = [
     name: 'OpenAI-style API key',
     regex: /\bsk-[A-Za-z0-9_-]{32,}\b/,
   },
+  {
+    // The secret shape most likely in THIS repo's domain: a connection URL
+    // with an embedded password (postgresql://user:pass@host, redis://…).
+    name: 'connection URL with embedded credentials',
+    regex: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"]+:[^\s/@'"]{4,}@/i,
+  },
+  {
+    // KEY_PASSWORD/SECRET/TOKEN = <long literal>. Placeholders like <value>,
+    // ${VAR}, `xxx`, 'changeme' stay under the length/charset bar.
+    name: 'password/secret/token assignment',
+    regex: /\b[A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN)\s*[=:]\s*["']?[A-Za-z0-9+/=_-]{16,}["']?\s*$/,
+  },
 ];
 
 const files = process.argv.slice(2);

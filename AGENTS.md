@@ -48,12 +48,13 @@ Use these local checks before handing work back:
 
 ```bash
 npm run lint
+npm test
 npm run typecheck
 npm run build
 pre-commit run --all-files
 ```
 
-Use `npm run verify` for the npm-only subset: lint, typecheck, and build.
+Use `npm run verify` for the full npm-only gate: lint, tests, typecheck (src and tests), and build.
 
 ## Pre-Commit Hooks
 

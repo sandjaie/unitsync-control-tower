@@ -25,13 +25,16 @@ import {
   runFlywayMigrate,
   rollService,
   waitServiceStable,
+  rolloutSettledOn,
   liveTaskDef,
   pruneDeployTaskDefinitions,
+  type FlywayWaitOptions,
   type ServiceWaitProgress,
 } from '../aws/ecs.js';
 import { smoke } from '../aws/health.js';
 import { recentLogsSince, type LogLine } from '../aws/logs.js';
 import { httpGlyph } from '../ui/theme.js';
+import { shortArn } from '../ui/format.js';
 
 export interface DeployInput {
   readonly runMigrate: boolean;
@@ -49,6 +52,16 @@ export interface DeployResult {
   readonly failedStage?: string;
 }
 
+/**
+ * Injection seam for the boundaries a unit test cannot reach (the live smoke
+ * probe and the wall-clock wait cadence). Production callers omit it.
+ */
+export interface DeployDeps {
+  readonly smokeFn?: typeof smoke;
+  readonly rollWait?: { readonly intervalMs?: number; readonly maxWaitSeconds?: number };
+  readonly flywayWait?: FlywayWaitOptions;
+}
+
 const DIGEST_REF = /@sha256:[0-9a-f]{64}$/;
 const DEFAULT_PRUNE_KEEP = 20;
 
@@ -64,6 +77,7 @@ export async function deployBackend(
   clients: AwsClients,
   env: EnvConfig,
   input: DeployInput,
+  deps: DeployDeps = {},
 ): Promise<DeployResult> {
   // Validate the refs are immutable digests before mutating anything (M4).
   if (!DIGEST_REF.test(input.backendImage))
@@ -78,7 +92,13 @@ export async function deployBackend(
 
   // ── 1. Migration gate ──────────────────────────────────────────────────────
   if (input.runMigrate) {
-    const migrated = await runMigrationGate(clients, env, input.migrateImage, 'rollout aborted');
+    const migrated = await runMigrationGate(
+      clients,
+      env,
+      input.migrateImage,
+      'rollout aborted',
+      deps.flywayWait,
+    );
     if (!migrated.ok) return migrated;
     migrationApplied = true;
   }
@@ -104,29 +124,42 @@ export async function deployBackend(
   // ── 3. Roll the service (circuit breaker on) ────────────────────────────────
   const roll = p.spinner();
   roll.start('Rolling ECS service (circuit breaker: rollback on /healthz failure)');
+  // UpdateService failing is ITS OWN failure mode — the service was never
+  // re-pointed, so falling through to the "did the breaker roll us back?"
+  // arbiter would misdiagnose an IAM/validation error as a health rollback and
+  // discard the real message.
+  try {
+    await rollService(clients, env, newTaskDef);
+  } catch (e) {
+    roll.stop(`UpdateService failed: ${(e as Error).message}`, 1);
+    if (migrationApplied) logForwardOnlyNotice(preDeployLive);
+    return { ok: false, failedStage: 'roll', deployedTaskDef: newTaskDef };
+  }
+
   let stabilised = true;
   const rolloutReporter = createRolloutReporter(clients, env, newTaskDef, (message) =>
     roll.message(message),
   );
   try {
-    await rollService(clients, env, newTaskDef);
     const progress = await waitServiceStable(clients, env, {
       expectedTaskDefArn: newTaskDef,
-      intervalMs: 15_000,
+      intervalMs: deps.rollWait?.intervalMs ?? 15_000,
+      ...(deps.rollWait?.maxWaitSeconds !== undefined
+        ? { maxWaitSeconds: deps.rollWait.maxWaitSeconds }
+        : {}),
       onProgress: rolloutReporter,
     });
-    if (progress.expectedDeploymentGone) stabilised = false;
-  } catch {
-    // update-service can throw (transient); services-stable can time out if the
-    // breaker is slow-rolling. Either way the task-def comparison below is the
-    // real arbiter — record that we didn't cleanly converge and stop the spinner
-    // ONCE with a truthful message (M1: no double-stop, no false "converged").
+    if (progress.expectedDeploymentGone || !progress.stable) stabilised = false;
+  } catch (e) {
+    // The watcher can time out if the breaker is slow-rolling. Surface the
+    // reason and let the settled-state checks below arbitrate truthfully.
     stabilised = false;
+    roll.message(`Rollout watch ended: ${(e as Error).message}`);
   }
   roll.stop(
     stabilised
       ? 'Rollout converged'
-      : 'Target deployment left the service or did not converge — checking rollout state',
+      : 'Rollout did not cleanly converge — checking settled state',
     stabilised ? 0 : 1,
   );
 
@@ -147,10 +180,29 @@ export async function deployBackend(
     };
   }
 
+  // ── 4b. Rollout-timeout arbiter ─────────────────────────────────────────────
+  // `liveTaskDef` reads the service's DESIRED task-def, which UpdateService
+  // sets immediately — it says nothing about whether the new tasks are actually
+  // serving. If the watcher did not see the rollout converge, require the
+  // SETTLED state (single PRIMARY deployment on the new revision, counts
+  // matched, rollout completed) before proceeding — otherwise the smoke probe
+  // would hit old tasks still in the target group and a breaker rollback after
+  // we exit would go unreported.
+  if (!stabilised && !(await rolloutSettledOn(clients, env, newTaskDef))) {
+    p.log.error(
+      `Rollout of ${shortArn(newTaskDef)} did not converge within the watch window. ` +
+        `The service still has unsettled deployments — NOT declaring success. ` +
+        `Watch it with 'uct status'; the circuit breaker may still roll back.`,
+    );
+    if (migrationApplied) logForwardOnlyNotice(newTaskDef);
+    return { ok: false, failedStage: 'rollout-timeout', deployedTaskDef: newTaskDef };
+  }
+
   // ── 5. Post-deploy smoke — with active rollback on failure ──────────────────
+  const smokeFn = deps.smokeFn ?? smoke;
   const sm = p.spinner();
   sm.start('Smoke test (/healthz + /readyz)');
-  const probe = await smoke(env);
+  const probe = await smokeFn(env);
   sm.stop(probe.results.map((r) => `${r.path} ${httpGlyph(r.status)}`).join('   '));
 
   if (!probe.ok) {
@@ -170,7 +222,10 @@ export async function deployBackend(
     let reverted: boolean;
     try {
       await rollService(clients, env, preDeployLive);
-      await waitServiceStable(clients, env, { expectedTaskDefArn: preDeployLive });
+      await waitServiceStable(clients, env, {
+        expectedTaskDefArn: preDeployLive,
+        ...(deps.rollWait ?? {}),
+      });
       reverted = (await liveTaskDef(clients, env)) === preDeployLive;
     } catch {
       reverted = false;
@@ -208,11 +263,18 @@ export async function migrateOnly(
   env: EnvConfig,
   migrateImage: string,
   pruneKeep = DEFAULT_PRUNE_KEEP,
+  deps: DeployDeps = {},
 ): Promise<DeployResult> {
   if (!DIGEST_REF.test(migrateImage)) {
     throw new Error(`migrateImage is not a digest ref (…@sha256:…): ${migrateImage}`);
   }
-  const result = await runMigrationGate(clients, env, migrateImage, 'no backend rollout attempted');
+  const result = await runMigrationGate(
+    clients,
+    env,
+    migrateImage,
+    'no backend rollout attempted',
+    deps.flywayWait,
+  );
   if (result.ok) {
     await pruneAfterSuccess(clients, env, pruneKeep);
   }
@@ -224,12 +286,13 @@ async function runMigrationGate(
   env: EnvConfig,
   migrateImage: string,
   failureSuffix: string,
+  flywayWait?: FlywayWaitOptions,
 ): Promise<DeployResult> {
   const s = p.spinner();
   s.start('Running Flyway migration (hard gate)');
   let result;
   try {
-    result = await runFlywayMigrate(clients, env, migrateImage);
+    result = await runFlywayMigrate(clients, env, migrateImage, flywayWait ?? {});
   } catch (e) {
     s.stop(`Migration errored: ${(e as Error).message}`, 1);
     return { ok: false, failedStage: 'migrate' };
@@ -291,13 +354,20 @@ function createRolloutReporter(
       lines.push(`ecs: ${progress.latestEvent}`);
     }
 
-    const newLogs = await recentLogsSince(clients, env, lastLogTimestamp + 1);
-    const backendLines = newLogs.slice(-4).map(formatBackendLog);
-    if (newLogs.length > 0) {
-      lastLogTimestamp = Math.max(...newLogs.map((line) => line.timestamp));
-    }
-    if (backendLines.length > 0) {
-      lines.push('backend logs:', ...backendLines.map((line) => `  ${line}`));
+    // Log lines are checkpoint garnish — a throttled/failed CloudWatch read
+    // must never abort the rollout watch (the waiter treats onProgress errors
+    // as cosmetic too, but don't rely on that alone).
+    try {
+      const newLogs = await recentLogsSince(clients, env, lastLogTimestamp + 1);
+      const backendLines = newLogs.slice(-4).map(formatBackendLog);
+      if (newLogs.length > 0) {
+        lastLogTimestamp = Math.max(...newLogs.map((line) => line.timestamp));
+      }
+      if (backendLines.length > 0) {
+        lines.push('backend logs:', ...backendLines.map((line) => `  ${line}`));
+      }
+    } catch {
+      lines.push('backend logs: (unavailable this checkpoint)');
     }
 
     p.log.info(lines.join('\n'));
@@ -364,10 +434,4 @@ function levelName(level: number): string {
 
 function truncate(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
-}
-
-/** Trim a task-def ARN to `family:revision` for readable output. */
-function shortArn(arn: string): string {
-  const i = arn.lastIndexOf('/');
-  return i >= 0 ? arn.slice(i + 1) : arn;
 }

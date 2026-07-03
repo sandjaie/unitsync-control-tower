@@ -13,6 +13,7 @@ import type { EnvConfig } from '../config/environments.js';
 import { serviceStatus, runningTasks, rdsStatus } from '../aws/status.js';
 import { smoke } from '../aws/health.js';
 import { glyph, c, httpGlyph } from '../ui/theme.js';
+import { shortArn } from '../ui/format.js';
 
 /** Render the full status snapshot to the terminal. */
 export async function showStatus(clients: AwsClients, env: EnvConfig): Promise<void> {
@@ -38,9 +39,4 @@ export async function showStatus(clients: AwsClients, env: EnvConfig): Promise<v
     ...health.results.map((r) => `${c.label('http')}      ${r.path} ${httpGlyph(r.status)}`),
   ];
   p.note(lines.join('\n'), `${env.label} backend`);
-}
-
-function shortArn(arn: string): string {
-  const i = arn.lastIndexOf('/');
-  return i >= 0 ? arn.slice(i + 1) : arn;
 }

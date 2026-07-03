@@ -2,7 +2,7 @@
  * File: src/aws/status.ts
  * Purpose: Read-only ECS service/task state for the status + doctor commands
  *   (the ops surface being absorbed from aws-ops.sh). Pure reads, no writes.
- * Consumers: commands/status.ts, commands/doctor.ts, ui/Dashboard.tsx.
+ * Consumers: commands/status.ts, commands/doctor.ts.
  * Feature: UnitSync deploy control tower — service status reads.
  */
 
