@@ -385,9 +385,9 @@ describe('pruneDeployTaskDefinitions (live-revision protection)', () => {
 });
 
 describe('assertNoRolloutInFlight', () => {
-  it('passes on a settled service (single deployment)', async () => {
+  it('passes on a settled service and returns its task-def from the SAME snapshot', async () => {
     const { clients } = fakeClients({ DescribeServicesCommand: settled(NEW) });
-    await assert.doesNotReject(assertNoRolloutInFlight(clients, env));
+    assert.equal(await assertNoRolloutInFlight(clients, env), NEW);
   });
 
   it('refuses while more than one deployment exists', async () => {
@@ -395,6 +395,18 @@ describe('assertNoRolloutInFlight', () => {
       DescribeServicesCommand: rolling(NEW, [{ td: NEW }, { td: OLD }]),
     });
     await assert.rejects(assertNoRolloutInFlight(clients, env), /already in flight/);
+  });
+
+  it('refuses while a SOLE deployment is still IN_PROGRESS (breaker-rollback tail)', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: rolling(OLD, [{ td: OLD }]), // single, IN_PROGRESS
+    });
+    await assert.rejects(assertNoRolloutInFlight(clients, env), /already in flight/);
+  });
+
+  it('throws when the service cannot be read', async () => {
+    const { clients } = fakeClients({ DescribeServicesCommand: { services: [] } });
+    await assert.rejects(assertNoRolloutInFlight(clients, env), /Could not read service/);
   });
 });
 

@@ -2,6 +2,8 @@
  * File: src/commands/deploy.ts
  * Purpose: The backend deploy sequence, end to end, with every safety gate the
  *   adversarial review demanded:
+ *     0. Refuse to start while another rollout is in flight (single-actor
+ *        guard, UCT-11); the same snapshot supplies the pre-deploy revision.
  *     1. Flyway migrate as a HARD GATE (register fresh migrate revision → run →
  *        exit 0 or abort — the image can't be run-task-overridden, so it's baked
  *        into a revision first).
@@ -108,12 +110,10 @@ export async function deployBackend(
     throw new Error(`migrateImage is not a digest ref (…@sha256:…): ${input.migrateImage}`);
 
   // Refuse to interleave with another rollout (UCT-11) — the breaker/arbiter
-  // logic below assumes a single actor.
-  await assertNoRolloutInFlight(clients, env);
-
-  // Capture the revision serving BEFORE we touch anything — the exact target to
-  // revert to if the post-roll smoke fails (H2).
-  const preDeployLive = await liveTaskDef(clients, env);
+  // logic below assumes a single actor. The SAME snapshot supplies the
+  // pre-deploy revision (the exact target to revert to if the post-roll smoke
+  // fails, H2), so the clearance and the capture cannot disagree.
+  const preDeployLive = await assertNoRolloutInFlight(clients, env);
   let migrationApplied = false;
 
   // ── 1. Migration gate ──────────────────────────────────────────────────────

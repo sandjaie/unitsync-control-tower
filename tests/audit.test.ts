@@ -3,7 +3,15 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { recordAudit, configureAudit, auditLogPath, type AuditRecord } from '../src/audit.js';
+import {
+  recordAudit,
+  configureAudit,
+  auditLogPath,
+  buildDeployAuditRecord,
+  type AuditInput,
+  type AuditRecord,
+} from '../src/audit.js';
+import type { DeployResult } from '../src/commands/deploy.js';
 
 let dir: string;
 
@@ -18,32 +26,53 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const record: AuditRecord = {
+const input: AuditInput = {
   timestamp: '2026-07-03T10:00:00.000Z',
+  user: 'operator',
   env: 'staging',
   action: 'deploy',
   ok: false,
   failedStage: 'circuit-breaker-rollback',
   images: ['reg/backend@sha256:abc'],
+  gitSha: 'f'.repeat(40),
   preDeployLive: 'arn:td/backend-family:41',
   deployedTaskDef: 'arn:td/backend-family:42',
   rolledBackTo: 'arn:td/backend-family:41',
 };
 
+function readLines(): AuditRecord[] {
+  return readFileSync(auditLogPath(), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as AuditRecord);
+}
+
 describe('audit trail', () => {
   it('appends one parseable JSON line per record', () => {
-    recordAudit(record);
-    recordAudit({ ...record, action: 'prune', ok: true, detail: 'keep 20; deregistered 3' });
+    recordAudit(input);
+    recordAudit({ ...input, action: 'prune', ok: true, detail: 'keep 20; deregistered 3' });
 
-    const lines = readFileSync(auditLogPath(), 'utf8').trim().split('\n');
-    assert.equal(lines.length, 2);
-    const first = JSON.parse(lines[0] ?? '') as AuditRecord;
-    assert.equal(first.action, 'deploy');
-    assert.equal(first.failedStage, 'circuit-breaker-rollback');
-    assert.equal(first.rolledBackTo, 'arn:td/backend-family:41');
-    const second = JSON.parse(lines[1] ?? '') as AuditRecord;
-    assert.equal(second.action, 'prune');
-    assert.equal(second.ok, true);
+    const [first, second] = readLines();
+    assert.equal(first?.action, 'deploy');
+    assert.equal(first?.failedStage, 'circuit-breaker-rollback');
+    assert.equal(first?.gitSha, 'f'.repeat(40));
+    assert.equal(first?.rolledBackTo, 'arn:td/backend-family:41');
+    assert.equal(second?.action, 'prune');
+    assert.equal(second?.ok, true);
+  });
+
+  it('stamps timestamp and user when the caller does not supply them', () => {
+    recordAudit({ env: 'staging', action: 'rollback', ok: true });
+    const [record] = readLines();
+    assert.match(record?.timestamp ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+    assert.equal(typeof record?.user, 'string');
+    assert.notEqual(record?.user, '');
+  });
+
+  it('truncates unbounded detail text', () => {
+    recordAudit({ env: 'staging', action: 'prune', ok: false, detail: 'x'.repeat(2000) });
+    const [record] = readLines();
+    assert.equal(record?.detail?.length, 500);
   });
 
   it('echoes the record on stdout when configured for CI', () => {
@@ -55,7 +84,7 @@ describe('audit trail', () => {
     });
     try {
       configureAudit({ echo: true });
-      recordAudit(record);
+      recordAudit(input);
     } finally {
       process.stdout.write = realWrite;
       configureAudit({ echo: false });
@@ -64,8 +93,68 @@ describe('audit trail', () => {
     assert.equal((JSON.parse(echoed) as AuditRecord).deployedTaskDef, 'arn:td/backend-family:42');
   });
 
-  it('never throws when the log cannot be written', () => {
+  it('never throws — not on a failed write, not on a failed echo', () => {
     process.env.UCT_AUDIT_DIR = '/dev/null/not-a-dir';
-    assert.doesNotThrow(() => recordAudit(record));
+    assert.doesNotThrow(() => recordAudit(input));
+
+    process.env.UCT_AUDIT_DIR = dir;
+    const realWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (() => {
+      throw new Error('EPIPE: broken pipe');
+    });
+    try {
+      configureAudit({ echo: true });
+      assert.doesNotThrow(() => recordAudit(input));
+    } finally {
+      process.stdout.write = realWrite;
+      configureAudit({ echo: false });
+    }
+    // The file write still landed even though the echo failed (the earlier
+    // unwritable-dir record never reached this fresh directory).
+    assert.equal(readLines().length, 1);
+  });
+});
+
+describe('buildDeployAuditRecord', () => {
+  const failed: DeployResult = {
+    ok: false,
+    failedStage: 'rollout-timeout',
+    deployedTaskDef: 'arn:td/backend-family:42',
+    preDeployLive: 'arn:td/backend-family:41',
+  };
+
+  it('maps a failed DeployResult field-for-field', () => {
+    const record = buildDeployAuditRecord({
+      envKey: 'staging',
+      action: 'deploy',
+      result: failed,
+      images: ['reg/backend@sha256:abc', 'reg/migrate@sha256:def'],
+      gitSha: 'a'.repeat(40),
+    });
+    assert.deepEqual(record, {
+      env: 'staging',
+      action: 'deploy',
+      ok: false,
+      failedStage: 'rollout-timeout',
+      images: ['reg/backend@sha256:abc', 'reg/migrate@sha256:def'],
+      gitSha: 'a'.repeat(40),
+      preDeployLive: 'arn:td/backend-family:41',
+      deployedTaskDef: 'arn:td/backend-family:42',
+    });
+  });
+
+  it('maps a successful migrate-only result without service fields', () => {
+    const record = buildDeployAuditRecord({
+      envKey: 'staging',
+      action: 'migrate',
+      result: { ok: true },
+      images: ['reg/migrate@sha256:def'],
+    });
+    assert.deepEqual(record, {
+      env: 'staging',
+      action: 'migrate',
+      ok: true,
+      images: ['reg/migrate@sha256:def'],
+    });
   });
 });

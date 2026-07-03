@@ -55,7 +55,6 @@ export async function rollbackBackend(
     verified = false;
   }
   recordAudit({
-    timestamp: new Date().toISOString(),
     env: env.key,
     action: 'rollback',
     ok: verified,

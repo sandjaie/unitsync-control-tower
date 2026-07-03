@@ -42,7 +42,6 @@ export async function pruneTaskDefinitions(
   } catch (e) {
     s.stop(`Prune failed: ${(e as Error).message}`, 1);
     recordAudit({
-      timestamp: new Date().toISOString(),
       env: env.key,
       action: 'prune',
       ok: false,
@@ -52,7 +51,6 @@ export async function pruneTaskDefinitions(
   }
   const total = results.reduce((sum, result) => sum + result.deregistered.length, 0);
   recordAudit({
-    timestamp: new Date().toISOString(),
     env: env.key,
     action: 'prune',
     ok: true,

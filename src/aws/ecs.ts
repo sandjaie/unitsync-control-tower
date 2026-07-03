@@ -340,24 +340,40 @@ export async function rolloutSettledOn(
 }
 
 /**
- * Refuse to start a deploy while another rollout is in flight (UCT-11).
+ * Refuse to start a deploy while another rollout is in flight (UCT-11), and
+ * return the service's current task-def from the SAME snapshot so the caller's
+ * pre-deploy capture cannot describe a different state than the clearance.
  * The breaker/arbiter logic in deployBackend assumes a single actor: two
  * interleaved UpdateService calls make "which revision rolled back?"
- * unanswerable. More than one deployment on the service = a rollout is still
- * converging (ours or someone else's) — fail before mutating anything.
- * The manual `uct rollback` escape hatch deliberately does NOT use this guard.
+ * unanswerable. In flight = more than one deployment, OR a sole deployment
+ * still IN_PROGRESS (e.g. the tail of a breaker rollback) — a deploy started
+ * then would capture a still-converging revision as its revert target.
+ * A sole COMPLETED (or rolloutState-less) deployment passes even with
+ * mismatched counts: deploying a fix over a crash-looping revision is
+ * legitimate operator action. The manual `uct rollback` escape hatch
+ * deliberately does NOT use this guard.
  */
 export async function assertNoRolloutInFlight(
   clients: AwsClients,
   env: EnvConfig,
-): Promise<void> {
+): Promise<string> {
   const desc = await clients.ecs.send(
     new DescribeServicesCommand({ cluster: env.ecs.cluster, services: [env.ecs.service] }),
   );
-  const deployments = desc.services?.[0]?.deployments ?? [];
-  if (deployments.length > 1) {
+  const svc = desc.services?.[0];
+  if (!svc?.taskDefinition) {
+    throw new Error(`Could not read service '${env.ecs.service}' for the in-flight check`);
+  }
+  const deployments = svc.deployments ?? [];
+  const soleInProgress =
+    deployments.length === 1 && deployments[0]?.rolloutState === 'IN_PROGRESS';
+  if (deployments.length > 1 || soleInProgress) {
     const summary = deployments
-      .map((d) => `${d.status ?? '?'}:${(d.taskDefinition ?? '?').split('/').pop() ?? '?'}`)
+      .map(
+        (d) =>
+          `${d.status ?? '?'}:${(d.taskDefinition ?? '?').split('/').pop() ?? '?'}` +
+          `/${d.rolloutState ?? '?'}`,
+      )
       .join(', ');
     throw new Error(
       `A rollout is already in flight on '${env.ecs.service}' (${summary}). ` +
@@ -365,6 +381,7 @@ export async function assertNoRolloutInFlight(
         `or intervene with 'uct rollback'.`,
     );
   }
+  return svc.taskDefinition;
 }
 
 /** The task-def ARN the service is currently running. */

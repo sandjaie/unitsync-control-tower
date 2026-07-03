@@ -41,6 +41,8 @@ export interface BuiltImage {
 export interface BuildResult {
   readonly images: BuiltImage[];
   readonly frontends: FrontendBuildResult[];
+  /** App-repo commit the backend images were built from (audit trail). */
+  readonly gitSha?: string;
 }
 
 /** Resolve the current git SHA of the app repo (full 40-char). */
@@ -111,6 +113,7 @@ export async function buildTargetsForSelection(
       : [];
 
   const root = repoRoot(repoOverride);
+  const sha = backendTargets.length > 0 ? gitSha(root) : undefined;
   const frontends: FrontendBuildResult[] = [];
   for (const target of frontendTargets) {
     const s = p.spinner();
@@ -125,7 +128,7 @@ export async function buildTargetsForSelection(
     }
   }
 
-  return { images, frontends };
+  return { images, frontends, ...(sha ? { gitSha: sha } : {}) };
 }
 
 /** Frontend build is local Vite/Docusaurus; DEPLOY is infra-gated — report it. */

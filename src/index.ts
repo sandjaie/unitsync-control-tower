@@ -20,7 +20,7 @@ import {
 } from './commands/build.js';
 import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
 import { repoRoot } from './build/docker.js';
-import { configureAudit, recordAudit } from './audit.js';
+import { configureAudit, recordAudit, buildDeployAuditRecord } from './audit.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
 import { runDoctor } from './commands/doctor.js';
@@ -152,25 +152,40 @@ async function runAction(
       if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');
       if (plan.runMigrate && !migrateRef) throw new Error('build did not produce a flyway image');
 
-      const result = plan.deployBackend
-        ? await deployBackend(clients, env, {
-            runMigrate: plan.runMigrate,
-            backendImage: backendRef ?? '',
-            migrateImage: migrateRef ?? '',
-            pruneKeep,
-          })
-        : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep);
-      recordAudit({
-        timestamp: new Date().toISOString(),
-        env: env.key,
-        action: plan.deployBackend ? 'deploy' : 'migrate',
-        ok: result.ok,
-        ...(result.failedStage ? { failedStage: result.failedStage } : {}),
-        images: [backendRef, migrateRef].filter((ref): ref is string => Boolean(ref)),
-        ...(result.preDeployLive ? { preDeployLive: result.preDeployLive } : {}),
-        ...(result.deployedTaskDef ? { deployedTaskDef: result.deployedTaskDef } : {}),
-        ...(result.rolledBackTo ? { rolledBackTo: result.rolledBackTo } : {}),
-      });
+      const auditAction = plan.deployBackend ? ('deploy' as const) : ('migrate' as const);
+      const auditImages = [backendRef, migrateRef].filter((ref): ref is string => Boolean(ref));
+      let result;
+      try {
+        result = plan.deployBackend
+          ? await deployBackend(clients, env, {
+              runMigrate: plan.runMigrate,
+              backendImage: backendRef ?? '',
+              migrateImage: migrateRef ?? '',
+              pruneKeep,
+            })
+          : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep);
+      } catch (e) {
+        // Thrown paths (in-flight refusal, register failure after a migration
+        // was applied, …) are exactly what forensics needs recorded (UCT-5).
+        recordAudit({
+          env: env.key,
+          action: auditAction,
+          ok: false,
+          images: auditImages,
+          ...(built.gitSha ? { gitSha: built.gitSha } : {}),
+          detail: `threw: ${(e as Error).message}`,
+        });
+        throw e;
+      }
+      recordAudit(
+        buildDeployAuditRecord({
+          envKey: env.key,
+          action: auditAction,
+          result,
+          images: auditImages,
+          ...(built.gitSha ? { gitSha: built.gitSha } : {}),
+        }),
+      );
       renderDeployResult(result, plan.deployBackend);
       break;
     }

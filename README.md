@@ -51,8 +51,10 @@ uct <action> --env staging --repo /path/to/unitsync
 
 `--repo` (or `UNITSYNC_REPO`) points at the app repo for docker and frontend builds; defaults to `~/dev/unitsync`.
 
-Every mutating run (deploy/migrate/rollback/prune) appends a JSON audit line to
-`~/.uct/audit.log` (`UCT_AUDIT_DIR` overrides); `--ci` also prints it to stdout.
+Every deploy/migrate/rollback/prune run — including ones that end in a thrown
+refusal — appends a JSON audit line to `~/.uct/audit.log` (`UCT_AUDIT_DIR`
+overrides); `--ci` also prints it to stdout. (`uct build` pushes are not
+audited; the pushed ECR tags are their record.)
 
 ## Deploy sequence (the safety gates)
 
