@@ -9,7 +9,7 @@
  */
 
 import * as p from '@clack/prompts';
-import { resolveEnv, type EnvKey } from './config/environments.js';
+import { resolveEnv } from './config/environments.js';
 import { makeClients, assertAccount } from './aws/clients.js';
 import { banner } from './ui/theme.js';
 import { pickAction, pickBuildTargets, pickDeployPlan, confirmDeploy } from './ui/wizard.js';
@@ -25,86 +25,7 @@ import { runDoctor } from './commands/doctor.js';
 import { rollbackBackend } from './commands/rollback.js';
 import { pruneTaskDefinitions } from './commands/prune.js';
 import { confirmMigrationSafety } from './commands/migration-safety.js';
-
-interface ParsedArgs {
-  readonly action?: string;
-  readonly env: EnvKey;
-  readonly repo?: string;
-  readonly targets?: BuildTargetKey[];
-  readonly yes: boolean;
-  readonly ci: boolean;
-  readonly skipMigrate: boolean;
-  readonly migrateOnly: boolean;
-  readonly backendOnly: boolean;
-  readonly allowContractMigrations: boolean;
-  readonly help: boolean;
-  readonly sinceMinutes?: number;
-  readonly keep?: number;
-}
-
-const ALL_BUILD_TARGETS: readonly BuildTargetKey[] = ['backend', 'flyway', 'cac', 'platform', 'docs'];
-
-/** Minimal arg parsing for operator/CI flags; unknown flags fail clearly. */
-function parseArgs(argv: string[]): ParsedArgs {
-  const args = argv.slice(2);
-  let env: EnvKey = 'staging';
-  let repo: string | undefined;
-  let action: string | undefined;
-  let targets: BuildTargetKey[] | undefined;
-  let yes = false;
-  let ci = false;
-  let skipMigrate = false;
-  let migrateOnlyFlag = false;
-  let backendOnly = false;
-  let allowContractMigrations = false;
-  let help = false;
-  let sinceMinutes: number | undefined;
-  let keep: number | undefined;
-
-  const addTargets = (raw: string) => {
-    targets = dedupe([...(targets ?? []), ...parseTargets(raw)]);
-  };
-
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === '-h' || a === '--help') help = true;
-    else if (a === '--env') env = requireValue(args, ++i, '--env') as EnvKey;
-    else if (a?.startsWith('--env=')) env = a.slice('--env='.length) as EnvKey;
-    else if (a === '--repo') repo = requireValue(args, ++i, '--repo');
-    else if (a?.startsWith('--repo=')) repo = a.slice('--repo='.length);
-    else if (a === '--targets' || a === '--target') addTargets(requireValue(args, ++i, a));
-    else if (a?.startsWith('--targets=')) addTargets(a.slice('--targets='.length));
-    else if (a?.startsWith('--target=')) addTargets(a.slice('--target='.length));
-    else if (a === '--yes' || a === '-y') yes = true;
-    else if (a === '--ci') ci = true;
-    else if (a === '--skip-migrate' || a === '--no-migrate') skipMigrate = true;
-    else if (a === '--migrate-only') migrateOnlyFlag = true;
-    else if (a === '--backend-only') backendOnly = true;
-    else if (a === '--allow-contract-migrations') allowContractMigrations = true;
-    else if (a === '--since') sinceMinutes = parsePositiveInt(requireValue(args, ++i, '--since'), '--since');
-    else if (a?.startsWith('--since=')) sinceMinutes = parsePositiveInt(a.slice('--since='.length), '--since');
-    else if (a === '--keep') keep = parsePositiveInt(requireValue(args, ++i, '--keep'), '--keep');
-    else if (a?.startsWith('--keep=')) keep = parsePositiveInt(a.slice('--keep='.length), '--keep');
-    else if (a?.startsWith('-')) throw new Error(`Unknown option '${a}'. Use --help for usage.`);
-    else if (!action) action = a;
-    else throw new Error(`Unexpected argument '${a}'. Use --help for usage.`);
-  }
-  return {
-    ...(action ? { action } : {}),
-    env,
-    ...(repo ? { repo } : {}),
-    ...(targets ? { targets } : {}),
-    yes,
-    ci,
-    skipMigrate,
-    migrateOnly: migrateOnlyFlag,
-    backendOnly,
-    allowContractMigrations,
-    help,
-    ...(sinceMinutes !== undefined ? { sinceMinutes } : {}),
-    ...(keep !== undefined ? { keep } : {}),
-  };
-}
+import { parseArgs, type ParsedArgs } from './cli/args.js';
 
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv);
@@ -265,41 +186,6 @@ function renderDeployResult(
     `Deploy failed at '${result.failedStage}'.${result.rolledBackTo ? ` Rolled back to ${result.rolledBackTo}.` : ''}`,
   );
   process.exitCode = 1;
-}
-
-function requireValue(args: string[], index: number, flag: string): string {
-  const value = args[index];
-  if (!value || value.startsWith('-')) throw new Error(`${flag} requires a value.`);
-  return value;
-}
-
-function parsePositiveInt(raw: string, flag: string): number {
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value <= 0) throw new Error(`${flag} must be a positive integer.`);
-  return value;
-}
-
-function parseTargets(raw: string): BuildTargetKey[] {
-  const values = raw
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-  const parsed: BuildTargetKey[] = [];
-  for (const value of values) {
-    if (value === 'all') parsed.push(...ALL_BUILD_TARGETS);
-    else if (value === 'frontends') parsed.push('cac', 'platform', 'docs');
-    else if (isBuildTarget(value)) parsed.push(value);
-    else throw new Error(`Unknown build target '${value}'. Use: backend, flyway, cac, platform, docs, frontends, all.`);
-  }
-  return parsed;
-}
-
-function isBuildTarget(value: string): value is BuildTargetKey {
-  return (ALL_BUILD_TARGETS as readonly string[]).includes(value);
-}
-
-function dedupe<T>(values: readonly T[]): T[] {
-  return [...new Set(values)];
 }
 
 function requiresAccount(action: string | undefined, opts: ParsedArgs): boolean {

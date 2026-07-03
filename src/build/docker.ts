@@ -119,6 +119,10 @@ function uniqueTagSuffix(): string {
 
 async function readDigest(metadataFile: string): Promise<string> {
   const raw = await readFile(metadataFile, 'utf8');
+  return digestFromBuildMetadata(raw, metadataFile);
+}
+
+export function digestFromBuildMetadata(raw: string, source = 'buildx metadata'): string {
   const metadata = JSON.parse(raw) as Record<string, unknown>;
   const descriptor = metadata['containerimage.descriptor'];
   const descriptorDigest =
@@ -127,7 +131,7 @@ async function readDigest(metadataFile: string): Promise<string> {
       : undefined;
   const digest = metadata['containerimage.digest'] ?? descriptorDigest;
   if (typeof digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
-    throw new Error(`Docker buildx metadata did not include an image digest: ${metadataFile}`);
+    throw new Error(`Docker buildx metadata did not include an image digest: ${source}`);
   }
   return digest;
 }

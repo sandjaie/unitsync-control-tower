@@ -13,12 +13,14 @@
   },
   "scripts": {
     "dev": "tsx src/index.ts",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:typecheck": "tsc -p tsconfig.test.json --noEmit",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "verify": "npm run lint && npm run typecheck && npm run build"
+    "verify": "npm run lint && npm test && npm run typecheck && npm run test:typecheck && npm run build"
   },
   "dependencies": {
     "@aws-sdk/client-cloudwatch-logs": "^3.658.0",

@@ -387,15 +387,24 @@ export async function previousBackendRevision(
 }
 
 /** Deregister ACTIVE task-definition revisions older than the newest `keep`. */
+export function selectStaleTaskDefinitions(
+  arnsNewestFirst: readonly string[],
+  keep: number,
+): { kept: string[]; stale: string[] } {
+  if (!Number.isInteger(keep) || keep < 2) {
+    throw new Error(`keep must be an integer >= 2; got ${keep}`);
+  }
+  return {
+    kept: arnsNewestFirst.slice(0, keep),
+    stale: arnsNewestFirst.slice(keep),
+  };
+}
+
 export async function pruneTaskDefinitionFamily(
   clients: AwsClients,
   family: string,
   keep: number,
 ): Promise<PruneResult> {
-  if (!Number.isInteger(keep) || keep < 2) {
-    throw new Error(`keep must be an integer >= 2; got ${keep}`);
-  }
-
   const arns: string[] = [];
   let nextToken: string | undefined;
   do {
@@ -412,8 +421,7 @@ export async function pruneTaskDefinitionFamily(
     nextToken = list.nextToken;
   } while (nextToken);
 
-  const kept = arns.slice(0, keep);
-  const stale = arns.slice(keep);
+  const { kept, stale } = selectStaleTaskDefinitions(arns, keep);
   const deregistered: string[] = [];
   for (const arn of stale) {
     await clients.ecs.send(new DeregisterTaskDefinitionCommand({ taskDefinition: arn }));

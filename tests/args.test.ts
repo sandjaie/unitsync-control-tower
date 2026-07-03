@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { parseArgs } from '../src/cli/args.js';
+
+describe('parseArgs', () => {
+  it('parses deploy safety and automation flags', () => {
+    const parsed = parseArgs([
+      'node',
+      'uct',
+      'deploy',
+      '--env=staging',
+      '--repo',
+      '/tmp/unitsync',
+      '--yes',
+      '--ci',
+      '--skip-migrate',
+      '--allow-contract-migrations',
+      '--since=15',
+      '--keep',
+      '30',
+    ]);
+
+    assert.deepEqual(parsed, {
+      action: 'deploy',
+      env: 'staging',
+      repo: '/tmp/unitsync',
+      yes: true,
+      ci: true,
+      skipMigrate: true,
+      migrateOnly: false,
+      backendOnly: false,
+      allowContractMigrations: true,
+      help: false,
+      sinceMinutes: 15,
+      keep: 30,
+    });
+  });
+
+  it('expands and deduplicates build target aliases in selection order', () => {
+    const parsed = parseArgs([
+      'node',
+      'uct',
+      'build',
+      '--targets',
+      'backend,frontends',
+      '--target=flyway',
+      '--targets',
+      'backend',
+    ]);
+
+    assert.deepEqual(parsed.targets, ['backend', 'cac', 'platform', 'docs', 'flyway']);
+  });
+
+  it('rejects unknown options and targets with clear errors', () => {
+    assert.throws(
+      () => parseArgs(['node', 'uct', 'deploy', '--bad']),
+      /Unknown option '--bad'/,
+    );
+    assert.throws(
+      () => parseArgs(['node', 'uct', 'build', '--targets', 'backend,api']),
+      /Unknown build target 'api'/,
+    );
+  });
+
+  it('rejects missing or invalid numeric option values', () => {
+    assert.throws(() => parseArgs(['node', 'uct', 'logs', '--since']), /--since requires a value/);
+    assert.throws(() => parseArgs(['node', 'uct', 'prune', '--keep=0']), /--keep must be a positive integer/);
+  });
+});

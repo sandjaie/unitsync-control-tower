@@ -304,7 +304,7 @@ function createRolloutReporter(
   };
 }
 
-function formatRolloutProgress(
+export function formatRolloutProgress(
   progress: ServiceWaitProgress,
   expectedTaskDefArn: string,
 ): string {
@@ -324,7 +324,7 @@ function formatRolloutProgress(
   );
 }
 
-function formatBackendLog(line: LogLine): string {
+export function formatBackendLog(line: LogLine): string {
   const ts = new Date(line.timestamp).toISOString().replace('T', ' ').slice(11, 19);
   try {
     const parsed = JSON.parse(line.message) as Record<string, unknown>;

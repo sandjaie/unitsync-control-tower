@@ -196,8 +196,12 @@ function fallbackLatestMigrations(root: string): string[] {
 
 function scanMigrationFile(root: string, file: string): ContractMigrationFinding[] {
   const absolute = resolve(root, file);
-  const sql = stripSqlComments(readFileSync(absolute, 'utf8'));
-  const statements = sql
+  return scanMigrationSql(file, readFileSync(absolute, 'utf8'));
+}
+
+export function scanMigrationSql(file: string, sql: string): ContractMigrationFinding[] {
+  const stripped = stripSqlComments(sql);
+  const statements = stripped
     .split(';')
     .map((statement) => statement.trim())
     .filter(Boolean);
