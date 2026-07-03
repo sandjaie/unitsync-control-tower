@@ -31,6 +31,9 @@ describe('parseArgs', () => {
       backendOnly: false,
       allowContractMigrations: true,
       help: false,
+      version: false,
+      json: false,
+      dryRun: false,
       sinceMinutes: 15,
       keep: 30,
     });

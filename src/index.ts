@@ -9,6 +9,7 @@
  */
 
 import * as p from '@clack/prompts';
+import { createRequire } from 'node:module';
 import { resolveEnv } from './config/environments.js';
 import { makeClients, assertAccount } from './aws/clients.js';
 import { banner } from './ui/theme.js';
@@ -21,6 +22,7 @@ import {
 import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
 import { repoRoot } from './build/docker.js';
 import { configureAudit, recordAudit, buildDeployAuditRecord } from './audit.js';
+import { deployDryRun, rollbackDryRun, pruneDryRun } from './commands/dry-run.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
 import { runDoctor } from './commands/doctor.js';
@@ -33,6 +35,12 @@ async function main(): Promise<void> {
   const opts = parseArgs(process.argv);
   if (opts.help || opts.action === 'help') {
     printHelp();
+    return;
+  }
+  if (opts.version || opts.action === 'version') {
+    // ../package.json resolves from both src/ (tsx) and dist/ (built).
+    const pkg = createRequire(import.meta.url)('../package.json') as { version: string };
+    process.stdout.write(`${pkg.version}\n`);
     return;
   }
 
@@ -80,18 +88,26 @@ async function runAction(
   const pruneKeep = ctx.opts.keep ?? DEFAULT_PRUNE_KEEP;
   switch (action) {
     case 'status':
-      await showStatus(clients, env);
+      await showStatus(clients, env, ctx.opts.json);
       break;
     case 'logs':
       await showLogs(clients, env, ctx.opts.sinceMinutes ?? 10);
       break;
     case 'doctor':
-      await runDoctor(clients, env);
+      await runDoctor(clients, env, ctx.opts.json);
       break;
     case 'rollback':
+      if (ctx.opts.dryRun) {
+        await rollbackDryRun(clients, env);
+        break;
+      }
       await rollbackBackend(clients, env, assumeYes);
       break;
     case 'prune':
+      if (ctx.opts.dryRun) {
+        await pruneDryRun(clients, env, pruneKeep);
+        break;
+      }
       await pruneTaskDefinitions(clients, env, pruneKeep, assumeYes);
       break;
     case 'build': {
@@ -124,6 +140,12 @@ async function runAction(
           : await resolveDeployPlan(ctx);
       if (!plan.deployBackend && !plan.runMigrate) {
         p.log.info('Nothing selected to deploy.');
+        break;
+      }
+      if (ctx.opts.dryRun) {
+        // Read-only preview; a real run's build already pushes, so a dry run
+        // must stop before building. No confirm gate — nothing will mutate.
+        await deployDryRun(clients, env, repo, plan);
         break;
       }
       if (!assumeYes && !(await confirmDeploy(env.label, plan, repoRoot(repo)))) {
@@ -254,8 +276,11 @@ Options:
   --migrate-only                   With deploy, run only the migration gate
   --backend-only                   With deploy, roll backend without Flyway
   --allow-contract-migrations      Override additive-only migration preflight
+  --dry-run                        Print what deploy/migrate/rollback/prune WOULD do; mutate nothing
+  --json                           Machine-readable output for status/doctor
   --since MINUTES                  Logs lookback window (default: 10)
   --keep COUNT                     Task-definition revisions to keep per family (default: 20, minimum 2)
+  --version, -V                    Print the uct version
   --help, -h                       Show this help
 `);
 }

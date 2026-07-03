@@ -9,7 +9,7 @@
  *   read-only describe-only fields, which is why this avoids the whole class
  *   of bugs the YAML+jq approach had.
  * Consumers: commands/deploy.ts, commands/rollback.ts, commands/prune.ts,
- *   commands/migration-safety.ts.
+ *   commands/migration-safety.ts, commands/dry-run.ts.
  * Feature: UnitSync deploy control tower — ECS deploy mechanics.
  */
 
@@ -540,6 +540,33 @@ export async function pruneTaskDefinitionFamily(
     deregistered.push(arn);
   }
   return { family, kept: [...kept, ...stale.filter((a) => protectedArns.has(a))], deregistered };
+}
+
+/**
+ * What a prune WOULD deregister, per family, without touching anything —
+ * the `--dry-run` preview. Applies the same live-revision protection as the
+ * real prune.
+ */
+export async function pruneCandidates(
+  clients: AwsClients,
+  env: EnvConfig,
+  keep: number,
+): Promise<Array<{ family: string; kept: string[]; wouldDeregister: string[] }>> {
+  const live = await liveTaskDef(clients, env);
+  const preview = async (family: string, protectedArns: readonly string[]) => {
+    const arns = await listActiveFamilyArns(clients, family);
+    const { kept, stale } = selectStaleTaskDefinitions(arns, keep);
+    const guarded = new Set(protectedArns);
+    return {
+      family,
+      kept: [...kept, ...stale.filter((a) => guarded.has(a))],
+      wouldDeregister: stale.filter((a) => !guarded.has(a)),
+    };
+  };
+  return Promise.all([
+    preview(env.ecs.backendTaskFamily, [live]),
+    preview(env.ecs.flywayTaskFamily, []),
+  ]);
 }
 
 /**

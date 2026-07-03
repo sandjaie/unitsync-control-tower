@@ -3,7 +3,7 @@
  * Purpose: Manually roll the backend service back to its previous ACTIVE
  *   task-def revision (operator escape hatch — distinct from the automatic
  *   circuit-breaker + smoke-failure reverts in the deploy path).
- * Consumers: the interactive menu + `rollback` command.
+ * Consumers: index.ts (interactive menu + `rollback` command).
  * Feature: UnitSync deploy control tower — manual rollback.
  */
 

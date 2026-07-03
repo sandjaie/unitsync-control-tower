@@ -1,7 +1,8 @@
 /**
  * File: src/ui/format.ts
  * Purpose: Small shared display formatters used across commands.
- * Consumers: commands/deploy.ts, commands/rollback.ts, commands/status.ts.
+ * Consumers: commands/deploy.ts, commands/rollback.ts, commands/status.ts,
+ *   commands/dry-run.ts.
  * Feature: UnitSync deploy control tower — display formatting.
  */
 

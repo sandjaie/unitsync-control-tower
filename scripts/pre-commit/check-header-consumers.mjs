@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+/**
+ * File: scripts/pre-commit/check-header-consumers.mjs
+ * Purpose: Enforce that source-file `Consumers:` headers tell the truth
+ *   (UCT-10). For every src/**\/*.ts file it computes the ACTUAL importers
+ *   from relative import statements, then requires:
+ *     1. every actual importer appears (as a src-relative path) in the
+ *        Consumers text, and
+ *     2. every src-path-looking token in the Consumers text is an actual
+ *        importer (no stale named consumers).
+ *   Free-text context is allowed around the paths. A `(many)` marker skips
+ *   check 1 for hub modules imported nearly everywhere; entry points with no
+ *   importers pass check 1 vacuously.
+ * Consumers: .pre-commit-config.yaml.
+ * Feature: UnitSync control tower agent guardrails.
+ */
+
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, dirname, relative, resolve, sep } from 'node:path';
+
+const SRC = resolve('src');
+
+function walk(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) return walk(full);
+    return name.endsWith('.ts') ? [full] : [];
+  });
+}
+
+const files = walk(SRC);
+
+// importee (src-relative, posix) -> Set of importer src-relative paths
+const importers = new Map();
+const IMPORT_RE = /from\s+['"](\.{1,2}\/[^'"]+)['"]/g;
+
+for (const file of files) {
+  const text = readFileSync(file, 'utf8');
+  for (const match of text.matchAll(IMPORT_RE)) {
+    const spec = match[1].replace(/\.js$/, '.ts');
+    const target = resolve(dirname(file), spec);
+    const key = relative(SRC, target).split(sep).join('/');
+    if (!importers.has(key)) importers.set(key, new Set());
+    importers.get(key).add(relative(SRC, file).split(sep).join('/'));
+  }
+}
+
+/** The Consumers: header text (may wrap onto continuation lines). */
+function consumersText(text) {
+  const match = text.match(/^ \* Consumers:([\s\S]*?)^ \* [A-Z][a-z]+:/m);
+  return match ? match[1].replace(/^ \*/gm, ' ').replace(/\s+/g, ' ').trim() : null;
+}
+
+const PATHISH = /[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.ts\b/g;
+
+let failed = false;
+const complaints = [];
+
+for (const file of files) {
+  const key = relative(SRC, file).split(sep).join('/');
+  const text = readFileSync(file, 'utf8');
+  const consumers = consumersText(text);
+  if (consumers === null) continue; // header presence is check-source-headers' job
+
+  const actual = [...(importers.get(key) ?? [])].sort();
+  const named = [...consumers.matchAll(PATHISH)].map((m) => m[0]);
+
+  if (!consumers.includes('(many)')) {
+    for (const importer of actual) {
+      if (!consumers.includes(importer)) {
+        complaints.push(`${key}: Consumers header omits actual importer '${importer}'`);
+        failed = true;
+      }
+    }
+  }
+  for (const token of named) {
+    if (!actual.includes(token)) {
+      complaints.push(`${key}: Consumers header names '${token}', which does not import it`);
+      failed = true;
+    }
+  }
+}
+
+if (failed) {
+  console.error(complaints.join('\n'));
+  console.error(
+    '\nConsumers: headers must match the real importers (src-relative paths). ' +
+      "Use '(many)' for hub modules imported nearly everywhere.",
+  );
+  process.exit(1);
+}
