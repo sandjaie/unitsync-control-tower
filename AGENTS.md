@@ -7,8 +7,9 @@ Follow this order before changing behavior:
 1. `AGENTS.md`
 2. `docs/HANDOFF.md`
 3. `docs/README.md`
-4. `docs/deploy-sequence.md`
-5. `GAP-REGISTER.md`
+4. `docs/agent-workflow.md`
+5. `docs/deploy-sequence.md`
+6. `GAP-REGISTER.md`
 
 This repository is the UnitSync Control Tower (`uct`): a standalone TypeScript CLI for building, deploying, and operating the UnitSync backend on AWS. It is not the UnitSync app repo and not the Terraform/Terragrunt infra repo.
 
@@ -30,6 +31,7 @@ Use the user's full question as the query, omit secrets from queries, and do not
 ## Required Agent Skills
 
 - For library, framework, SDK, API, CLI, or cloud-service work, use the documentation lookup workflow above before answering or changing code.
+- For branch, commit, PR, and handoff behavior, follow `docs/agent-workflow.md`.
 - For GitHub PR feedback or failing CI, inspect the actual PR/check/log context first; do not infer failures from filenames or stale local state.
 - For code review requests, lead with bugs, regressions, risks, and missing tests, with file/line references where possible.
 - For AWS behavior, prefer typed SDK/API documentation and this repo's AWS wrappers over AWS CLI text parsing.

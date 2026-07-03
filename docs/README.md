@@ -89,6 +89,6 @@ See [`../GAP-REGISTER.md`](../GAP-REGISTER.md): UCT-1 through UCT-4 are closed. 
 
 ## 8. Related docs (across the three repos)
 
-- **This tool:** `README.md` (usage), `GAP-REGISTER.md`, `docs/` (this).
+- **This tool:** `README.md` (usage), `AGENTS.md`, `GAP-REGISTER.md`, `docs/agent-workflow.md`, `docs/` (this).
 - **App repo (`~/dev/unitsync`):** `docs/infra/aws/aws-architecture.md` §7 (the CI/CD spec this implements), `docs/infra/aws/62-phase-b-infra-prerequisites.md` (what infra had to deliver), `_bmad-output/planning-artifacts/epics/epic-62.md` (the migration epic).
 - **Infra repo (`~/infra/unitsync-aws-infra`):** `docs/guides/github-actions-oidc-and-environments.md`, `dump-staging-outputs.sh` (the source of `config/environments.ts`).

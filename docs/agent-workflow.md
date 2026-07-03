@@ -1,0 +1,211 @@
+# Agent Git Workflow
+
+This document is the required git and pull request workflow for every agent working in this repository.
+
+## Branch Model
+
+- `develop` is the integration branch. All feature, fix, chore, docs, test, refactor, and security PRs must target `develop`.
+- `main` is the stable branch. Do not target `main` unless the user explicitly asks for a release, hotfix, or repository bootstrap change.
+- Start all normal work from the latest `origin/develop`.
+- Keep changes isolated to one purpose per branch and one purpose per PR.
+
+## Branch Names
+
+Use lowercase kebab-case after one of these prefixes:
+
+- `feature/<short-description>` for user-visible functionality.
+- `fix/<short-description>` for bug fixes.
+- `chore/<short-description>` for tooling, dependencies, or maintenance.
+- `docs/<short-description>` for documentation-only changes.
+- `test/<short-description>` for tests or test infrastructure.
+- `refactor/<short-description>` for behavior-preserving code movement.
+- `security/<short-description>` for security hardening.
+- `hotfix/<short-description>` only with explicit user approval.
+
+Examples:
+
+```bash
+feature/deploy-status-summary
+fix/flyway-timeout-result
+chore/pre-commit-guardrails
+docs/agent-git-workflow
+```
+
+## Starting Work
+
+Use this sequence unless the user gives a different branch target:
+
+```bash
+git fetch origin
+git switch develop
+git pull --ff-only origin develop
+git switch -c feature/<short-description>
+```
+
+Before editing:
+
+- Run `git status --short`.
+- If unrelated changes exist, do not stage or overwrite them.
+- If unrelated changes block the task, stop and ask the user how to proceed.
+- Read `AGENTS.md`, `docs/HANDOFF.md`, `docs/README.md`, this document, and the topic-specific docs for the area being changed.
+
+## Commit Rules
+
+- Stage only files that belong to the current task.
+- Do not use `git add -A` in a mixed worktree.
+- Do not commit generated `dist/`, local `.env*`, secrets, credentials, tokens, or cloud state.
+- Use concise commit messages:
+
+```text
+type(scope): summary
+```
+
+Allowed common types:
+
+- `feature`
+- `fix`
+- `chore`
+- `docs`
+- `test`
+- `refactor`
+- `security`
+- `ci`
+- `build`
+
+Examples:
+
+```text
+chore(guardrails): add pre-commit lint gates
+fix(deploy): preserve migrate timeout failure stage
+docs(workflow): define develop PR process
+```
+
+## Local Sanity Gates
+
+Run these before opening or updating a PR:
+
+```bash
+npm run verify
+pre-commit run --all-files
+```
+
+If a check cannot run, state the exact command, failure reason, and residual risk in the PR body.
+
+Do not run AWS-mutating commands as a sanity check. Read-only commands such as `uct doctor`, `uct status`, or `uct logs` are allowed only when they are relevant and credentials are already available.
+
+## Pull Request Rules
+
+- Push the branch to `origin`.
+- Open the PR against `develop`.
+- Keep the PR draft until local sanity gates and required reviewer-agent passes are complete.
+- Keep the PR description current after material changes.
+- Rebase on `origin/develop` before final review when practical:
+
+```bash
+git fetch origin
+git rebase origin/develop
+```
+
+Use a merge from `develop` only when rebasing would create unreasonable churn or the user explicitly prefers it. If you force-push after review, call it out in the PR.
+
+## Required PR Review Agents
+
+Every PR must run these review lanes before merge. Each lane must report `Pass` or `Fail`, list findings by severity, and call out any unresolved risk.
+
+### Code Reviewer
+
+Focus:
+
+- Correctness and regressions.
+- Architecture boundaries.
+- Type safety and API contracts.
+- Error handling and edge cases.
+- Missing or weak tests.
+
+Merge condition: no unresolved blocker, high, or medium correctness findings unless the user explicitly accepts the risk and a gap is recorded.
+
+### Security Reviewer
+
+Focus:
+
+- Secret handling and accidental credential exposure.
+- AWS account/profile guardrails.
+- IAM, network, and cloud mutation risks.
+- Injection, command execution, path traversal, and unsafe parsing.
+- Dependency or supply-chain risk introduced by the change.
+- Database migration safety and forward-only rollback behavior.
+
+Merge condition: no unresolved critical or high security findings. Medium findings need either a fix, explicit user acceptance, or a tracked gap.
+
+### Test Auditor
+
+Focus:
+
+- Whether changed behavior has meaningful tests.
+- Whether test coverage matches blast radius.
+- Whether manual verification is enough for the change type.
+- Whether hooks, scripts, and CI gates exercise the new behavior.
+
+Merge condition: either tests exist for risky behavior or the PR body explains why tests are not practical and lists the manual verification performed.
+
+### Code Rot Agent
+
+Focus:
+
+- Dead code, duplicate logic, and stale abstractions.
+- Dependency drift and unused packages.
+- Documentation drift.
+- Config sprawl and one-off scripts that should become shared guardrails.
+- New TODOs, skipped checks, or broad lint disables.
+
+Merge condition: no unresolved rot that increases maintenance risk without a recorded follow-up.
+
+## PR Body Requirements
+
+Every PR body must include:
+
+- Summary of what changed.
+- Why it changed.
+- Base branch: `develop`.
+- Change type: one of `feature`, `fix`, `chore`, `docs`, `test`, `refactor`, `security`, `ci`, or `build`.
+- Local verification commands and results.
+- Reviewer-agent status for Code Reviewer, Security Reviewer, Test Auditor, and Code Rot Agent.
+- AWS impact: none, read-only, or mutating.
+- Database migration impact: none, additive, or contract/destructive.
+- Rollback notes.
+- Known gaps or accepted risks.
+
+## Merge Rules
+
+- Merge only into `develop` for normal work.
+- Required local checks must pass or have an explicit user-approved exception.
+- Required reviewer-agent lanes must pass or have explicit user-approved exceptions.
+- Resolve review threads before merge.
+- Prefer squash merge for PRs with noisy or iterative commits.
+- Delete the remote branch after merge.
+
+## Promotion to Main
+
+Promotion from `develop` to `main` is a release action, not normal feature work.
+
+Release PRs must:
+
+- Target `main`.
+- Come from `develop` or a release branch cut from `develop`.
+- Include a summary of merged changes.
+- Include final verification against `develop`.
+- Be approved by the user or release owner.
+
+Hotfix PRs to `main` require explicit user approval and must be back-merged or cherry-picked into `develop` immediately after release.
+
+## Agent Handoff
+
+When handing work back, include:
+
+- Branch name.
+- PR URL, if created.
+- Commit hash, if committed.
+- Checks run.
+- Reviewer-agent results, if any.
+- Files intentionally left unstaged or out of scope.
+- Any gaps recorded in `GAP-REGISTER.md`.
