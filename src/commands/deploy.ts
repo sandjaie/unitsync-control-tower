@@ -277,7 +277,7 @@ export async function deployBackend(
     } else {
       // M5: don't claim success we couldn't verify.
       rb.stop(`Rollback to ${shortArn(preDeployLive)} did NOT verify — check the service NOW.`, 1);
-      if (migrationApplied) logForwardOnlyNotice(preDeployLive);
+      if (migrationApplied) logForwardOnlyNotice(preDeployLive, false);
     }
     return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef, rolledBackTo: preDeployLive };
   }
