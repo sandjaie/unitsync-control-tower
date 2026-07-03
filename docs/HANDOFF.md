@@ -1,37 +1,30 @@
 # HANDOFF — UnitSync Control Tower (`uct`)
 
 **To:** the agent picking up this tool.
-**Date:** 2026-07-02.
+**Date:** 2026-07-03.
 **Read order:** this file → [`docs/README.md`](./docs/README.md) → [`docs/deploy-sequence.md`](./docs/deploy-sequence.md) → [`GAP-REGISTER.md`](./GAP-REGISTER.md). Do NOT re-derive the architecture — it's all there.
 
 ---
 
 ## TL;DR
 
-`uct` is a TypeScript CLI (the "control tower") that builds/deploys/operates the UnitSync backend on AWS. It's **built, typechecks, builds, and is verified live against staging for the READ paths** (`doctor`, `status`, `logs`). The **write path (`deploy`) is fully implemented and adversarially-review-hardened but has NOT been run live yet** — that's the main pending work. This is a standalone git repo at `~/dev/unitsync-control-tower`.
+`uct` is a TypeScript CLI (the "control tower") that builds/deploys/operates the UnitSync backend on AWS. It is built, typechecks, and has been exercised against staging for read paths plus backend build/deploy behavior. A failed staging backend rollout correctly applied Flyway, then ECS rolled the app back; this confirmed the forward-only DB + app rollback model. This is a standalone git repo at `~/dev/unitsync-control-tower`.
 
 ## What is DONE (verified)
 
 - **Scaffold complete** — `src/` architecture per `docs/README.md` §4. `npm install` clean (0 vulns), `npm run typecheck` clean, `npm run build` emits `dist/`.
-- **Operator/CI CLI complete for staging scope** — `uct deploy` defaults to full build → migrate → roll → smoke → prune, `uct deploy --ci` is noninteractive, `uct migrate` is true migrate-only, `uct build --targets ...` supports backend/flyway/frontends, `uct prune` keeps task-def revision growth bounded.
+- **Operator/CI CLI complete for staging scope** — `uct deploy` defaults to full build → migration-safety preflight → migrate → roll → smoke → prune, `uct deploy --ci` is noninteractive, `uct migrate` is true migrate-only, `uct build --targets ...` supports backend/flyway/frontends, `uct prune` keeps task-def revision growth bounded.
 - **Read commands work against LIVE staging:**
   - `npm run dev -- doctor --env staging` → 9/10 checks green (the 10th correctly flags INFRA-GAP-14, circuit breaker disabled).
   - `npm run dev -- status --env staging` → live service/task/RDS/health.
   - Confirmed the ALB target group health-check path **is `/healthz`** (so the circuit breaker can detect bad deploys once enabled).
-- **Two full adversarial review passes** on the deploy logic; every would-break + high + medium finding FIXED in code (cross-account ECR `registryId`; migrate registers a fresh flyway revision because RunTask can't override an image; smoke-failure reverts to the *captured* pre-deploy revision; migrate-timeout returns a clean gate-failure; `previousBackendRevision` index-of + exact-family; spinner-leak/double-stop; digest-ref validation; digest captured from buildx metadata; old task-def revisions pruned). Security review: **clean**. Details: `docs/deploy-sequence.md`.
+- **Two full adversarial review passes** on the deploy logic; every would-break + high + medium finding FIXED in code (cross-account ECR `registryId`; migrate registers a fresh flyway revision because RunTask can't override an image; smoke-failure reverts to the *captured* pre-deploy revision; migrate-timeout returns a clean gate-failure; `previousBackendRevision` index-of + exact-family; spinner-leak/double-stop; digest-ref validation; digest captured from buildx metadata; old task-def revisions pruned; contract-migration preflight and fix-forward messaging). Security review: **clean**. Details: `docs/deploy-sequence.md`.
 
 ## What is PENDING (your work)
 
-1. **First live `uct build`** — SAFE (pushes images to ECR, does not touch the service). Run this FIRST to prove the cross-account ECR push works:
-   ```bash
-   aws sso login --profile unitsync-staging-admin
-   npm run dev -- build --env staging --repo ~/dev/unitsync --targets backend,flyway
-   ```
-   ⚠️ **UCT-2 (the one unverified dependency):** the ECR repos are in the SHARED account `494506752611`; the deploy role is in staging `928747699841`. The **shared-account repository policy** must grant the staging role `ecr:PutImage` + layer actions, or the push fails at runtime with `denied: not authorized`. If it fails that way, that's an **infra** fix (in `~/infra/unitsync-aws-infra`), not a code bug — the code is correct. Coordinate with the user / infra session.
+1. **Frontend deploy remains infra-gated.** Local builds are wired (`uct build --targets frontends`), deploy is blocked until infra flips `enable_frontend_deploy` and the buckets/CloudFront permissions exist. `config/environments.ts` `frontends.deployEnabled` is the flag.
 
-2. **First live `uct deploy`** — MUTATES staging. Only after `build` is green. It builds fresh images, runs the Flyway migrate hard-gate, registers a backend revision, rolls with the circuit breaker, and smoke-tests (with auto-revert on failure). The user wanted to drive/approve this — confirm before running.
-
-3. **Frontends (cac/platform/docs)** — local builds are wired (`uct build --targets frontends`), deploy is **infra-gated** (no S3/CloudFront perms, platform+docs buckets not applied, CloudFront on an AWS support case). Don't try to wire frontend deploy until infra flips `enable_frontend_deploy` and the buckets exist. `config/environments.ts` `frontends.deployEnabled` is the flag.
+2. **Production remains out of scope.** `--env production` throws until Epic 62 Phase E/prod stacks are stood up.
 
 ## What is OUT OF SCOPE for this tool
 

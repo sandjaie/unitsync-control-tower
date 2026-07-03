@@ -6,6 +6,7 @@ Companion to [`README.md`](./README.md). This is the one path that **mutates liv
 
 - **Account guard** — `assertAccount()` runs in `index.ts main()` before every AWS-backed action. A profile resolving to the wrong account aborts before any mutation. Production is unreachable (`resolveEnv('production')` throws). Help and explicit frontend-only local builds do not require AWS login.
 - **Confirm gate** — write commands prompt by default before building/migrating/rolling (Flyway migrate is forward-only/irreversible). `--yes`/`--ci` bypasses prompts for automation.
+- **Migration safety preflight** — before Flyway runs, `uct` scans candidate app-repo migration SQL for contract statements that violate UnitSync's additive-only policy. A finding requires interactive confirmation or the explicit `--allow-contract-migrations` override; CI is blocked without that override.
 - **Digest refs** — `deployBackend` asserts both image refs match `…@sha256:<64 hex>` before mutating (M4). Deploys are by immutable digest, never a mutable tag.
 - **Pre-deploy revision captured** — `deployBackend` reads `liveTaskDef()` up front and reverts to *that exact ARN* on smoke failure (H2), not a computed neighbour.
 
@@ -13,7 +14,8 @@ Companion to [`README.md`](./README.md). This is the one path that **mutates liv
 
 | Stage | Success | Failure handling |
 |-------|---------|------------------|
-| **Build + push** | both images pushed, digests captured from `docker buildx --metadata-file` | push denied → surfaces as a docker error (verify UCT-2 repo policy); missing metadata digest → explicit throw before deploy |
+| **Build + push** | both images pushed, digests captured from `docker buildx --metadata-file` | push denied → surfaces as a docker error (shared ECR repo policy/IAM); missing metadata digest → explicit throw before deploy |
+| **Migration safety preflight** | candidate migration files contain no `DROP`/`RENAME`/contract `NOT NULL` statements | prints a policy-violation block and requires confirmation or `--allow-contract-migrations`; CI fails closed without the override |
 | **Migrate (gate)** | flyway revision registered at new digest → RunTask → exit 0 | exit ≠ 0 / null / timeout → **clean `{ok:false, failedStage:'migrate'}`, rollout aborted.** No throw on timeout (D1) |
 | **Register backend rev** | new revision ARN (infra shape preserved via typed SDK) | AWS throw → spinner stopped with error, rethrown (nothing rolled yet, safe) |
 | **Roll (circuit breaker)** | `update-service` + rollout watcher sees the service stabilise on the target revision | prints compact ECS deployment progress while waiting, with persistent checkpoints about every minute plus fresh backend log lines; if the target revision disappears, it stops waiting early and the task-def compare reports rollback |
@@ -25,6 +27,16 @@ Companion to [`README.md`](./README.md). This is the one path that **mutates liv
 
 ECS `RunTask` **cannot override a container's image** — `containerOverrides` only accepts `command`, `environment`, `cpu`, `memory`, `resourceRequirements`. The naive approach (run the flyway *family* and override the image) silently runs the **stale baked image** — the migration gate would pass on old migrations while the new ones never apply, then the backend rolls out against an un-migrated DB. So the tool **registers a fresh flyway task-def revision at the new digest first**, then runs *that* ARN. Env (`FLYWAY_URL`/`FLYWAY_USER`) is a legitimate `containerOverride`; the image is not.
 
+## Why DB migration rollback is not implemented
+
+Flyway migrations are forward-only. If Flyway succeeds and the backend rollout
+later fails, `uct` rolls back only the ECS service. The DB stays migrated. This
+is intentional: auto-rollback can destroy data written during the failed rollout
+window. Safety comes from UnitSync's additive-only migration policy, where the
+previous backend must tolerate the new schema. `uct` now prints a fix-forward
+notice after post-migrate app failures and warns before the gate if candidate
+migration SQL appears to violate that policy.
+
 ## Why `previousBackendRevision` uses index-of, not find-first
 
 `ListTaskDefinitions` `familyPrefix` is a **prefix** match and DESC sorts by family-name-then-revision. "First ARN that isn't the current one" returns a *newer* revision when the current one isn't the newest (e.g. after a breaker rollback left a newer ACTIVE revision behind). So the function (a) filters to the **exact** family and (b) takes the element **after** the given ARN in the DESC list. Used by manual `rollback`; the deploy smoke-failure path uses the captured `preDeployLive` instead (more robust).
@@ -33,10 +45,11 @@ ECS `RunTask` **cannot override a container's image** — `containerOverrides` o
 
 The ECR repos live in the **shared** account `494506752611`; the deploy runs as the **staging** account `928747699841` role. Two consequences:
 1. **ECR read calls** must pass `registryId: '494506752611'` or they query the wrong (staging) registry. The old tag re-lookup path handled this in `aws/ecr.ts imageDigest`; the deploy path now captures the digest from Docker buildx metadata instead.
-2. **Push** requires the shared-account **repository policy** to grant the staging role `ecr:PutImage` + layer actions. The code is correct; this is an **infra verification** (UCT-2) — a missing policy surfaces only at first push as `denied: not authorized`.
+2. **Push** requires the shared-account **repository policy** to grant the staging role `ecr:PutImage` + layer actions. This was verified by the first live staging deploy (UCT-2 closed); future `denied: not authorized` errors should be treated as IAM/repo-policy regressions.
 
 ## Deferred / hygiene
 
 - **UCT-1** — closed. Successful deploy/migrate paths prune stale backend + Flyway task-definition revisions, and `uct prune --keep N` is available as an operator command.
 - **UCT-3** — closed. Docker build uses `buildx --metadata-file` and unique tags, then deploys the captured digest ref.
+- **UCT-4** — closed. Contract-migration preflight scans candidate SQL before Flyway and blocks CI unless `--allow-contract-migrations` is explicit.
 - **INFRA-GAP-14** (app repo) — the circuit breaker isn't declared on `aws_ecs_service.backend`; the tool sets it on every roll as belt-and-suspenders, but infra should own it durably.

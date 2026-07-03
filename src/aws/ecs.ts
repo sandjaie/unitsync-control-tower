@@ -280,6 +280,19 @@ export async function liveTaskDef(clients: AwsClients, env: EnvConfig): Promise<
   return td;
 }
 
+/** The backend container image ref from the service's currently live task-def. */
+export async function liveBackendImage(clients: AwsClients, env: EnvConfig): Promise<string> {
+  const taskDef = await liveTaskDef(clients, env);
+  const described = await clients.ecs.send(
+    new DescribeTaskDefinitionCommand({ taskDefinition: taskDef }),
+  );
+  const image = described.taskDefinition?.containerDefinitions?.find(
+    (c) => c.name === env.ecs.backendContainer,
+  )?.image;
+  if (!image) throw new Error(`Could not read backend image from task-def '${taskDef}'`);
+  return image;
+}
+
 async function serviceWaitProgress(
   clients: AwsClients,
   env: EnvConfig,

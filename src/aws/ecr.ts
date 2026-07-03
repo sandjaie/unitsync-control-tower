@@ -61,3 +61,20 @@ export async function imageDigest(
   if (!digest) throw new Error(`No digest for ${repository}:${tag} in registry ${env.ecr.registryAccountId}`);
   return digest;
 }
+
+/** Return tags currently attached to an immutable image digest. */
+export async function imageTagsForDigest(
+  clients: AwsClients,
+  env: EnvConfig,
+  repository: string,
+  digest: string,
+): Promise<string[]> {
+  const res = await clients.ecr.send(
+    new DescribeImagesCommand({
+      registryId: env.ecr.registryAccountId,
+      repositoryName: repository,
+      imageIds: [{ imageDigest: digest }],
+    }),
+  );
+  return res.imageDetails?.[0]?.imageTags ?? [];
+}

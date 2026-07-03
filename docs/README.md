@@ -22,12 +22,13 @@ This is part of **UnitSync Epic 62 — the DigitalOcean → AWS migration**, Pha
 The heart of the tool. Every gate here came from an **adversarial review** — they are not decorative:
 
 1. **Build** both images to ECR by immutable digest. Backend (`backend/Dockerfile`, **repo-root** context) and Flyway (`backend/flyway.Dockerfile`, **`backend/`** context — the two contexts are OPPOSITE). Both use `docker buildx build --platform linux/amd64 --metadata-file` so the deploy ref comes from the digest just pushed, not a tag re-lookup.
-2. **Flyway migrate — HARD GATE.** RunTask *cannot* override a container image (only command/env/cpu/memory), so the tool **registers a fresh migrate task-def revision at the new digest first**, then runs it with `FLYWAY_URL`(JDBC)/`FLYWAY_USER` env overrides (`FLYWAY_PASSWORD` is a task-def secret). **Rollout proceeds only on exit 0**; a null/never-started exit is a failure; a timeout returns a clean gate-failure (not a throw).
-3. **Register** a new backend task-def revision at the built digest — preserving the entire infra-owned shape (secrets, roles, log config) via the *typed* SDK input (no jq field-stripping).
-4. **Roll** the service with the deployment **circuit breaker** (`rollback: true`) — a task that fails its ALB `/healthz` check auto-reverts.
-5. **Rollback detection** — if the service settles on a *different* task-def than we deployed, the breaker reverted it → report failure.
-6. **Smoke** `/healthz` + `/readyz`. The breaker only reacts to `/healthz`, so a broken `/readyz` passes the ALB but fails here — on smoke failure the tool **actively reverts to the pre-deploy revision it captured up front** (not a computed neighbour).
-7. **Prune** old backend + Flyway task-definition revisions after a successful migrate/deploy, keeping the newest 20 ACTIVE revisions per family by default.
+2. **Migration safety preflight.** Before Flyway runs, scan candidate app-repo migration SQL for UnitSync additive-only policy violations (`DROP`, `RENAME`, contract `NOT NULL`, enum removal). A finding requires confirmation or explicit `--allow-contract-migrations`; CI fails closed without it.
+3. **Flyway migrate — HARD GATE.** RunTask *cannot* override a container image (only command/env/cpu/memory), so the tool **registers a fresh migrate task-def revision at the new digest first**, then runs it with `FLYWAY_URL`(JDBC)/`FLYWAY_USER` env overrides (`FLYWAY_PASSWORD` is a task-def secret). **Rollout proceeds only on exit 0**; a null/never-started exit is a failure; a timeout returns a clean gate-failure (not a throw).
+4. **Register** a new backend task-def revision at the built digest — preserving the entire infra-owned shape (secrets, roles, log config) via the *typed* SDK input (no jq field-stripping).
+5. **Roll** the service with the deployment **circuit breaker** (`rollback: true`) — a task that fails its ALB `/healthz` check auto-reverts.
+6. **Rollback detection** — if the service settles on a *different* task-def than we deployed, the breaker reverted it → report failure.
+7. **Smoke** `/healthz` + `/readyz`. The breaker only reacts to `/healthz`, so a broken `/readyz` passes the ALB but fails here — on smoke failure the tool **actively reverts to the pre-deploy revision it captured up front** (not a computed neighbour).
+8. **Prune** old backend + Flyway task-definition revisions after a successful migrate/deploy, keeping the newest 20 ACTIVE revisions per family by default.
 
 ## 4. Architecture (module map)
 
@@ -48,6 +49,7 @@ src/
 │   └── frontends.ts      local CAC/platform/docs builds while deploy is infra-gated
 ├── commands/             one file per user action — orchestration, no raw SDK
 │   ├── deploy.ts         THE deploy sequence (all the gates above) + migrate-only
+│   ├── migration-safety.ts  additive-only SQL preflight before Flyway
 │   ├── build.ts  status.ts  logs.ts  doctor.ts  rollback.ts  prune.ts
 └── ui/
     ├── wizard.ts         @clack/prompts flows (action menu, target selection, confirm)
@@ -61,7 +63,8 @@ src/
 | Area | State |
 |------|-------|
 | `uct doctor` / `status` / `logs` | ✅ Working live against staging (SDK reads) |
-| `uct build` / `deploy` backend + flyway | ✅ Implemented + review-hardened; **write path pending first approved live run** |
+| `uct build` / `deploy` backend + flyway | ✅ Implemented + review-hardened; write path exercised against staging |
+| Migration safety preflight | ✅ Implemented; warns/blocks on contract SQL before Flyway |
 | `uct deploy --ci` / `--yes` / target flags | ✅ Implemented for future CI wrapper and operator automation |
 | `uct rollback` | ✅ Implemented (verifies the revert landed) |
 | `uct prune` / post-success pruning | ✅ Implemented; keeps newest 20 task-def revisions by default |
@@ -82,7 +85,7 @@ npm run dev -- doctor --env staging              # tsx, no build
 
 ## 7. Known gaps
 
-See [`../GAP-REGISTER.md`](../GAP-REGISTER.md): UCT-2 remains the cross-account ECR **repo policy** verification before the first live push. UCT-1 and UCT-3 are closed in code. Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
+See [`../GAP-REGISTER.md`](../GAP-REGISTER.md): UCT-1 through UCT-4 are closed. Related infra gaps (in the **app repo** register): INFRA-GAP-13 (ECS Exec off), INFRA-GAP-14 (circuit breaker not declared on the service — the tool sets it per-roll).
 
 ## 8. Related docs (across the three repos)
 

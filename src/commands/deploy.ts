@@ -74,11 +74,13 @@ export async function deployBackend(
   // Capture the revision serving BEFORE we touch anything — the exact target to
   // revert to if the post-roll smoke fails (H2).
   const preDeployLive = await liveTaskDef(clients, env);
+  let migrationApplied = false;
 
   // ── 1. Migration gate ──────────────────────────────────────────────────────
   if (input.runMigrate) {
     const migrated = await runMigrationGate(clients, env, input.migrateImage, 'rollout aborted');
     if (!migrated.ok) return migrated;
+    migrationApplied = true;
   }
 
   // ── 2. Register the new backend revision ────────────────────────────────────
@@ -94,6 +96,7 @@ export async function deployBackend(
     );
   } catch (e) {
     reg.stop(`Register failed: ${(e as Error).message}`, 1);
+    if (migrationApplied) logForwardOnlyNotice(preDeployLive);
     throw e;
   }
   reg.stop(`Registered ${shortArn(newTaskDef)} ✔`);
@@ -135,6 +138,7 @@ export async function deployBackend(
         `not ${shortArn(newTaskDef)}. The new task failed its /healthz ALB check. ` +
         `Check backend CloudWatch logs.`,
     );
+    if (migrationApplied) logForwardOnlyNotice(live);
     return {
       ok: false,
       failedStage: 'circuit-breaker-rollback',
@@ -157,6 +161,7 @@ export async function deployBackend(
       p.log.error(
         'Smoke failed and there is no distinct prior revision to revert to — the bad revision is LIVE. Investigate now.',
       );
+      if (migrationApplied) logForwardOnlyNotice(newTaskDef);
       return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef };
     }
     p.log.warn(`Smoke failed — reverting to the pre-deploy revision ${shortArn(preDeployLive)}.`);
@@ -172,15 +177,29 @@ export async function deployBackend(
     }
     if (reverted) {
       rb.stop(`Rolled back to ${shortArn(preDeployLive)} ✔`);
+      if (migrationApplied) logForwardOnlyNotice(preDeployLive);
     } else {
       // M5: don't claim success we couldn't verify.
       rb.stop(`Rollback to ${shortArn(preDeployLive)} did NOT verify — check the service NOW.`, 1);
+      if (migrationApplied) logForwardOnlyNotice(preDeployLive);
     }
     return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef, rolledBackTo: preDeployLive };
   }
 
   await pruneAfterSuccess(clients, env, input.pruneKeep ?? DEFAULT_PRUNE_KEEP);
   return { ok: true, deployedTaskDef: newTaskDef };
+}
+
+function logForwardOnlyNotice(appRevision: string): void {
+  p.note(
+    [
+      `DB migration already succeeded; the app is on ${shortArn(appRevision)}.`,
+      'The DB is forward-only and is NOT rolled back by UCT.',
+      'The previous backend must remain schema-compatible with the migrated DB.',
+      'If schema compatibility is broken, roll FORWARD with a fix. Do not attempt a DB rollback.',
+    ].join('\n'),
+    'Migration Safety',
+  );
 }
 
 /** Run only the Flyway migration gate, without registering or rolling backend. */

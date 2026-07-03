@@ -24,6 +24,7 @@ import { showLogs } from './commands/logs.js';
 import { runDoctor } from './commands/doctor.js';
 import { rollbackBackend } from './commands/rollback.js';
 import { pruneTaskDefinitions } from './commands/prune.js';
+import { confirmMigrationSafety } from './commands/migration-safety.js';
 
 interface ParsedArgs {
   readonly action?: string;
@@ -35,6 +36,7 @@ interface ParsedArgs {
   readonly skipMigrate: boolean;
   readonly migrateOnly: boolean;
   readonly backendOnly: boolean;
+  readonly allowContractMigrations: boolean;
   readonly help: boolean;
   readonly sinceMinutes?: number;
   readonly keep?: number;
@@ -54,6 +56,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   let skipMigrate = false;
   let migrateOnlyFlag = false;
   let backendOnly = false;
+  let allowContractMigrations = false;
   let help = false;
   let sinceMinutes: number | undefined;
   let keep: number | undefined;
@@ -77,6 +80,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     else if (a === '--skip-migrate' || a === '--no-migrate') skipMigrate = true;
     else if (a === '--migrate-only') migrateOnlyFlag = true;
     else if (a === '--backend-only') backendOnly = true;
+    else if (a === '--allow-contract-migrations') allowContractMigrations = true;
     else if (a === '--since') sinceMinutes = parsePositiveInt(requireValue(args, ++i, '--since'), '--since');
     else if (a?.startsWith('--since=')) sinceMinutes = parsePositiveInt(a.slice('--since='.length), '--since');
     else if (a === '--keep') keep = parsePositiveInt(requireValue(args, ++i, '--keep'), '--keep');
@@ -95,6 +99,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     skipMigrate,
     migrateOnly: migrateOnlyFlag,
     backendOnly,
+    allowContractMigrations,
     help,
     ...(sinceMinutes !== undefined ? { sinceMinutes } : {}),
     ...(keep !== undefined ? { keep } : {}),
@@ -195,6 +200,17 @@ async function runAction(
       if (!assumeYes && !(await confirmDeploy(env.label, plan))) {
         p.cancel('Deploy cancelled.');
         break;
+      }
+      if (plan.runMigrate) {
+        const safety = await confirmMigrationSafety(clients, env, repo, {
+          allowContractMigrations: ctx.opts.allowContractMigrations,
+          ci: ctx.opts.ci,
+        });
+        if (!safety.ok) {
+          p.cancel('Deploy cancelled by migration safety preflight.');
+          process.exitCode = 1;
+          break;
+        }
       }
 
       const requiredTargets: BuildTargetKey[] = [
@@ -317,6 +333,7 @@ Options:
   --skip-migrate, --no-migrate     Deploy backend without running Flyway
   --migrate-only                   With deploy, run only the migration gate
   --backend-only                   With deploy, roll backend without Flyway
+  --allow-contract-migrations      Override additive-only migration preflight
   --since MINUTES                  Logs lookback window (default: 10)
   --keep COUNT                     Task-definition revisions to keep per family (default: 20)
   --help, -h                       Show this help

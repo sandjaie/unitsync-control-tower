@@ -35,6 +35,7 @@ aws sso login --profile unitsync-staging-admin
 uct                      # interactive wizard (default env: staging)
 uct deploy               # build → migrate gate → register → roll → smoke → prune
 uct deploy --ci          # same path, noninteractive (for CI wrapper)
+uct deploy --ci --allow-contract-migrations # reviewed override for additive-only violations
 uct deploy --skip-migrate # backend-only rollout
 uct migrate              # build flyway image + run migration gate only
 uct build                # prompt for backend images and/or local frontend artifacts
@@ -52,24 +53,27 @@ uct <action> --env staging --repo /path/to/unitsync
 
 ## Deploy sequence (the safety gates)
 
-1. **Flyway migrate — hard gate.** Registers a fresh migrate task-def revision at
+1. **Migration safety preflight.** Before Flyway runs, scans candidate migration
+   SQL for contract/destructive statements (`DROP`, `RENAME`, `SET NOT NULL`,
+   etc.) and requires an explicit confirmation or `--allow-contract-migrations`.
+2. **Flyway migrate — hard gate.** Registers a fresh migrate task-def revision at
    the built digest (RunTask can't override an image), runs it, **aborts unless exit 0**.
-2. **Register** a new backend task-def revision at the built digest (preserves the
+3. **Register** a new backend task-def revision at the built digest (preserves the
    infra-owned shape via the typed SDK input).
-3. **Roll** the service with the deployment **circuit breaker** (auto-rollback on
+4. **Roll** the service with the deployment **circuit breaker** (auto-rollback on
    the ALB `/healthz` check).
-4. **Rollback detection** — if the service settles on a different task-def, the
+5. **Rollback detection** — if the service settles on a different task-def, the
    breaker reverted it; report failure.
-5. **Smoke** `/healthz` + `/readyz` — and on smoke failure **actively re-point** to
+6. **Smoke** `/healthz` + `/readyz` — and on smoke failure **actively re-point** to
    the previous revision (the breaker only reacts to `/healthz`, so a broken
    `/readyz` needs an explicit revert).
-6. **Prune** stale backend + Flyway task-definition revisions, keeping the newest
+7. **Prune** stale backend + Flyway task-definition revisions, keeping the newest
    20 per family by default (`--keep` overrides).
 
 ## Scope today
 
-- **Implemented:** build/deploy backend + flyway, migrate-only, status, logs, doctor, rollback, prune, CI flags.
-- **Working (live staging):** read paths (`status`, `logs`, `doctor`) have been verified; first live `build`/`deploy` still needs operator approval.
+- **Implemented:** build/deploy backend + flyway, migration safety preflight, migrate-only, status, logs, doctor, rollback, prune, CI flags.
+- **Working (live staging):** read paths (`status`, `logs`, `doctor`) and backend build/deploy behavior have been exercised against staging.
 - **Infra-gated:** frontends (cac/platform/docs) build locally but deploy is blocked
   (S3/CloudFront perms + buckets + CloudFront account gate); production (Phase E).
 
