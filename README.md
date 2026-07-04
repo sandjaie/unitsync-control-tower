@@ -15,19 +15,59 @@ the deploy *logic* (the GitHub Actions workflow becomes a thin wrapper over it).
 
 ## Install
 
+Two ways to run `uct`, depending on whether you're developing this tool or
+just using it.
+
+**Local dev clone** (this repo checked out at `~/dev/unitsync-control-tower`):
+
 ```bash
 cd ~/dev/unitsync-control-tower
 npm install
-npm run dev            # interactive (tsx, no build)
-# or
-npm run build && npm link   # then `uct` anywhere
+npm run dev             # interactive, runs src/ directly via tsx — no build step
+# or, to get a real `uct` binary on your PATH from this checkout:
+npm run build && npm link    # then `uct` works anywhere
 ```
+
+**Pinned release** (install a specific tagged version without cloning):
+
+```bash
+npm install -g github:sandjaie/unitsync-control-tower#v0.1.1
+uct --version            # confirms what actually installed
+```
+
+The `prepare` script builds `dist/` automatically on install either way — you
+never need to run `npm run build` yourself for a `github:` install.
 
 Requires an AWS SSO session for the target profile:
 
 ```bash
 aws sso login --profile unitsync-staging-admin
 ```
+
+## Upgrading
+
+`uct --version` always reports the exact version you're running — check it
+before and after upgrading to confirm the new one took.
+
+- **Local dev clone** (`npm run dev` / `npm link`): pull the latest `develop`,
+  reinstall deps if `package.json` changed, and rebuild if you're using the
+  linked binary:
+  ```bash
+  cd ~/dev/unitsync-control-tower
+  git pull
+  npm install
+  npm run build          # only needed if you use the linked `uct`, not `npm run dev`
+  ```
+- **Pinned release** (`github:...#vX.Y.Z` install): reinstall pointing at the
+  new tag once it's released:
+  ```bash
+  npm install -g github:sandjaie/unitsync-control-tower#v0.2.0
+  uct --version
+  ```
+
+Releases are tagged `vX.Y.Z` on `main` on every promotion (see
+`docs/agent-workflow.md` § Release Tagging) — watch the repo's tags/releases
+for what's newest, or ask whoever owns the release process.
 
 ## Usage
 
