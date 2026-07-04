@@ -5,7 +5,7 @@
  *   live image's pushed ECR tag/sha (best-effort), and the HTTP health
  *   probes. Absorbs aws-ops.sh `status`/`health`.
  * Consumers: index.ts (interactive menu + `status` command),
- *   ui/dashboard/snapshot-diff.ts.
+ *   ui/dashboard/snapshot-diff.ts, ui/dashboard/Dashboard.tsx.
  * Feature: UnitSync deploy control tower — status command.
  */
 
