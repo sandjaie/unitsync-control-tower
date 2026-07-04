@@ -9,7 +9,7 @@
  *   read-only describe-only fields, which is why this avoids the whole class
  *   of bugs the YAML+jq approach had.
  * Consumers: commands/deploy.ts, commands/rollback.ts, commands/prune.ts,
- *   commands/migration-safety.ts, commands/dry-run.ts.
+ *   commands/migration-safety.ts, commands/dry-run.ts, commands/status.ts.
  * Feature: UnitSync deploy control tower — ECS deploy mechanics.
  */
 

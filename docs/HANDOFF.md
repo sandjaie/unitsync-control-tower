@@ -37,6 +37,11 @@
 - **AWS profile:** `unitsync-staging-admin` (account `928747699841`, region `ap-south-1`). Every SDK client is pinned to it; `assertAccount()` refuses a wrong account.
 - **All resource names** are in `src/config/environments.ts`, sourced from the infra repo's `dump-staging-outputs.sh --flat`. That is the ONE place to update when infra renames anything. Do not hardcode resource names elsewhere.
 - **The app repo** (for docker/frontend builds) defaults to `~/dev/unitsync`; override with `--repo` or `UNITSYNC_REPO`.
+- **Source-ref selection**: `--ref develop|latest|<tag>|<branch>|<sha>` builds
+  from a managed read-only clone of unitsync-core (`~/.uct/unitsync-source.git`,
+  fetched via `UNITSYNC_READ_TOKEN`), independent of `~/dev/unitsync`.
+  `--repo`/`UNITSYNC_REPO` still mean "build this local path as-is" and need no
+  token. See `docs/HOW-TO-USE.md`.
 - **Naming:** the tool is "UnitSync Control Tower", bin `uct`, folder `unitsync-control-tower`.
 
 ## Conventions to keep

@@ -76,3 +76,33 @@ describe('parseArgs', () => {
     assert.equal(parseArgs(['node', 'uct', 'prune', '--keep=2']).keep, 2);
   });
 });
+
+describe('--ref', () => {
+  it('parses --ref VALUE and --ref=VALUE', () => {
+    assert.equal(parseArgs(['node', 'uct', 'build', '--ref', 'v1.4.2']).ref, 'v1.4.2');
+    assert.equal(parseArgs(['node', 'uct', 'build', '--ref=develop']).ref, 'develop');
+  });
+
+  it('rejects --ref combined with --repo', () => {
+    assert.throws(
+      () => parseArgs(['node', 'uct', 'build', '--ref', 'develop', '--repo', '/x']),
+      /--ref.*--repo|--repo.*--ref/,
+    );
+  });
+
+  it('is undefined when not passed', () => {
+    assert.equal(parseArgs(['node', 'uct', 'build']).ref, undefined);
+  });
+
+  it('rejects --ref= with an empty value instead of silently treating it as omitted', () => {
+    // A realistic misconfiguration: --ref=$SOME_UNSET_CI_VAR expands to
+    // literally "--ref=" in the shell. Silently dropping this (treating it
+    // the same as --ref never being passed) would let --ci mode fall
+    // through to its develop default instead of failing on bad input.
+    assert.throws(() => parseArgs(['node', 'uct', 'build', '--ref=']), /--ref requires a value/);
+  });
+
+  it('rejects --repo= with an empty value the same way', () => {
+    assert.throws(() => parseArgs(['node', 'uct', 'build', '--repo=']), /--repo requires a value/);
+  });
+});

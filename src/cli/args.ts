@@ -12,6 +12,7 @@ export interface ParsedArgs {
   readonly action?: string;
   readonly env: EnvKey;
   readonly repo?: string;
+  readonly ref?: string;
   readonly targets?: BuildTargetKey[];
   readonly yes: boolean;
   readonly ci: boolean;
@@ -36,6 +37,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   const args = argv.slice(2);
   let env: EnvKey = 'staging';
   let repo: string | undefined;
+  let ref: string | undefined;
   let action: string | undefined;
   let targets: BuildTargetKey[] | undefined;
   let yes = false;
@@ -64,7 +66,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
     else if (a === '--env') env = requireValue(args, ++i, '--env') as EnvKey;
     else if (a?.startsWith('--env=')) env = a.slice('--env='.length) as EnvKey;
     else if (a === '--repo') repo = requireValue(args, ++i, '--repo');
-    else if (a?.startsWith('--repo=')) repo = a.slice('--repo='.length);
+    else if (a?.startsWith('--repo=')) repo = requireNonEmpty(a.slice('--repo='.length), '--repo');
+    else if (a === '--ref') ref = requireValue(args, ++i, '--ref');
+    else if (a?.startsWith('--ref=')) ref = requireNonEmpty(a.slice('--ref='.length), '--ref');
     else if (a === '--targets' || a === '--target') addTargets(requireValue(args, ++i, a));
     else if (a?.startsWith('--targets=')) addTargets(a.slice('--targets='.length));
     else if (a?.startsWith('--target=')) addTargets(a.slice('--target='.length));
@@ -82,10 +86,14 @@ export function parseArgs(argv: string[]): ParsedArgs {
     else if (!action) action = a;
     else throw new Error(`Unexpected argument '${a}'. Use --help for usage.`);
   }
+  if (ref !== undefined && repo !== undefined) {
+    throw new Error('Choose either --ref or --repo, not both.');
+  }
   return {
     ...(action ? { action } : {}),
     env,
-    ...(repo ? { repo } : {}),
+    ...(repo !== undefined ? { repo } : {}),
+    ...(ref !== undefined ? { ref } : {}),
     ...(targets ? { targets } : {}),
     yes,
     ci,
@@ -105,6 +113,17 @@ export function parseArgs(argv: string[]): ParsedArgs {
 function requireValue(args: string[], index: number, flag: string): string {
   const value = args[index];
   if (!value || value.startsWith('-')) throw new Error(`${flag} requires a value.`);
+  return value;
+}
+
+/** Reject an empty value from the `--flag=value` form — unlike the
+ * space-separated form (requireValue), an empty string here is a real,
+ * valid-looking argv slice (e.g. an unset shell var expanding to
+ * `--ref=`), not an absent one. Silently treating it as "flag omitted"
+ * would let a broken CI invocation (`--ref=$UNSET_VAR`) fall through to
+ * whatever default applies instead of failing loudly on bad input. */
+function requireNonEmpty(value: string, flag: string): string {
+  if (value === '') throw new Error(`${flag} requires a value.`);
   return value;
 }
 

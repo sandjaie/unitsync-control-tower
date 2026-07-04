@@ -6,7 +6,7 @@
  *   image = exec format error at task start), and the GIT_SHA build-arg.
  *   Captures the pushed immutable digest from buildx metadata for deploy.
  * Consumers: commands/build.ts, commands/migration-safety.ts,
- *   commands/dry-run.ts, index.ts.
+ *   commands/dry-run.ts, commands/status.ts, index.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 
@@ -102,16 +102,62 @@ export async function dockerLogin(login: EcrLogin, root: string): Promise<void> 
 }
 
 /**
- * The pushed-tag scheme is `develop-<sha>-<unique>`. The migration-safety
- * preflight recovers the live backend commit by parsing this scheme back out
- * of ECR tags — keep the writer (deployTag) and the parser (deployTagSha)
- * together so they cannot drift apart.
+ * The pushed-tag scheme encodes the ref kind so migration-safety and
+ * `uct status` can show what was actually built, not just assume develop:
+ *   develop  -> develop-<sha7>-<unique>
+ *   release  -> release-<slug>-<sha7>-<unique>
+ *   branch/custom -> ref-<slug>-<sha7>-<unique>
+ *   local    -> local-<sha7>-<unique>
+ * where <unique> is uniqueTagSuffix()'s exact shape: <17-digit timestamp>-
+ * <pid digits>-<4-8 hex nonce> — UNCHANGED by this generalization, so tags
+ * already pushed to ECR under the pre-existing develop-only scheme keep
+ * parsing (a superset generalization, not a breaking rename).
+ *
+ * A release/branch slug can itself contain dashes and hex-looking runs (e.g.
+ * a branch named after a prior commit, `fix/abc1234-20260101-regression`),
+ * so a LEFTMOST match of "sha followed by 8+ digits" can misfire on a
+ * hex-run + date embedded in the slug rather than the real trailing sha
+ * (caught in review: `ref-fix-abc1234-20260101-regression-<realsha>-<unique>`
+ * would extract the slug's `abc1234`, not `<realsha>`). Anchoring the WHOLE
+ * unique-suffix shape at the end of the string ($) removes the ambiguity:
+ * only the true trailing sha is immediately followed by all three suffix
+ * segments in sequence.
  */
-const DEPLOY_TAG = /^develop-([0-9a-f]{7,40})(?:-|$)/;
+const DEPLOY_TAG = /-([0-9a-f]{7,40})-[0-9]{8,}-\d+-[0-9a-f]{4,8}$/;
 
-/** A unique push tag for a build of `gitSha`. */
-export function deployTag(gitSha: string): string {
-  return `develop-${gitSha.slice(0, 7)}-${uniqueTagSuffix()}`;
+/** What deployTag needs to build a tag: a taggable ref kind plus the sha of
+ * the commit actually being built. Distinct from SourceRef because the
+ * 'local' SourceRef variant carries a path, not a sha — buildAndPush reads
+ * the sha itself (gitSha(root)) and pairs it with the ref kind here. */
+export type TaggableRef =
+  | { readonly kind: 'develop' }
+  | { readonly kind: 'release'; readonly tag: string }
+  | { readonly kind: 'branch'; readonly name: string }
+  | { readonly kind: 'custom'; readonly value: string }
+  | { readonly kind: 'local' };
+
+function slugify(value: string): string {
+  return value.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
+}
+
+function tagPrefix(ref: TaggableRef): string {
+  switch (ref.kind) {
+    case 'develop':
+      return 'develop';
+    case 'release':
+      return `release-${slugify(ref.tag)}`;
+    case 'branch':
+      return `ref-${slugify(ref.name)}`;
+    case 'custom':
+      return `ref-${slugify(ref.value)}`;
+    case 'local':
+      return 'local';
+  }
+}
+
+/** A unique push tag for a build of `gitSha` from the given ref kind. */
+export function deployTag(ref: TaggableRef, gitSha: string): string {
+  return `${tagPrefix(ref)}-${gitSha.slice(0, 7)}-${uniqueTagSuffix()}`;
 }
 
 /** The (short) git sha encoded in a deploy tag, or null if not a deploy tag. */
@@ -148,16 +194,18 @@ export function buildxArgs(
 }
 
 /**
- * Build ONE image for linux/amd64 and push it under a unique `:develop-*` tag.
- * Returns the tag and immutable digest from buildx's metadata file.
+ * Build ONE image for linux/amd64 and push it under a unique tag encoding the
+ * ref kind (see deployTag). Returns the tag and immutable digest from
+ * buildx's metadata file.
  */
 export async function buildAndPush(
   target: BuildTarget,
   env: EnvConfig,
   root: string,
   gitSha: string,
+  taggableRef: TaggableRef,
 ): Promise<{ tag: string; digest: string }> {
-  const tag = deployTag(gitSha);
+  const tag = deployTag(taggableRef, gitSha);
   const ref = `${env.ecr.registry}/${target.repo}:${tag}`;
   const metaDir = await mkdtemp(join(tmpdir(), 'uct-docker-'));
   const metadataFile = join(metaDir, `${target.image}.json`);

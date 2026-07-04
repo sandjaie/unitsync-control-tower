@@ -52,6 +52,7 @@ src/
 │   └── status.ts         read-only service/task/RDS/secret status
 ├── build/
 │   ├── docker.ts         docker buildx/push (the two opposite contexts, amd64, GIT_SHA)
+│   ├── source-ref.ts     managed read-only clone of unitsync-core + --ref resolution
 │   └── frontends.ts      local CAC/platform/docs builds while deploy is infra-gated
 ├── commands/             one file per user action — orchestration, no raw SDK
 │   ├── deploy.ts         THE deploy sequence (all the gates above) + migrate-only
@@ -89,7 +90,11 @@ npm run dev -- doctor --env staging              # tsx, no build
 # or: npm run build && npm link  →  uct doctor
 ```
 
-`--repo <path>` (or `UNITSYNC_REPO`) points builds at the app repo (default `~/dev/unitsync`).
+`--repo <path>` (or `UNITSYNC_REPO`) points builds at a local app repo, as-is,
+no fetch (default `~/dev/unitsync`). `--ref develop|latest|<tag>|<branch>|<sha>`
+instead builds from a managed read-only clone of unitsync-core, fetched via
+`UNITSYNC_READ_TOKEN`; `--ref` and `--repo`/`UNITSYNC_REPO` are mutually
+exclusive. See `docs/HOW-TO-USE.md`.
 
 ## 7. Known gaps
 

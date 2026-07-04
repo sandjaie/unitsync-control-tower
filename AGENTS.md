@@ -91,6 +91,7 @@ The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any
 
 ## Repository Boundaries
 
-- The app repo defaults to `~/dev/unitsync` and can be overridden by `--repo` or `UNITSYNC_REPO`.
+- The app repo defaults to `~/dev/unitsync` and can be overridden by `--repo` or `UNITSYNC_REPO` (builds that local path as-is, no fetch).
+- `--ref develop|latest|<tag>|<branch>|<sha>` builds instead from a managed read-only clone of unitsync-core, fetched via `UNITSYNC_READ_TOKEN`; mutually exclusive with `--repo`/`UNITSYNC_REPO`.
 - The future GitHub Actions deploy wrapper belongs in the app repo, not here.
 - Terraform/Terragrunt changes belong in the infra repo, not here.

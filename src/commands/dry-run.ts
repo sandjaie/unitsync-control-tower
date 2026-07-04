@@ -12,7 +12,8 @@ import * as p from '@clack/prompts';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
 import { assertNoRolloutInFlight, previousBackendRevision, liveTaskDef, pruneCandidates } from '../aws/ecs.js';
-import { repoRoot, assertAppRepo, buildTargets } from '../build/docker.js';
+import { assertAppRepo, buildTargets } from '../build/docker.js';
+import { materializeSourceRef, sourceRefLabel, type SourceRef } from '../build/source-ref.js';
 import { gitSha } from './build.js';
 import { scanCandidateMigrations } from './migration-safety.js';
 import { shortArn } from '../ui/format.js';
@@ -26,11 +27,11 @@ import { shortArn } from '../ui/format.js';
 export async function deployDryRun(
   clients: AwsClients,
   env: EnvConfig,
-  repoOverride: string | undefined,
+  sourceRef: SourceRef,
   plan: { deployBackend: boolean; runMigrate: boolean },
   options: { allowContractMigrations?: boolean } = {},
 ): Promise<void> {
-  const root = repoRoot(repoOverride);
+  const root = await materializeSourceRef(sourceRef);
   assertAppRepo(root);
   const sha = gitSha(root);
   const targets = buildTargets(env);
@@ -40,6 +41,7 @@ export async function deployDryRun(
   ];
 
   const lines: string[] = [
+    `source ref  ${sourceRefLabel(sourceRef)}`,
     `repo        ${root}`,
     `git sha     ${sha}`,
     `would build ${wouldBuild.join(' + ')} → push to ${env.ecr.registry}`,
@@ -50,7 +52,7 @@ export async function deployDryRun(
   let blocking = false;
 
   if (plan.runMigrate) {
-    const scan = await scanCandidateMigrations(clients, env, repoOverride);
+    const scan = await scanCandidateMigrations(clients, env, sourceRef);
     if (scan.findings.length === 0) {
       lines.push(`preflight   scanned ${scan.scannedFiles.length} migration file(s) — no contract SQL`);
     } else if (options.allowContractMigrations) {
@@ -104,18 +106,19 @@ export async function deployDryRun(
 
 /** Preview a build: what would be built and pushed where. A real build IS a
  * push to shared ECR, so the dry run resolves and reports only. */
-export function buildDryRun(
+export async function buildDryRun(
   env: EnvConfig,
-  repoOverride: string | undefined,
+  sourceRef: SourceRef,
   targets: readonly string[],
-): void {
-  const root = repoRoot(repoOverride);
+): Promise<void> {
+  const root = await materializeSourceRef(sourceRef);
   assertAppRepo(root);
   const sha = gitSha(root);
   const all = buildTargets(env);
   const wanted = targets.filter((t): t is 'backend' | 'flyway' => t === 'backend' || t === 'flyway');
   const frontends = targets.filter((t) => t === 'cac' || t === 'platform' || t === 'docs');
   const lines = [
+    `source ref  ${sourceRefLabel(sourceRef)}`,
     `repo        ${root}`,
     `git sha     ${sha}`,
     ...wanted.map(
