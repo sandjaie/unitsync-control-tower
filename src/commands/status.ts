@@ -11,11 +11,12 @@
 import * as p from '@clack/prompts';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
-import { serviceStatus, runningTasks, rdsStatus } from '../aws/status.js';
+import { serviceStatus, runningTasks, rdsStatus, type ServiceStatus, type TaskStatus } from '../aws/status.js';
 import { liveBackendImage } from '../aws/ecs.js';
 import { imageTagsForDigest } from '../aws/ecr.js';
 import { deployTagSha } from '../build/docker.js';
 import { smoke } from '../aws/health.js';
+import type { ProbeResult } from '../aws/health.js';
 import { glyph, c, httpGlyph } from '../ui/theme.js';
 import { shortArn } from '../ui/format.js';
 
@@ -43,6 +44,32 @@ async function liveImageTag(clients: AwsClients, env: EnvConfig): Promise<{ tag:
   }
 }
 
+/** One consistent snapshot of everything the status views show. Shared by
+ * the one-shot command and the live dashboard so the two can never drift. */
+export interface StatusSnapshot {
+  readonly service: ServiceStatus;
+  readonly tasks: TaskStatus[];
+  readonly rds: { readonly status: string; readonly endpoint: string | undefined };
+  readonly health: { readonly ok: boolean; readonly results: ProbeResult[] };
+  readonly image: { readonly tag: string; readonly sha: string } | null;
+  readonly fetchedAt: string;
+}
+
+export async function fetchStatusSnapshot(
+  clients: AwsClients,
+  env: EnvConfig,
+  deps: { smokeFn?: typeof smoke } = {},
+): Promise<StatusSnapshot> {
+  const [service, tasks, rds, health, image] = await Promise.all([
+    serviceStatus(clients, env),
+    runningTasks(clients, env),
+    rdsStatus(clients, env),
+    (deps.smokeFn ?? smoke)(env),
+    liveImageTag(clients, env),
+  ]);
+  return { service, tasks, rds, health, image, fetchedAt: new Date().toISOString() };
+}
+
 /** Render the full status snapshot to the terminal (or as JSON for the CI
  * wrapper/dashboards — the typed objects, no text scraping). */
 export async function showStatus(
@@ -51,13 +78,7 @@ export async function showStatus(
   json = false,
   deps: { smokeFn?: typeof smoke } = {},
 ): Promise<void> {
-  const [svc, tasks, rds, health, image] = await Promise.all([
-    serviceStatus(clients, env),
-    runningTasks(clients, env),
-    rdsStatus(clients, env),
-    (deps.smokeFn ?? smoke)(env),
-    liveImageTag(clients, env),
-  ]);
+  const { service: svc, tasks, rds, health, image } = await fetchStatusSnapshot(clients, env, deps);
 
   if (json) {
     process.stdout.write(

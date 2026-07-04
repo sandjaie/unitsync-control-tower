@@ -8,7 +8,7 @@ import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
 import { runAction } from '../src/index.js';
 import { pruneCandidates } from '../src/aws/ecs.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun } from '../src/commands/dry-run.js';
-import { showStatus } from '../src/commands/status.js';
+import { showStatus, fetchStatusSnapshot } from '../src/commands/status.js';
 import { runDoctor } from '../src/commands/doctor.js';
 import type { smoke } from '../src/aws/health.js';
 import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
@@ -258,6 +258,35 @@ describe('--json output', () => {
     const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
     const parsed = JSON.parse(out) as { image: unknown };
     assert.equal(parsed.image, null);
+  });
+
+  it('fetchStatusSnapshot returns the same typed data showStatus renders, plus fetchedAt', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            taskDefinition: `${FAMILY}:42`,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: {
+        DBInstances: [{ DBInstanceStatus: 'available', Endpoint: { Address: 'db.internal' } }],
+      },
+    });
+    const snap = await fetchStatusSnapshot(clients, env, { smokeFn: smokeGreen });
+    assert.equal(snap.service.rollout, 'COMPLETED');
+    assert.equal(snap.service.running, 2);
+    assert.equal(snap.rds.status, 'available');
+    assert.equal(snap.health.ok, true);
+    assert.equal(snap.image, null); // no task-def/ECR handlers -> best-effort null
+    assert.match(snap.fetchedAt, /^\d{4}-\d{2}-\d{2}T/);
   });
 
   it('doctor --json emits ok + per-check results', async () => {
