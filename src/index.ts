@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveEnv } from './config/environments.js';
 import { makeClients, assertAccount } from './aws/clients.js';
 import { banner } from './ui/theme.js';
-import { pickAction, pickBuildTargets, pickDeployPlan, confirmDeploy } from './ui/wizard.js';
+import { pickAction, pickBuildTargets, pickDeployPlan, confirmDeploy, pickSourceRef } from './ui/wizard.js';
 import {
   buildTargetsForSelection,
   frontendDeployBlockedReason,
@@ -23,7 +23,17 @@ import {
 } from './commands/build.js';
 import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
 import { repoRoot } from './build/docker.js';
-import type { SourceRef } from './build/source-ref.js';
+import {
+  resolveSourceRef,
+  materializeSourceRef,
+  listRefs,
+  latestReleaseTag,
+  ensureManagedClone,
+  managedClonePath,
+  sourceRefLabel,
+  type SourceRef,
+  type SourceRefRequest,
+} from './build/source-ref.js';
 import { configureAudit, recordAudit, buildDeployAuditRecord } from './audit.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun, buildDryRun } from './commands/dry-run.js';
 import { showStatus } from './commands/status.js';
@@ -121,18 +131,19 @@ export async function runAction(
       await pruneTaskDefinitions(clients, env, pruneKeep, assumeYes);
       break;
     case 'build': {
+      const sourceRef = await resolveActionSourceRef(ctx, repo);
       const targets = ctx.opts.targets ?? (ctx.opts.ci ? ['backend', 'flyway'] : await pickBuildTargets());
       if (ctx.opts.dryRun) {
         // A build IS a push to shared ECR — silent ignore of --dry-run here
         // would be a real cloud mutation under a mutate-nothing flag.
-        buildDryRun(env, repo, targets);
+        await buildDryRun(env, sourceRef, targets);
         break;
       }
       if (targets.length === 0) {
         p.log.info('No build targets selected.');
         break;
       }
-      const built = await buildTargetsForSelection(clients, env, targets, interimSourceRef(repo));
+      const built = await buildTargetsForSelection(clients, env, targets, sourceRef);
       if (built.images.length > 0) {
         p.log.success(
           `Built + pushed: ${built.images.map((b) => `${b.target}@${b.digest.slice(0, 15)}…`).join(', ')}`,
@@ -150,6 +161,7 @@ export async function runAction(
     }
     case 'migrate':
     case 'deploy': {
+      const sourceRef = await resolveActionSourceRef(ctx, repo);
       const plan =
         action === 'migrate'
           ? { deployBackend: false, runMigrate: true }
@@ -161,17 +173,17 @@ export async function runAction(
       if (ctx.opts.dryRun) {
         // Read-only preview; a real run's build already pushes, so a dry run
         // must stop before building. No confirm gate — nothing will mutate.
-        await deployDryRun(clients, env, repo, plan, {
+        await deployDryRun(clients, env, sourceRef, plan, {
           allowContractMigrations: ctx.opts.allowContractMigrations,
         });
         break;
       }
-      if (!assumeYes && !(await confirmDeploy(env.label, plan, repoRoot(repo)))) {
+      if (!assumeYes && !(await confirmDeploy(env.label, plan, await materializeSourceRef(sourceRef)))) {
         p.cancel('Deploy cancelled.');
         break;
       }
       if (plan.runMigrate) {
-        const safety = await confirmMigrationSafety(clients, env, repo, {
+        const safety = await confirmMigrationSafety(clients, env, sourceRef, {
           allowContractMigrations: ctx.opts.allowContractMigrations,
           ci: ctx.opts.ci,
         });
@@ -186,7 +198,7 @@ export async function runAction(
         ...(plan.deployBackend ? (['backend'] as const) : []),
         ...(plan.runMigrate ? (['flyway'] as const) : []),
       ];
-      const built = await buildTargetsForSelection(clients, env, requiredTargets, interimSourceRef(repo));
+      const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef);
       const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
       const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
       if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');
@@ -213,6 +225,7 @@ export async function runAction(
           ok: false,
           images: auditImages,
           ...(built.gitSha ? { gitSha: built.gitSha } : {}),
+          ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
           detail: `threw: ${(e as Error).message}`,
         });
         throw e;
@@ -224,6 +237,7 @@ export async function runAction(
           result,
           images: auditImages,
           ...(built.gitSha ? { gitSha: built.gitSha } : {}),
+          ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
         }),
       );
       renderDeployResult(result, plan.deployBackend);
@@ -235,13 +249,30 @@ export async function runAction(
   }
 }
 
-/**
- * Interim shim (Task 5 boundary): always resolves to the local --repo/
- * UNITSYNC_REPO path, exactly matching today's behavior. Task 8 replaces
- * this with full --ref / interactive-picker resolution.
- */
-function interimSourceRef(repo: string | undefined): SourceRef {
-  return { kind: 'local', path: repoRoot(repo) };
+/** Resolve the SourceRef for this action: --ref flag > interactive picker
+ * (unless --ci) > default develop tip. --repo/UNITSYNC_REPO short-circuits
+ * to 'local' and is never combined with --ref (enforced at parse time). */
+async function resolveActionSourceRef(
+  ctx: { commandMode: boolean; opts: ParsedArgs },
+  repo: string | undefined,
+): Promise<SourceRef> {
+  if (repo !== undefined) return { kind: 'local', path: repoRoot(repo) };
+
+  if (ctx.opts.ref !== undefined) return resolveSourceRef(parseRefFlag(ctx.opts.ref));
+
+  if (ctx.opts.ci) return resolveSourceRef({ kind: 'develop' });
+
+  await ensureManagedClone();
+  const catalog = await listRefs(managedClonePath());
+  const latest = latestReleaseTag(catalog.releaseTags);
+  const request = await pickSourceRef(catalog, latest, repoRoot(undefined));
+  return resolveSourceRef(request);
+}
+
+function parseRefFlag(value: string): SourceRefRequest {
+  if (value === 'develop') return { kind: 'develop' };
+  if (value === 'latest') return { kind: 'release', tag: 'latest' };
+  return { kind: 'custom', value };
 }
 
 async function resolveDeployPlan(ctx: {
@@ -296,7 +327,9 @@ Usage:
 
 Options:
   --env staging                    Target environment (production is unavailable)
-  --repo PATH                      App repo path (default: ~/dev/unitsync)
+  --repo PATH                      Local app repo path, as-is (default: ~/dev/unitsync); no fetch
+  --ref VALUE                      unitsync-core ref to build: develop, latest, a tag, branch, or sha
+                                    (fetched via a managed clone; mutually exclusive with --repo)
   --targets LIST                   Build targets: backend,flyway,cac,platform,docs,frontends,all
   --yes, -y                        Skip confirmation gates for write commands
   --ci                             Noninteractive mode; implies --yes

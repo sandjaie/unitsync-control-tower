@@ -149,7 +149,7 @@ describe('--dry-run previews issue no mutating calls', () => {
           ],
         },
       });
-      await deployDryRun(clients, env, root, { deployBackend: true, runMigrate: false });
+      await deployDryRun(clients, env, { kind: 'local', path: root }, { deployBackend: true, runMigrate: false });
       assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -402,7 +402,7 @@ describe('dry-run override parity', () => {
       await deployDryRun(
         clients,
         env,
-        root,
+        { kind: 'local', path: root },
         { deployBackend: true, runMigrate: true },
         { allowContractMigrations: true },
       );
@@ -450,7 +450,7 @@ describe('dry-run migrate-only parity', () => {
           throw new Error('unavailable'); // clean-SQL fallback scan
         },
       });
-      await deployDryRun(clients, env, root, { deployBackend: false, runMigrate: true });
+      await deployDryRun(clients, env, { kind: 'local', path: root }, { deployBackend: false, runMigrate: true });
       // In-flight is informational for migrate-only: no blocking exit code.
       assert.notEqual(process.exitCode, 1);
     } finally {

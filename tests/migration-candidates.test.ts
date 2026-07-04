@@ -91,7 +91,7 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
 
   it('includes commits since live, working-tree edits, untracked, gitignored, and renamed migrations', async () => {
     const { clients } = fakeClients(awsHandlersForLive(liveSha));
-    const result = await scanCandidateMigrations(clients, env, root);
+    const result = await scanCandidateMigrations(clients, env, { kind: 'local', path: root });
 
     const names = result.scannedFiles.map((f) => f.split('/').pop());
     assert.deepEqual(names, [
@@ -109,7 +109,7 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
         throw new Error('DescribeServices unavailable');
       },
     });
-    const result = await scanCandidateMigrations(clients, env, root);
+    const result = await scanCandidateMigrations(clients, env, { kind: 'local', path: root });
 
     const names = result.scannedFiles.map((f) => f.split('/').pop());
     // Every V####__*.sql in the directory, regardless of git state.
@@ -127,7 +127,7 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
     try {
       const { clients } = fakeClients({});
       await assert.rejects(
-        scanCandidateMigrations(clients, env, notRepo),
+        scanCandidateMigrations(clients, env, { kind: 'local', path: notRepo }),
         /does not look like the UnitSync app repo/,
       );
     } finally {

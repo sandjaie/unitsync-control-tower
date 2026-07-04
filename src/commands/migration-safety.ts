@@ -17,7 +17,8 @@ import type { AwsClients } from '../aws/clients.js';
 import { imageTagsForDigest } from '../aws/ecr.js';
 import { liveBackendImage } from '../aws/ecs.js';
 import type { EnvConfig } from '../config/environments.js';
-import { repoRoot, assertAppRepo, deployTagSha } from '../build/docker.js';
+import { assertAppRepo, deployTagSha } from '../build/docker.js';
+import { materializeSourceRef, type SourceRef } from '../build/source-ref.js';
 
 interface ContractRule {
   readonly id: string;
@@ -146,10 +147,10 @@ export interface MigrationSafetyOptions {
 export async function confirmMigrationSafety(
   clients: AwsClients,
   env: EnvConfig,
-  repoOverride: string | undefined,
+  sourceRef: SourceRef,
   options: MigrationSafetyOptions,
 ): Promise<MigrationSafetyResult> {
-  const result = await scanCandidateMigrations(clients, env, repoOverride);
+  const result = await scanCandidateMigrations(clients, env, sourceRef);
   return decideMigrationSafety(result, options, interactiveContractConfirm);
 }
 
@@ -196,9 +197,9 @@ async function interactiveContractConfirm(): Promise<boolean> {
 export async function scanCandidateMigrations(
   clients: AwsClients,
   env: EnvConfig,
-  repoOverride: string | undefined,
+  sourceRef: SourceRef,
 ): Promise<MigrationSafetyResult> {
-  const root = repoRoot(repoOverride);
+  const root = await materializeSourceRef(sourceRef);
   // Same identity check the build performs — a wrong --repo/UNITSYNC_REPO must
   // fail with an actionable message here (the preflight runs first), not as a
   // raw readdir error from the fallback scan.

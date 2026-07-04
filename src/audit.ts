@@ -29,6 +29,9 @@ export interface AuditRecord {
   readonly images?: readonly string[];
   /** App-repo commit the images were built from, when applicable. */
   readonly gitSha?: string;
+  /** Human-readable label of the resolved source ref the images were built
+   * from (e.g. "develop (tip)", "v1.4.2", "local:/path"), when applicable. */
+  readonly sourceRefLabel?: string;
   readonly preDeployLive?: string;
   readonly deployedTaskDef?: string;
   readonly rolledBackTo?: string;
@@ -69,6 +72,7 @@ export function buildDeployAuditRecord(args: {
   readonly result: DeployResult;
   readonly images: readonly string[];
   readonly gitSha?: string;
+  readonly sourceRefLabel?: string;
 }): AuditInput {
   const { result } = args;
   return {
@@ -78,6 +82,7 @@ export function buildDeployAuditRecord(args: {
     ...(result.failedStage ? { failedStage: result.failedStage } : {}),
     images: args.images,
     ...(args.gitSha ? { gitSha: args.gitSha } : {}),
+    ...(args.sourceRefLabel ? { sourceRefLabel: args.sourceRefLabel } : {}),
     ...(result.preDeployLive ? { preDeployLive: result.preDeployLive } : {}),
     ...(result.deployedTaskDef ? { deployedTaskDef: result.deployedTaskDef } : {}),
     ...(result.rolledBackTo ? { rolledBackTo: result.rolledBackTo } : {}),
