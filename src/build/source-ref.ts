@@ -14,6 +14,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -27,7 +28,12 @@ const execFileAsync = promisify(execFile);
  * silently redirect operations meant for the managed clone or a worktree at
  * an unrelated .git, producing baffling "index file open failed" errors.
  */
-function cleanGitEnv(): NodeJS.ProcessEnv {
+/** Exported so any git subprocess call against a source-ref-resolved path
+ * (a managed-clone worktree, or the managed clone itself) gets the same
+ * ambient-GIT_*-env immunity — build.ts's gitSha() and migration-safety.ts's
+ * git() helper both now run against these paths too, not just a plain
+ * repoRoot() checkout, so the same caller-interference risk applies. */
+export function cleanGitEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (key.startsWith('GIT_') && key !== 'GIT_TERMINAL_PROMPT') delete env[key];
@@ -79,36 +85,87 @@ export function readAccessToken(): string {
   return token;
 }
 
-/** Authenticated remote URL — token embedded per-invocation, never persisted to git config. */
-function authenticatedRemoteUrl(token: string): string {
-  const url = unitsyncRemoteUrl();
-  return url.replace('https://', `https://x-access-token:${token}@`);
+/** Embed a token into an https remote URL for a ONE-SHOT git invocation only
+ * — never pass this to a command that persists a remote's URL (e.g. `git
+ * clone <url>` on its own, or `git remote add`/`set-url`); git always writes
+ * whatever URL `clone` was given into the new repo's config, so a credential
+ * embedded there would sit on disk in plaintext indefinitely. `git fetch
+ * <url> ...` (a URL positional, not `origin`) is the one form that uses a
+ * URL for a single fetch without writing it anywhere. Exported for tests —
+ * production always calls it with unitsyncRemoteUrl(); tests substitute a
+ * local fixture URL to exercise ensureManagedCloneFrom without network. */
+export function authenticatedUrl(baseUrl: string, token: string): string {
+  return baseUrl.replace('https://', `https://x-access-token:${token}@`);
 }
 
-/**
- * Clone the managed mirror if absent; fetch (refreshing tags + branches) if
- * present. Never a full re-clone once the bare repo exists on disk.
- */
-export async function ensureManagedClone(): Promise<void> {
-  const path = managedClonePath();
-  const token = readAccessToken();
-  const remote = authenticatedRemoteUrl(token);
-  if (!existsSync(path)) {
-    await execFileAsync('git', ['clone', '--bare', '--mirror', remote, path], { env: cleanGitEnv() });
-    return;
-  }
+/** Strip any embedded credential from a git subprocess error before it is
+ * ever thrown, logged, or printed. Node's child_process embeds the full
+ * argv (including an authenticated URL) into a failed exec's error message —
+ * this is the ONLY chokepoint that error text passes through in this file.
+ * Exported for direct unit testing (a security-critical invariant). */
+export function redactToken(message: string): string {
+  return message.replace(/:\/\/x-access-token:[^@]+@/g, '://x-access-token:***@');
+}
+
+async function runGit(args: string[], opts: { cwd?: string } = {}): Promise<void> {
   try {
-    await execFileAsync('git', ['fetch', remote, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*', '--prune'], {
-      cwd: path,
-      env: cleanGitEnv(),
-    });
+    await execFileAsync('git', args, { ...opts, env: cleanGitEnv() });
+  } catch (e) {
+    const original = e as Error;
+    // `original` may embed the authenticated remote URL (with
+    // UNITSYNC_READ_TOKEN) in its message via Node's child_process
+    // argv-in-error-message behavior. Attaching it as `cause` would defeat
+    // redactToken() below — console.log/util.inspect both print `.cause`
+    // recursively, unredacted, printing the live token straight to the
+    // terminal on any clone/fetch failure.
+    // eslint-disable-next-line preserve-caught-error -- deliberate, see above
+    throw new Error(redactToken(original.message));
+  }
+}
+
+const MIRROR_REFSPECS = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'];
+
+/**
+ * Ensure a managed mirror at `clonePath` exists (create an empty bare repo
+ * if absent — NEVER `git clone` the actual source, see below) and fetch it
+ * from `baseUrl` (refreshing tags + branches) using `token`. Fetch always
+ * runs, including right after creating a fresh empty repo, since
+ * unitsync-core is private and an authenticated fetch is the only way to
+ * populate it.
+ *
+ * The token never touches anything persisted to disk: `git init --bare`
+ * creates an empty repo with no credential-bearing URL anywhere in it (a
+ * `clone` of the actual, private, token-gated source would necessarily
+ * write that URL into `origin`'s config — this sidesteps that entirely by
+ * never cloning). Every fetch — including the very first one — passes the
+ * authenticated URL as a one-shot POSITIONAL argument to `git fetch <url>
+ * <refspecs>` rather than `git fetch origin`; git does not write a
+ * positional fetch URL back into the repo's config, unlike `clone`/`remote
+ * add`/`remote set-url`.
+ *
+ * Exported for tests — production always calls it via ensureManagedClone()
+ * with the real managed clone path/remote; tests substitute a local fixture
+ * path/URL so this security-critical invariant is verified without network.
+ */
+export async function ensureManagedCloneFrom(clonePath: string, baseUrl: string, token: string): Promise<void> {
+  if (!existsSync(clonePath)) {
+    await runGit(['init', '--bare', clonePath]);
+  }
+  const remote = authenticatedUrl(baseUrl, token);
+  try {
+    await runGit(['fetch', remote, ...MIRROR_REFSPECS, '--prune'], { cwd: clonePath });
   } catch (e) {
     throw new Error(
-      `Could not fetch the managed unitsync-core clone at '${path}': ${(e as Error).message}. ` +
-        `If this persists, delete '${path}' to force a re-clone.`,
+      `Could not fetch the managed unitsync-core clone at '${clonePath}': ${(e as Error).message}. ` +
+        `If this persists, delete '${clonePath}' to force a re-clone.`,
       { cause: e },
     );
   }
+}
+
+/** Ensure the real managed clone (unitsync-core) is present and up to date. */
+export async function ensureManagedClone(): Promise<void> {
+  await ensureManagedCloneFrom(managedClonePath(), unitsyncRemoteUrl(), readAccessToken());
 }
 
 export interface DevelopCommit {
@@ -268,7 +325,18 @@ export async function materializeSourceRef(ref: SourceRef): Promise<string> {
 export async function materializeSourceRefFrom(clonePath: string, ref: SourceRef): Promise<string> {
   if (ref.kind === 'local') return ref.path;
   const dir = worktreePath(ref.sha);
-  if (existsSync(dir)) return dir;
+  // A worktree always has a `.git` FILE (not directory) pointing back at the
+  // managing repo's gitdir — existsSync(dir) alone would silently reuse a
+  // stale/partial/manually-corrupted leftover from an interrupted prior run
+  // and only fail much later at assertAppRepo(), with a misdirecting message
+  // ("check --repo/UNITSYNC_REPO") that has nothing to do with the actual
+  // fix (delete this worktree dir and let it recreate).
+  if (existsSync(dir) && existsSync(join(dir, '.git'))) return dir;
+  if (existsSync(dir)) {
+    await execFileAsync('git', ['worktree', 'remove', '--force', dir], { cwd: clonePath, env: cleanGitEnv() }).catch(
+      () => rm(dir, { recursive: true, force: true }),
+    );
+  }
   await execFileAsync('git', ['worktree', 'add', '--detach', dir, ref.sha], { cwd: clonePath, env: cleanGitEnv() });
   return dir;
 }

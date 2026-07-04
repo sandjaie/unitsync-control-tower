@@ -40,6 +40,15 @@ unitsync-core — it does not guarantee that tag is buildable with the current
 will fail `assertAppRepo`'s identity check). If the newest tag is known-stale,
 use `--ref develop` or an explicit newer tag/branch instead.
 
+`--ref` places no restriction on selecting a commit OLDER than what's
+currently live — this is deliberate (no per-environment ref policy, matching
+this tool's guardrails-not-gatekeeping stance). The migration-safety
+preflight only scans for migrations NEW since the live commit, so an
+older-than-live selection naturally has nothing new to scan; it relies
+entirely on UnitSync's pre-existing additive-only/forward-only migration
+policy (the previous backend must keep working against the current schema)
+for safety, not on anything `--ref` adds.
+
 ## Common commands
 
 ```

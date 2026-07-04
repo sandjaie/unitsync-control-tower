@@ -250,13 +250,19 @@ export async function runAction(
 }
 
 /** Resolve the SourceRef for this action: --ref flag > interactive picker
- * (unless --ci) > default develop tip. --repo/UNITSYNC_REPO short-circuits
- * to 'local' and is never combined with --ref (enforced at parse time). */
+ * (unless --ci) > default develop tip. --repo/UNITSYNC_REPO (either one, not
+ * just the --repo flag) short-circuits to 'local' and is rejected in
+ * combination with --ref. */
 async function resolveActionSourceRef(
   ctx: { commandMode: boolean; opts: ParsedArgs },
   repo: string | undefined,
 ): Promise<SourceRef> {
-  if (repo !== undefined) return { kind: 'local', path: repoRoot(repo) };
+  const usingLocalOverride = repo !== undefined || process.env.UNITSYNC_REPO !== undefined;
+
+  if (usingLocalOverride && ctx.opts.ref !== undefined) {
+    throw new Error('Choose either --ref or --repo/UNITSYNC_REPO, not both.');
+  }
+  if (usingLocalOverride) return { kind: 'local', path: repoRoot(repo) };
 
   if (ctx.opts.ref !== undefined) return resolveSourceRef(parseRefFlag(ctx.opts.ref));
 

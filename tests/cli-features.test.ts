@@ -194,6 +194,72 @@ describe('--json output', () => {
     assert.equal(parsed.health.ok, true);
   });
 
+  it('status --json surfaces the live image tag + sha when the live task-def resolves', async () => {
+    const sha = 'a1b2c3d4e5f60708090a0b0c0d0e0f1011121314';
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            taskDefinition: `${FAMILY}:42`,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: {
+        DBInstances: [{ DBInstanceStatus: 'available', Endpoint: { Address: 'db.internal' } }],
+      },
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: {
+          containerDefinitions: [
+            { name: 'backend-api', image: `${env.ecr.registry}/${env.ecr.backendRepo}@sha256:${'d'.repeat(64)}` },
+          ],
+        },
+      },
+      DescribeImagesCommand: {
+        imageDetails: [{ imageTags: [`release-v1-4-2-${sha.slice(0, 7)}-20260704120000-4242-a1b2c3`] }],
+      },
+    });
+    const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as { image: { tag: string; sha: string } | null };
+    assert.ok(parsed.image);
+    assert.equal(parsed.image?.sha, sha.slice(0, 7));
+    assert.match(parsed.image?.tag ?? '', /^release-v1-4-2-/);
+  });
+
+  it('status --json falls back to image: null when the live image lookup fails (e.g. no matching tag)', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            taskDefinition: `${FAMILY}:42`,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: {
+        DBInstances: [{ DBInstanceStatus: 'available', Endpoint: { Address: 'db.internal' } }],
+      },
+      DescribeTaskDefinitionCommand: () => {
+        throw new Error('unavailable');
+      },
+    });
+    const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as { image: unknown };
+    assert.equal(parsed.image, null);
+  });
+
   it('doctor --json emits ok + per-check results', async () => {
     const token = Buffer.from('AWS:pw', 'utf8').toString('base64');
     const { clients } = fakeClients({

@@ -4,8 +4,8 @@
  *   shared registry, and look up tags attached to an immutable digest (used by
  *   the migration-safety preflight to recover the live backend commit).
  *   Deploy refs come from buildx metadata, never a tag→digest re-lookup.
- * Consumers: commands/build.ts, commands/doctor.ts, commands/migration-safety.ts
- *   (build/docker.ts imports only the EcrLogin type).
+ * Consumers: commands/build.ts, commands/doctor.ts, commands/migration-safety.ts,
+ *   commands/status.ts (build/docker.ts imports only the EcrLogin type).
  * Feature: UnitSync deploy control tower — ECR auth + tag lookup.
  */
 

@@ -22,7 +22,7 @@ import {
   type BackendImage,
   type TaggableRef,
 } from '../build/docker.js';
-import { materializeSourceRef, type SourceRef } from '../build/source-ref.js';
+import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
 import {
   buildFrontendTargets,
   frontendLabel,
@@ -67,7 +67,7 @@ export function taggableRefOf(ref: SourceRef): TaggableRef {
 
 /** Resolve the current git SHA of the app repo (full 40-char). */
 export function gitSha(root: string): string {
-  const out = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const out = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', env: cleanGitEnv() }).trim();
   if (!/^[0-9a-f]{40}$/.test(out)) throw new Error(`Unexpected git SHA '${out}' in ${root}`);
   return out;
 }

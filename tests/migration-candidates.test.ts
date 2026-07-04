@@ -84,7 +84,11 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
         },
       },
       DescribeImagesCommand: {
-        imageDetails: [{ imageTags: [`develop-${sha.slice(0, 7)}-20260703-1`] }],
+        // Mirrors the real writer's exact tag shape (uniqueTagSuffix(): a
+        // 17-digit timestamp, the pid, and a hex nonce) rather than an
+        // invented 2-segment shape that never existed in real ECR — the
+        // end-anchored DEPLOY_TAG regex requires all three suffix segments.
+        imageDetails: [{ imageTags: [`develop-${sha.slice(0, 7)}-20260703120000-4242-a1b2c3`] }],
       },
     };
   }

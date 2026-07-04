@@ -6,7 +6,7 @@
  *   image = exec format error at task start), and the GIT_SHA build-arg.
  *   Captures the pushed immutable digest from buildx metadata for deploy.
  * Consumers: commands/build.ts, commands/migration-safety.ts,
- *   commands/dry-run.ts, index.ts.
+ *   commands/dry-run.ts, commands/status.ts, index.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 
@@ -108,17 +108,22 @@ export async function dockerLogin(login: EcrLogin, root: string): Promise<void> 
  *   release  -> release-<slug>-<sha7>-<unique>
  *   branch/custom -> ref-<slug>-<sha7>-<unique>
  *   local    -> local-<sha7>-<unique>
+ * where <unique> is uniqueTagSuffix()'s exact shape: <17-digit timestamp>-
+ * <pid digits>-<4-8 hex nonce> — UNCHANGED by this generalization, so tags
+ * already pushed to ECR under the pre-existing develop-only scheme keep
+ * parsing (a superset generalization, not a breaking rename).
+ *
  * A release/branch slug can itself contain dashes and hex-looking runs (e.g.
- * a branch named after a commit), so the sha can't be found by parsing the
- * prefix from the LEFT — there is no unambiguous end-of-slug marker. Instead
- * this anchors on the one structural invariant that holds for every prefix
- * AND for tags already pushed to ECR under the pre-existing scheme (a
- * superset generalization, not a breaking rename): the sha is immediately
- * followed by `-<8+ digits>`, the leading run of uniqueTagSuffix()'s
- * timestamp (or the old scheme's yyyymmdd date). Keep the writer (deployTag)
- * and this parser in sync on that boundary.
+ * a branch named after a prior commit, `fix/abc1234-20260101-regression`),
+ * so a LEFTMOST match of "sha followed by 8+ digits" can misfire on a
+ * hex-run + date embedded in the slug rather than the real trailing sha
+ * (caught in review: `ref-fix-abc1234-20260101-regression-<realsha>-<unique>`
+ * would extract the slug's `abc1234`, not `<realsha>`). Anchoring the WHOLE
+ * unique-suffix shape at the end of the string ($) removes the ambiguity:
+ * only the true trailing sha is immediately followed by all three suffix
+ * segments in sequence.
  */
-const DEPLOY_TAG = /-([0-9a-f]{7,40})-[0-9]{8,}(?:-|$)/;
+const DEPLOY_TAG = /-([0-9a-f]{7,40})-[0-9]{8,}-\d+-[0-9a-f]{4,8}$/;
 
 /** What deployTag needs to build a tag: a taggable ref kind plus the sha of
  * the commit actually being built. Distinct from SourceRef because the

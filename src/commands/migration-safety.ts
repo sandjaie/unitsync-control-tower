@@ -18,7 +18,7 @@ import { imageTagsForDigest } from '../aws/ecr.js';
 import { liveBackendImage } from '../aws/ecs.js';
 import type { EnvConfig } from '../config/environments.js';
 import { assertAppRepo, deployTagSha } from '../build/docker.js';
-import { materializeSourceRef, type SourceRef } from '../build/source-ref.js';
+import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
 
 interface ContractRule {
   readonly id: string;
@@ -407,5 +407,5 @@ function formatContractWarning(result: MigrationSafetyResult): string {
 }
 
 function git(root: string, args: string[]): string {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', env: cleanGitEnv() }).trim();
 }

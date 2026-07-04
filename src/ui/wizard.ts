@@ -24,7 +24,7 @@ export type Action =
 
 type DeployTarget = 'migrate' | 'backend';
 
-interface PromptOption<Value extends string> {
+export interface PromptOption<Value extends string> {
   value: Value;
   label: string;
   hint?: string;
@@ -117,26 +117,35 @@ export async function confirmDeploy(
   return unwrap(go);
 }
 
-/** Build/deploy source-ref selection: the FIRST prompt in both flows.
- * Options are visually grouped via each entry's hint (develop / release /
- * branch / other) since @clack/prompts' `select` has no section dividers. */
-export async function pickSourceRef(
+/** The non-prompt part of a source-ref pick: everything the prompt option
+ * resolves to, minus 'custom' (which needs a follow-up free-text value the
+ * option itself can't carry). */
+export type SourceRefPickValue =
+  | { readonly kind: 'develop' }
+  | { readonly kind: 'develop-commit'; readonly sha: string }
+  | { readonly kind: 'release'; readonly tag: string }
+  | { readonly kind: 'branch'; readonly name: string }
+  | { readonly kind: 'custom' }
+  | { readonly kind: 'local' };
+
+/**
+ * Pure: builds the source-ref picker's option list and the key->value map
+ * `pickSourceRef` prompts over. Split out from the prompt call so the
+ * option-building logic (tip-vs-rest split, group ordering, "latest" hint,
+ * key assignment) is directly unit-testable without touching
+ * @clack/prompts at all — its exports aren't mockable in this repo's ESM
+ * setup (Node's `mock.method` requires a configurable property descriptor,
+ * which @clack/prompts' compiled exports don't have).
+ */
+export function buildSourceRefOptions(
   catalog: RefCatalog,
   latestRelease: string | null,
   localPath: string,
-): Promise<SourceRefRequest> {
-  type PickValue =
-    | { readonly kind: 'develop' }
-    | { readonly kind: 'develop-commit'; readonly sha: string }
-    | { readonly kind: 'release'; readonly tag: string }
-    | { readonly kind: 'branch'; readonly name: string }
-    | { readonly kind: 'custom' }
-    | { readonly kind: 'local' };
-
+): { options: PromptOption<string>[]; byValue: Map<string, SourceRefPickValue> } {
   const options: PromptOption<string>[] = [];
-  const byValue = new Map<string, PickValue>();
+  const byValue = new Map<string, SourceRefPickValue>();
   let n = 0;
-  const add = (value: PickValue, label: string, hint: string) => {
+  const add = (value: SourceRefPickValue, label: string, hint: string) => {
     const key = `opt-${n++}`;
     byValue.set(key, value);
     options.push({ value: key, label, hint });
@@ -159,6 +168,19 @@ export async function pickSourceRef(
   }
   add({ kind: 'custom' }, 'custom — type a tag, branch, or commit', 'other');
   add({ kind: 'local' }, `local working copy (${localPath}, as-is)`, 'no fetch');
+
+  return { options, byValue };
+}
+
+/** Build/deploy source-ref selection: the FIRST prompt in both flows.
+ * Options are visually grouped via each entry's hint (develop / release /
+ * branch / other) since @clack/prompts' `select` has no section dividers. */
+export async function pickSourceRef(
+  catalog: RefCatalog,
+  latestRelease: string | null,
+  localPath: string,
+): Promise<SourceRefRequest> {
+  const { options, byValue } = buildSourceRefOptions(catalog, latestRelease, localPath);
 
   const chosenKey = unwrap(
     await p.select<PromptOption<string>[], string>({
