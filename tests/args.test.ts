@@ -76,3 +76,21 @@ describe('parseArgs', () => {
     assert.equal(parseArgs(['node', 'uct', 'prune', '--keep=2']).keep, 2);
   });
 });
+
+describe('--ref', () => {
+  it('parses --ref VALUE and --ref=VALUE', () => {
+    assert.equal(parseArgs(['node', 'uct', 'build', '--ref', 'v1.4.2']).ref, 'v1.4.2');
+    assert.equal(parseArgs(['node', 'uct', 'build', '--ref=develop']).ref, 'develop');
+  });
+
+  it('rejects --ref combined with --repo', () => {
+    assert.throws(
+      () => parseArgs(['node', 'uct', 'build', '--ref', 'develop', '--repo', '/x']),
+      /--ref.*--repo|--repo.*--ref/,
+    );
+  });
+
+  it('is undefined when not passed', () => {
+    assert.equal(parseArgs(['node', 'uct', 'build']).ref, undefined);
+  });
+});

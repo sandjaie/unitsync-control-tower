@@ -12,6 +12,7 @@ export interface ParsedArgs {
   readonly action?: string;
   readonly env: EnvKey;
   readonly repo?: string;
+  readonly ref?: string;
   readonly targets?: BuildTargetKey[];
   readonly yes: boolean;
   readonly ci: boolean;
@@ -36,6 +37,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   const args = argv.slice(2);
   let env: EnvKey = 'staging';
   let repo: string | undefined;
+  let ref: string | undefined;
   let action: string | undefined;
   let targets: BuildTargetKey[] | undefined;
   let yes = false;
@@ -65,6 +67,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     else if (a?.startsWith('--env=')) env = a.slice('--env='.length) as EnvKey;
     else if (a === '--repo') repo = requireValue(args, ++i, '--repo');
     else if (a?.startsWith('--repo=')) repo = a.slice('--repo='.length);
+    else if (a === '--ref') ref = requireValue(args, ++i, '--ref');
+    else if (a?.startsWith('--ref=')) ref = a.slice('--ref='.length);
     else if (a === '--targets' || a === '--target') addTargets(requireValue(args, ++i, a));
     else if (a?.startsWith('--targets=')) addTargets(a.slice('--targets='.length));
     else if (a?.startsWith('--target=')) addTargets(a.slice('--target='.length));
@@ -82,10 +86,14 @@ export function parseArgs(argv: string[]): ParsedArgs {
     else if (!action) action = a;
     else throw new Error(`Unexpected argument '${a}'. Use --help for usage.`);
   }
+  if (ref !== undefined && repo !== undefined) {
+    throw new Error('Choose either --ref or --repo, not both.');
+  }
   return {
     ...(action ? { action } : {}),
     env,
     ...(repo ? { repo } : {}),
+    ...(ref ? { ref } : {}),
     ...(targets ? { targets } : {}),
     yes,
     ci,
