@@ -84,14 +84,18 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
         },
       },
       DescribeImagesCommand: {
-        imageDetails: [{ imageTags: [`develop-${sha.slice(0, 7)}-20260703-1`] }],
+        // Mirrors the real writer's exact tag shape (uniqueTagSuffix(): a
+        // 17-digit timestamp, the pid, and a hex nonce) rather than an
+        // invented 2-segment shape that never existed in real ECR — the
+        // end-anchored DEPLOY_TAG regex requires all three suffix segments.
+        imageDetails: [{ imageTags: [`develop-${sha.slice(0, 7)}-20260703120000-4242-a1b2c3`] }],
       },
     };
   }
 
   it('includes commits since live, working-tree edits, untracked, gitignored, and renamed migrations', async () => {
     const { clients } = fakeClients(awsHandlersForLive(liveSha));
-    const result = await scanCandidateMigrations(clients, env, root);
+    const result = await scanCandidateMigrations(clients, env, { kind: 'local', path: root });
 
     const names = result.scannedFiles.map((f) => f.split('/').pop());
     assert.deepEqual(names, [
@@ -109,7 +113,7 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
         throw new Error('DescribeServices unavailable');
       },
     });
-    const result = await scanCandidateMigrations(clients, env, root);
+    const result = await scanCandidateMigrations(clients, env, { kind: 'local', path: root });
 
     const names = result.scannedFiles.map((f) => f.split('/').pop());
     // Every V####__*.sql in the directory, regardless of git state.
@@ -127,7 +131,7 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
     try {
       const { clients } = fakeClients({});
       await assert.rejects(
-        scanCandidateMigrations(clients, env, notRepo),
+        scanCandidateMigrations(clients, env, { kind: 'local', path: notRepo }),
         /does not look like the UnitSync app repo/,
       );
     } finally {

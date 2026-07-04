@@ -1,0 +1,83 @@
+# How to Use uct
+
+Operator guide for the UnitSync Control Tower CLI. For architecture and
+in-progress engineering context, see `docs/HANDOFF.md`.
+
+## Setup
+
+- `cd ~/dev/unitsync-control-tower && npm install`
+- AWS SSO login for the profile the target environment uses (`uct doctor` checks this)
+- `export UNITSYNC_READ_TOKEN=<read-only PAT>` — required for `--ref`
+  selection (not required if you always pass `--repo`)
+
+## Everyday use: the interactive cockpit
+
+Run `uct` with no arguments. It walks you through:
+1. **Action** — deploy, migrate, build, status, logs, doctor, rollback, prune
+2. **Source ref** (build/deploy/migrate only) — which unitsync-core commit to
+   build: current develop, a recent develop commit, a release tag, a branch,
+   a typed-in tag/branch/sha, or your local `~/dev/unitsync` working copy as-is
+3. **Targets/plan** — which images to build, or what to deploy
+4. **Confirmation** — a live-environment write always asks before mutating
+
+## Choosing a source ref
+
+| You want | Pick in the wizard | Or pass |
+|---|---|---|
+| Tip of develop | "develop (tip)" | `--ref develop` |
+| A specific recent develop commit | one of the listed develop commits | `--ref <sha>` |
+| The newest release | "vX.Y.Z (latest)" | `--ref latest` |
+| A specific release | the tag in the list | `--ref v1.4.2` |
+| A feature branch | the branch in the list | `--ref feature/foo` |
+| Your exact local checkout, uncommitted changes included | "local working copy" | `--repo ~/dev/unitsync` |
+
+`--ref` and `--repo` cannot be combined. In `--ci` mode, omitting `--ref`
+defaults to `develop` with no prompt.
+
+`--ref latest` resolves to the highest semver `vX.Y.Z` git tag in
+unitsync-core — it does not guarantee that tag is buildable with the current
+`uct` toolchain (e.g. an old release predating a Dockerfile convention change
+will fail `assertAppRepo`'s identity check). If the newest tag is known-stale,
+use `--ref develop` or an explicit newer tag/branch instead.
+
+`--ref` places no restriction on selecting a commit OLDER than what's
+currently live — this is deliberate (no per-environment ref policy, matching
+this tool's guardrails-not-gatekeeping stance). The migration-safety
+preflight only scans for migrations NEW since the live commit, so an
+older-than-live selection naturally has nothing new to scan; it relies
+entirely on UnitSync's pre-existing additive-only/forward-only migration
+policy (the previous backend must keep working against the current schema)
+for safety, not on anything `--ref` adds.
+
+## Common commands
+
+```
+uct build --env staging --ref latest --targets backend,flyway
+uct deploy --env staging --ref develop
+uct deploy --env staging --ref v1.4.2 --dry-run
+uct migrate --env staging --ref develop
+uct status --env staging --json
+uct rollback --env staging
+uct prune --env staging --keep 20
+```
+
+## Dry runs
+
+Add `--dry-run` to `build`/`deploy`/`migrate`/`rollback`/`prune` to preview
+without mutating anything — including the resolved source ref, git sha, and
+what would be built/pushed/deregistered.
+
+## Where things live
+
+- Managed unitsync-core clone: `~/.uct/unitsync-source.git`
+- Per-ref worktrees: `~/.uct/worktrees/<sha>`
+- Audit log: `~/.uct/audit.log` (one JSON line per deploy/migrate/rollback/prune run)
+
+## Troubleshooting
+
+- `UNITSYNC_READ_TOKEN is not set` — export the token, or use `--repo` instead.
+- `'<ref>' is not a known unitsync-core ref` — the error lists known tags/branches; check for typos.
+- `does not look like the UnitSync app repo` on a `--ref` build — the resolved
+  commit predates a required file (e.g. `backend/flyway.Dockerfile`); pick a
+  newer ref.
+- `uct doctor` — run this first for any AWS/credential issue.

@@ -123,15 +123,62 @@ describe('repoRoot', () => {
   });
 });
 
-describe('deploy tag scheme (writer and parser stay in sync)', () => {
-  it('round-trips the short sha through the tag', () => {
-    const sha = 'abc1234def5678900000000000000000000000ff';
-    assert.equal(deployTagSha(deployTag(sha)), sha.slice(0, 7));
+describe('deploy tag scheme (writer and parser stay in sync across ref kinds)', () => {
+  const sha = 'abc1234def5678900000000000000000000000ff';
+
+  it('tags a develop build as develop-<sha>-<unique>', () => {
+    const tag = deployTag({ kind: 'develop' }, sha);
+    assert.match(tag, /^develop-abc1234-/);
+    assert.equal(deployTagSha(tag), sha.slice(0, 7));
+  });
+
+  it('tags a release build as release-<slug>-<sha>-<unique>', () => {
+    const tag = deployTag({ kind: 'release', tag: 'v1.4.2' }, sha);
+    assert.match(tag, /^release-v1-4-2-abc1234-/);
+    assert.equal(deployTagSha(tag), sha.slice(0, 7));
+  });
+
+  it('tags a branch/custom build as ref-<slug>-<sha>-<unique>', () => {
+    const branchTag = deployTag({ kind: 'branch', name: 'feature/foo' }, sha);
+    assert.match(branchTag, /^ref-feature-foo-abc1234-/);
+    assert.equal(deployTagSha(branchTag), sha.slice(0, 7));
+
+    const customTag = deployTag({ kind: 'custom', value: 'abc1234def' }, sha);
+    assert.match(customTag, /^ref-/);
+    assert.equal(deployTagSha(customTag), sha.slice(0, 7));
+  });
+
+  it('tags a local build as local-<sha>-<unique>', () => {
+    const tag = deployTag({ kind: 'local' }, sha);
+    assert.match(tag, /^local-abc1234-/);
+    assert.equal(deployTagSha(tag), sha.slice(0, 7));
   });
 
   it('rejects tags outside the scheme', () => {
     assert.equal(deployTagSha('latest'), null);
     assert.equal(deployTagSha('develop-nothex-x'), null);
     assert.equal(deployTagSha('release-abc1234'), null);
+  });
+
+  it('extracts the REAL trailing sha, not a hex+digit run embedded earlier in a branch/custom slug', () => {
+    // Adversarial case caught in review: a hotfix-style branch named after a
+    // PRIOR commit + a date/ticket suffix (a realistic naming convention) can
+    // itself contain "<hex>-<8+ digits>" before the actual build sha. A
+    // leftmost/unanchored match would extract the slug's embedded value
+    // instead of the real sha migration-safety needs to recover the live
+    // commit — the parser must be anchored on the full trailing unique-suffix
+    // shape, not just "sha followed by digits", to disambiguate.
+    const realSha = 'deadbeef1234567890abcdef1234567890abcdef';
+    const tag = deployTag({ kind: 'branch', name: 'hotfix/abc1234-20260101-regression' }, realSha);
+    assert.equal(deployTagSha(tag), realSha.slice(0, 7));
+  });
+
+  it('keeps parsing a tag pushed under the OLD develop-<sha>-<unique> scheme (backward compatibility)', () => {
+    // A literal, independent of any writer function — this is the actual
+    // shape uniqueTagSuffix() has always produced (unchanged by this PR):
+    // <17-digit timestamp>-<pid digits>-<hex nonce>. Real tags already
+    // pushed to ECR before this generalization must keep parsing correctly.
+    const oldSchemeTag = 'develop-a1b2c3d-20260101120000-4242-9f8e7d';
+    assert.equal(deployTagSha(oldSchemeTag), 'a1b2c3d');
   });
 });

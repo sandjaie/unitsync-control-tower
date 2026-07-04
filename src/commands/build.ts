@@ -18,10 +18,11 @@ import {
   buildTargets,
   dockerLogin,
   buildAndPush,
-  repoRoot,
   assertAppRepo,
   type BackendImage,
+  type TaggableRef,
 } from '../build/docker.js';
+import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
 import {
   buildFrontendTargets,
   frontendLabel,
@@ -44,11 +45,29 @@ export interface BuildResult {
   readonly frontends: FrontendBuildResult[];
   /** App-repo commit the backend images were built from (audit trail). */
   readonly gitSha?: string;
+  /** The resolved source ref the backend images were built from. */
+  readonly sourceRef?: SourceRef;
+}
+
+/** Map a resolved SourceRef to the taggable-ref shape deployTag needs. */
+export function taggableRefOf(ref: SourceRef): TaggableRef {
+  switch (ref.kind) {
+    case 'develop':
+      return { kind: 'develop' };
+    case 'release':
+      return { kind: 'release', tag: ref.tag };
+    case 'branch':
+      return { kind: 'branch', name: ref.name };
+    case 'custom':
+      return { kind: 'custom', value: ref.value };
+    case 'local':
+      return { kind: 'local' };
+  }
 }
 
 /** Resolve the current git SHA of the app repo (full 40-char). */
 export function gitSha(root: string): string {
-  const out = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const out = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', env: cleanGitEnv() }).trim();
   if (!/^[0-9a-f]{40}$/.test(out)) throw new Error(`Unexpected git SHA '${out}' in ${root}`);
   return out;
 }
@@ -59,11 +78,12 @@ export async function buildBackendImages(
   clients: AwsClients,
   env: EnvConfig,
   targets: BackendImage[],
-  repoOverride?: string,
+  sourceRef: SourceRef,
 ): Promise<{ images: BuiltImage[]; gitSha: string }> {
-  const root = repoRoot(repoOverride);
+  const root = await materializeSourceRef(sourceRef);
   assertAppRepo(root); // fail before building if this isn't the app repo
   const sha = gitSha(root);
+  const taggableRef = taggableRefOf(sourceRef);
   const all = buildTargets(env);
 
   const login = p.spinner();
@@ -85,7 +105,7 @@ export async function buildBackendImages(
     let tag: string;
     let digest: string;
     try {
-      ({ tag, digest } = await buildAndPush(target, env, root, sha));
+      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef));
     } catch (e) {
       s.stop(`${key} build failed: ${(e as Error).message}`, 1);
       throw e;
@@ -102,7 +122,7 @@ export async function buildTargetsForSelection(
   clients: AwsClients,
   env: EnvConfig,
   targets: readonly BuildTargetKey[],
-  repoOverride?: string,
+  sourceRef: SourceRef,
 ): Promise<BuildResult> {
   const backendTargets = targets.filter((t): t is BackendImage => t === 'backend' || t === 'flyway');
   const frontendTargets = targets.filter((t): t is FrontendBuildTarget =>
@@ -113,12 +133,12 @@ export async function buildTargetsForSelection(
   // never re-derived, so the audit record cannot drift from the artifacts.
   const backendBuild =
     backendTargets.length > 0
-      ? await buildBackendImages(clients, env, backendTargets, repoOverride)
+      ? await buildBackendImages(clients, env, backendTargets, sourceRef)
       : undefined;
   const images = backendBuild?.images ?? [];
   const sha = backendBuild?.gitSha;
 
-  const root = repoRoot(repoOverride);
+  const root = await materializeSourceRef(sourceRef);
   const frontends: FrontendBuildResult[] = [];
   for (const target of frontendTargets) {
     const s = p.spinner();
@@ -133,7 +153,7 @@ export async function buildTargetsForSelection(
     }
   }
 
-  return { images, frontends, ...(sha ? { gitSha: sha } : {}) };
+  return { images, frontends, ...(sha ? { gitSha: sha } : {}), sourceRef };
 }
 
 /** Frontend build is local Vite/Docusaurus; DEPLOY is infra-gated — report it. */
