@@ -23,6 +23,7 @@ import {
 } from './commands/build.js';
 import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
 import { repoRoot } from './build/docker.js';
+import type { SourceRef } from './build/source-ref.js';
 import { configureAudit, recordAudit, buildDeployAuditRecord } from './audit.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun, buildDryRun } from './commands/dry-run.js';
 import { showStatus } from './commands/status.js';
@@ -131,7 +132,7 @@ export async function runAction(
         p.log.info('No build targets selected.');
         break;
       }
-      const built = await buildTargetsForSelection(clients, env, targets, repo);
+      const built = await buildTargetsForSelection(clients, env, targets, interimSourceRef(repo));
       if (built.images.length > 0) {
         p.log.success(
           `Built + pushed: ${built.images.map((b) => `${b.target}@${b.digest.slice(0, 15)}…`).join(', ')}`,
@@ -185,7 +186,7 @@ export async function runAction(
         ...(plan.deployBackend ? (['backend'] as const) : []),
         ...(plan.runMigrate ? (['flyway'] as const) : []),
       ];
-      const built = await buildTargetsForSelection(clients, env, requiredTargets, repo);
+      const built = await buildTargetsForSelection(clients, env, requiredTargets, interimSourceRef(repo));
       const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
       const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
       if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');
@@ -232,6 +233,15 @@ export async function runAction(
       p.log.error(`Unknown action '${action}'. Try: deploy migrate build status logs doctor rollback prune`);
       process.exitCode = 1;
   }
+}
+
+/**
+ * Interim shim (Task 5 boundary): always resolves to the local --repo/
+ * UNITSYNC_REPO path, exactly matching today's behavior. Task 8 replaces
+ * this with full --ref / interactive-picker resolution.
+ */
+function interimSourceRef(repo: string | undefined): SourceRef {
+  return { kind: 'local', path: repoRoot(repo) };
 }
 
 async function resolveDeployPlan(ctx: {

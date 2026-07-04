@@ -6,7 +6,7 @@
  *   or an arbitrary tag/branch/sha) into a reusable worktree for building.
  *   `--repo`/UNITSYNC_REPO bypass this module entirely (SourceRef kind
  *   'local') and never require UNITSYNC_READ_TOKEN.
- * Consumers: ui/wizard.ts (pickSourceRef).
+ * Consumers: ui/wizard.ts (pickSourceRef), commands/build.ts, index.ts.
  * Feature: UnitSync deploy control tower — source-ref selection.
  */
 

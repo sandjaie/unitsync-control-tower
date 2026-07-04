@@ -123,10 +123,35 @@ describe('repoRoot', () => {
   });
 });
 
-describe('deploy tag scheme (writer and parser stay in sync)', () => {
-  it('round-trips the short sha through the tag', () => {
-    const sha = 'abc1234def5678900000000000000000000000ff';
-    assert.equal(deployTagSha(deployTag(sha)), sha.slice(0, 7));
+describe('deploy tag scheme (writer and parser stay in sync across ref kinds)', () => {
+  const sha = 'abc1234def5678900000000000000000000000ff';
+
+  it('tags a develop build as develop-<sha>-<unique>', () => {
+    const tag = deployTag({ kind: 'develop' }, sha);
+    assert.match(tag, /^develop-abc1234-/);
+    assert.equal(deployTagSha(tag), sha.slice(0, 7));
+  });
+
+  it('tags a release build as release-<slug>-<sha>-<unique>', () => {
+    const tag = deployTag({ kind: 'release', tag: 'v1.4.2' }, sha);
+    assert.match(tag, /^release-v1-4-2-abc1234-/);
+    assert.equal(deployTagSha(tag), sha.slice(0, 7));
+  });
+
+  it('tags a branch/custom build as ref-<slug>-<sha>-<unique>', () => {
+    const branchTag = deployTag({ kind: 'branch', name: 'feature/foo' }, sha);
+    assert.match(branchTag, /^ref-feature-foo-abc1234-/);
+    assert.equal(deployTagSha(branchTag), sha.slice(0, 7));
+
+    const customTag = deployTag({ kind: 'custom', value: 'abc1234def' }, sha);
+    assert.match(customTag, /^ref-/);
+    assert.equal(deployTagSha(customTag), sha.slice(0, 7));
+  });
+
+  it('tags a local build as local-<sha>-<unique>', () => {
+    const tag = deployTag({ kind: 'local' }, sha);
+    assert.match(tag, /^local-abc1234-/);
+    assert.equal(deployTagSha(tag), sha.slice(0, 7));
   });
 
   it('rejects tags outside the scheme', () => {
