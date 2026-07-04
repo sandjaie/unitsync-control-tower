@@ -141,7 +141,10 @@ const MIRROR_REFSPECS = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*
  * authenticated URL as a one-shot POSITIONAL argument to `git fetch <url>
  * <refspecs>` rather than `git fetch origin`; git does not write a
  * positional fetch URL back into the repo's config, unlike `clone`/`remote
- * add`/`remote set-url`.
+ * add`/`remote set-url`. `--no-write-fetch-head` additionally skips writing
+ * FETCH_HEAD (which records "branch X of <url>" — empirically verified on
+ * git 2.50.1 that the userinfo is stripped before it lands there, but this
+ * removes any doubt across git versions rather than relying on that).
  *
  * Exported for tests — production always calls it via ensureManagedClone()
  * with the real managed clone path/remote; tests substitute a local fixture
@@ -153,7 +156,7 @@ export async function ensureManagedCloneFrom(clonePath: string, baseUrl: string,
   }
   const remote = authenticatedUrl(baseUrl, token);
   try {
-    await runGit(['fetch', remote, ...MIRROR_REFSPECS, '--prune'], { cwd: clonePath });
+    await runGit(['fetch', remote, ...MIRROR_REFSPECS, '--prune', '--no-write-fetch-head'], { cwd: clonePath });
   } catch (e) {
     throw new Error(
       `Could not fetch the managed unitsync-core clone at '${clonePath}': ${(e as Error).message}. ` +
@@ -220,6 +223,24 @@ async function git(clonePath: string, args: string[]): Promise<string> {
   return stdout.trim();
 }
 
+/**
+ * Every semver `vX.Y.Z[-pre]` tag in the managed clone, git-sorted newest
+ * first (`--sort=-v:refname`) — NOT the same ordering as latestReleaseTag()'s
+ * semver-aware comparison: git's version-sort ranks a pre-release ABOVE its
+ * plain release (e.g. v1.0.1-alpha before v1.0.1), the exact ambiguity
+ * latestReleaseTag() exists to resolve. Callers that need "the latest" MUST
+ * pass this full, unsliced list to latestReleaseTag() — truncating first
+ * (e.g. to the display window listRefs() uses for the picker) can silently
+ * discard the stable release, leaving only the pre-release to "win" by
+ * default with nothing left to compare against.
+ *
+ * Exported for direct testing of this exact invariant.
+ */
+export async function allSemverReleaseTags(clonePath: string): Promise<string[]> {
+  const allTags = (await git(clonePath, ['tag', '--sort=-v:refname'])).split('\n').filter(Boolean);
+  return allTags.filter((tag) => SEMVER_TAG.test(tag));
+}
+
 /** List the develop commits, release tags, and branches available in the
  * managed clone, newest-first, bounded to keep the interactive picker short. */
 export async function listRefs(
@@ -245,11 +266,7 @@ export async function listRefs(
       return { sha: sha ?? '', subject: subject ?? '', relativeDate: relativeDate ?? '' };
     });
 
-  // --sort=-v:refname ranks by parsed version, not commit/tag timestamps —
-  // creatordate ties (tags made within the same second, as in fast test runs
-  // or scripted releases) would otherwise sort unpredictably.
-  const allTags = (await git(clonePath, ['tag', '--sort=-v:refname'])).split('\n').filter(Boolean);
-  const releaseTags = allTags.filter((tag) => SEMVER_TAG.test(tag)).slice(0, releaseLimit);
+  const releaseTags = (await allSemverReleaseTags(clonePath)).slice(0, releaseLimit);
 
   const branchOut = await git(clonePath, ['branch', '--format=%(refname:short)']);
   const branches = branchOut
@@ -295,8 +312,14 @@ export async function resolveSourceRef(request: SourceRefRequest): Promise<Sourc
     case 'release': {
       let tag = request.tag;
       if (tag === 'latest') {
-        const catalog = await listRefs(clonePath, { developLimit: 1, releaseLimit: 1 });
-        const latest = latestReleaseTag(catalog.releaseTags);
+        // Resolve against the FULL semver tag set, not listRefs()'s
+        // display-truncated releaseTags — git's --sort=-v:refname ranks a
+        // pre-release ABOVE its plain release (e.g. v1.0.1-alpha before
+        // v1.0.1), the exact ambiguity latestReleaseTag()'s comparison
+        // exists to resolve; truncating before it runs can silently hand it
+        // only the pre-release, with no stable tag left to compare against.
+        const allSemverTags = await allSemverReleaseTags(clonePath);
+        const latest = latestReleaseTag(allSemverTags);
         if (!latest) throw new Error('No semver release tags (vX.Y.Z) found in unitsync-core.');
         tag = latest;
       }

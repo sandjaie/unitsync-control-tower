@@ -16,6 +16,7 @@ import {
   sourceRefLabel,
   redactToken,
   ensureManagedCloneFrom,
+  allSemverReleaseTags,
 } from '../src/build/source-ref.js';
 
 describe('managedClonePath', () => {
@@ -240,6 +241,73 @@ describe('listRefs', () => {
       const catalog = await listRefs(clonePath, { developLimit: 2, releaseLimit: 1 });
       assert.equal(catalog.developCommits.length, 2);
       assert.equal(catalog.releaseTags.length, 1);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe('allSemverReleaseTags + latestReleaseTag (the --ref latest resolution path)', () => {
+  /** A fixture repo with a stable tag AND its own pre-release, in the exact
+   * shape that reproduces git's version-sort quirk: `git tag
+   * --sort=-v:refname` ranks a pre-release ABOVE its plain release
+   * (verified directly: v1.0.1-alpha sorts before v1.0.1). --ref latest
+   * MUST still resolve to the stable v1.0.1, not the pre-release. */
+  function fixtureCloneWithPrerelease(): { clonePath: string; cleanup: () => void } {
+    const workDir = mkdtempSync(join(tmpdir(), 'uct-prerelease-work-'));
+    const bareDir = mkdtempSync(join(tmpdir(), 'uct-prerelease-bare-'));
+    const fixtureEnv = { ...process.env };
+    for (const key of Object.keys(fixtureEnv)) {
+      if (key.startsWith('GIT_')) delete fixtureEnv[key];
+    }
+    const git = (args: string[]) => execFileSync('git', args, { cwd: workDir, encoding: 'utf8', env: fixtureEnv });
+    git(['init', '-q', '-b', 'develop']);
+    git(['config', 'user.email', 'test@example.com']);
+    git(['config', 'user.name', 'Test']);
+    git(['commit', '--allow-empty', '-q', '-m', 'first']);
+    git(['tag', 'v1.0.1']);
+    git(['commit', '--allow-empty', '-q', '-m', 'second']);
+    git(['tag', 'v1.0.1-alpha']);
+    execFileSync('git', ['clone', '-q', '--bare', workDir, bareDir], { cwd: workDir, encoding: 'utf8', env: fixtureEnv });
+    return {
+      clonePath: bareDir,
+      cleanup: () => {
+        rmSync(workDir, { recursive: true, force: true });
+        rmSync(bareDir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it('git version-sort genuinely ranks the pre-release above the stable release (confirms the fixture reproduces the real quirk)', async () => {
+    const { clonePath, cleanup } = fixtureCloneWithPrerelease();
+    try {
+      const tags = await allSemverReleaseTags(clonePath);
+      assert.deepEqual(tags, ['v1.0.1-alpha', 'v1.0.1']);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('latestReleaseTag, fed the FULL unsliced list, still correctly picks the stable release over its pre-release', async () => {
+    const { clonePath, cleanup } = fixtureCloneWithPrerelease();
+    try {
+      const tags = await allSemverReleaseTags(clonePath);
+      assert.equal(latestReleaseTag(tags), 'v1.0.1');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('regression: truncating to releaseLimit 1 BEFORE calling latestReleaseTag would silently return the pre-release instead', async () => {
+    // This pins the exact bug pattern that was fixed (--ref latest used to
+    // call listRefs({ releaseLimit: 1 }) and hand latestReleaseTag only
+    // that one truncated tag) — demonstrating why allSemverReleaseTags()
+    // must be used unsliced for latest-resolution instead of listRefs().
+    const { clonePath, cleanup } = fixtureCloneWithPrerelease();
+    try {
+      const catalog = await listRefs(clonePath, { developLimit: 1, releaseLimit: 1 });
+      assert.deepEqual(catalog.releaseTags, ['v1.0.1-alpha']); // truncated to the WRONG one
+      assert.equal(latestReleaseTag(catalog.releaseTags), 'v1.0.1-alpha'); // bug: nothing left to out-rank it
     } finally {
       cleanup();
     }
