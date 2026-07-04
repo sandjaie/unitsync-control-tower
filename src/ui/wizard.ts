@@ -9,6 +9,7 @@
 
 import * as p from '@clack/prompts';
 import type { BuildTargetKey } from '../commands/build.js';
+import type { RefCatalog, SourceRefRequest } from '../build/source-ref.js';
 
 export type Action =
   | 'build'
@@ -114,4 +115,69 @@ export async function confirmDeploy(
     initialValue: false,
   });
   return unwrap(go);
+}
+
+/** Build/deploy source-ref selection: the FIRST prompt in both flows.
+ * Options are visually grouped via each entry's hint (develop / release /
+ * branch / other) since @clack/prompts' `select` has no section dividers. */
+export async function pickSourceRef(
+  catalog: RefCatalog,
+  latestRelease: string | null,
+  localPath: string,
+): Promise<SourceRefRequest> {
+  type PickValue =
+    | { readonly kind: 'develop' }
+    | { readonly kind: 'develop-commit'; readonly sha: string }
+    | { readonly kind: 'release'; readonly tag: string }
+    | { readonly kind: 'branch'; readonly name: string }
+    | { readonly kind: 'custom' }
+    | { readonly kind: 'local' };
+
+  const options: PromptOption<string>[] = [];
+  const byValue = new Map<string, PickValue>();
+  let n = 0;
+  const add = (value: PickValue, label: string, hint: string) => {
+    const key = `opt-${n++}`;
+    byValue.set(key, value);
+    options.push({ value: key, label, hint });
+  };
+
+  const [tip, ...rest] = catalog.developCommits;
+  if (tip) add({ kind: 'develop' }, 'develop (tip)', `${tip.sha.slice(0, 7)} "${tip.subject}" (${tip.relativeDate})`);
+  for (const commit of rest) {
+    add(
+      { kind: 'develop-commit', sha: commit.sha },
+      'develop',
+      `${commit.sha.slice(0, 7)} "${commit.subject}" (${commit.relativeDate})`,
+    );
+  }
+  for (const tag of catalog.releaseTags) {
+    add({ kind: 'release', tag }, tag, tag === latestRelease ? 'release · latest' : 'release');
+  }
+  for (const branch of catalog.branches) {
+    add({ kind: 'branch', name: branch }, branch, 'branch');
+  }
+  add({ kind: 'custom' }, 'custom — type a tag, branch, or commit', 'other');
+  add({ kind: 'local' }, `local working copy (${localPath}, as-is)`, 'no fetch');
+
+  const chosenKey = unwrap(
+    await p.select<PromptOption<string>[], string>({
+      message: 'Build unitsync-core from:',
+      options,
+    }),
+  );
+  const chosen = byValue.get(chosenKey);
+  if (!chosen) throw new Error(`internal: unmapped source-ref option '${chosenKey}'`);
+
+  if (chosen.kind === 'custom') {
+    const value = unwrap(
+      await p.text({
+        message: 'Enter a tag, branch, or commit sha:',
+        validate: (v) => (v.trim() === '' ? 'Required' : undefined),
+      }),
+    );
+    return { kind: 'custom', value: value.trim() };
+  }
+  if (chosen.kind === 'local') return { kind: 'local', path: localPath };
+  return chosen;
 }
