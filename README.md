@@ -49,10 +49,18 @@ uct doctor               # preflight: creds, ECR, service, ALB health-check path
 uct rollback             # revert to the previous task-def revision (--dry-run previews)
 uct prune --keep 20      # deregister stale task-def revisions (--dry-run lists candidates)
 uct --version            # print the running uct version
-uct <action> --env staging --repo /path/to/unitsync
+uct <action> --env staging --ref develop        # tip of unitsync-core develop
+uct <action> --env staging --ref latest         # highest semver release tag
+uct <action> --env staging --ref v1.4.2         # exact tag, branch, or commit sha
+uct <action> --env staging --repo /path/to/unitsync   # local working copy, as-is (no fetch)
 ```
 
-`--repo` (or `UNITSYNC_REPO`) points at the app repo for docker and frontend builds; defaults to `~/dev/unitsync`.
+`--ref` selects which unitsync-core git ref to build from (`develop`, `latest`,
+or an exact tag/branch/sha), fetched via a managed read-only clone
+(`~/.uct/unitsync-source.git`, authenticated with `UNITSYNC_READ_TOKEN`).
+`--repo` (or `UNITSYNC_REPO`) bypasses this entirely and builds a local path
+as-is; `--ref` and `--repo` are mutually exclusive. Omitting both in
+interactive mode shows a picker; `--ci` mode defaults to `develop`.
 
 Every deploy/migrate/rollback/prune run that reaches its mutation phase —
 including ones that end in a thrown refusal there — appends a JSON audit line
