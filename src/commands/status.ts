@@ -4,7 +4,8 @@
  *   counts, rollout state, running tasks, RDS, secret reachability, the
  *   live image's pushed ECR tag/sha (best-effort), and the HTTP health
  *   probes. Absorbs aws-ops.sh `status`/`health`.
- * Consumers: index.ts (interactive menu + `status` command).
+ * Consumers: index.ts (interactive menu + `status` command),
+ *   ui/dashboard/snapshot-diff.ts.
  * Feature: UnitSync deploy control tower — status command.
  */
 
