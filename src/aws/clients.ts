@@ -42,7 +42,6 @@ export function makeClients(env: EnvConfig): AwsClients {
   // Unlike the default provider chain with a profile hint, a missing or broken
   // profile FAILS here instead of silently falling through to env vars, the
   // container/instance metadata service, or any other ambient identity.
-  const credentials = fromIni({ profile: env.profile });
   // Bound every request: AWS SDK v3 has NO default request timeout, so a single
   // stuck socket (half-open connection, SSO-refresh race, proxy hiccup) makes a
   // call hang FOREVER with no error and no retry — observed as `uct` sitting on
@@ -50,12 +49,17 @@ export function makeClients(env: EnvConfig): AwsClients {
   // fast; requestTimeout caps a stalled in-flight request; maxAttempts then
   // retries on a fresh socket. Generous enough not to trip real slow calls
   // (image pushes go through docker, not the SDK).
-  const base = {
-    region: env.region,
-    credentials,
+  const bounds = {
     requestHandler: { connectionTimeout: 5_000, requestTimeout: 60_000 },
     maxAttempts: 3,
   } as const;
+  // The SAME bounds must cover credential resolution: fromIni spins up its own
+  // inner STS/SSO clients to refresh SSO/AssumeRole creds, and those do NOT
+  // inherit the service client's config — an unbounded SSO refresh is the most
+  // likely cause of the "Preflight …" hang. clientConfig is passed to that
+  // inner client (region/profile are inherited, so only the bounds go here).
+  const credentials = fromIni({ profile: env.profile, clientConfig: bounds });
+  const base = { region: env.region, credentials, ...bounds } as const;
   return {
     ecs: new ECSClient(base),
     ecr: new ECRClient(base),
