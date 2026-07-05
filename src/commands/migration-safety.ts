@@ -42,6 +42,11 @@ export interface MigrationSafetyResult {
 const MIGRATION_DIR = 'backend/src/db/migrations';
 const MIGRATION_FILE = /^V[0-9]{4}__.+\.sql$/;
 
+/** Cap on findings rendered in the operator warning; the fail-safe scan-all
+ *  path can surface a large historical backlog and a full dump is unusable.
+ *  The gate decision and the returned findings[] are unaffected. */
+const MAX_SHOWN_FINDINGS = 12;
+
 /** Whether a path's basename matches the Flyway migration naming scheme. */
 export function isMigrationFile(name: string): boolean {
   return MIGRATION_FILE.test(basename(name));
@@ -428,15 +433,27 @@ function compact(statement: string): string {
   return value.length <= 160 ? value : `${value.slice(0, 157)}...`;
 }
 
-function formatContractWarning(result: MigrationSafetyResult): string {
-  const findings = result.findings
+/**
+ * Render the operator-facing contract-migration warning. Findings are capped
+ * at MAX_SHOWN_FINDINGS with a `… and N more` line so the fail-safe scan-all
+ * path (which can surface a large historical backlog) stays readable. Exported
+ * for tests; the gate decision and the returned findings[] are unaffected.
+ */
+export function formatContractWarning(result: MigrationSafetyResult): string {
+  const shown = result.findings.slice(0, MAX_SHOWN_FINDINGS);
+  const hidden = result.findings.length - shown.length;
+  const findings = shown
     .map((finding) => `x ${finding.file}\n  ${finding.rule}: ${finding.snippet}`)
     .join('\n');
+  const more =
+    hidden > 0
+      ? `\n… and ${hidden} more (could not scope to new-since-live; full history scanned)`
+      : '';
   return [
     'This violates UnitSync\'s additive-only production migration policy.',
     `Basis: ${result.basis}.`,
     '',
-    findings,
+    findings + more,
     '',
     'Forward-only deploy means the DB is NOT rolled back if ECS rolls back the app.',
     'The previous backend must keep working against this schema.',

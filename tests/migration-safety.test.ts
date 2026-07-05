@@ -4,6 +4,7 @@ import {
   scanMigrationSql,
   splitSqlStatements,
   decideMigrationSafety,
+  formatContractWarning,
   isMigrationFile,
   type MigrationSafetyResult,
 } from '../src/commands/migration-safety.js';
@@ -183,5 +184,40 @@ describe('isMigrationFile', () => {
     assert.equal(isMigrationFile('V301__short.sql'), false);
     assert.equal(isMigrationFile('R__repeatable.sql'), false);
     assert.equal(isMigrationFile('V0301__add_table.sql.bak'), false);
+  });
+});
+
+describe('formatContractWarning output cap (scan-all must stay survivable)', () => {
+  function findingsN(n: number) {
+    return Array.from({ length: n }, (_, i) => ({
+      file: `backend/src/db/migrations/V${String(i).padStart(4, '0')}__m.sql`,
+      rule: 'DROP COLUMN',
+      snippet: `ALTER TABLE t DROP COLUMN c${i}`,
+    }));
+  }
+
+  it('shows every finding when at or under the cap', () => {
+    const text = formatContractWarning({
+      ok: false,
+      scannedFiles: [],
+      findings: findingsN(12),
+      basis: 'test',
+    });
+    assert.equal(text.includes('V0000__m.sql'), true);
+    assert.equal(text.includes('V0011__m.sql'), true);
+    assert.equal(/and \d+ more/.test(text), false);
+  });
+
+  it('caps the rendered list and reports how many more were hidden', () => {
+    const text = formatContractWarning({
+      ok: false,
+      scannedFiles: [],
+      findings: findingsN(30),
+      basis: 'scanned ALL 290 migration file(s) as fallback',
+    });
+    assert.equal(text.includes('V0000__m.sql'), true); // first shown
+    assert.equal(text.includes('V0011__m.sql'), true); // 12th shown
+    assert.equal(text.includes('V0012__m.sql'), false); // 13th hidden
+    assert.match(text, /… and 18 more/); // 30 - 12
   });
 });
