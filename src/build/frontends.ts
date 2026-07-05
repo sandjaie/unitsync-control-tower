@@ -19,6 +19,8 @@ export type FrontendBuildTarget = 'cac' | 'platform' | 'docs';
 
 interface FrontendTarget {
   readonly label: string;
+  /** App dir to install deps into before building (a fresh worktree has none). */
+  readonly buildDir: string;
   readonly args: readonly string[];
   readonly outputDir: string;
 }
@@ -31,16 +33,19 @@ export interface FrontendBuildResult {
 const TARGETS: Record<FrontendBuildTarget, FrontendTarget> = {
   cac: {
     label: 'CAC',
+    buildDir: 'community-admin',
     args: ['--prefix', 'community-admin', 'run', 'build'],
     outputDir: 'community-admin/dist',
   },
   platform: {
     label: 'Platform Admin',
+    buildDir: 'platform-admin',
     args: ['--prefix', 'platform-admin', 'run', 'build'],
     outputDir: 'platform-admin/dist',
   },
   docs: {
     label: 'Docs',
+    buildDir: 'docs-site',
     args: ['run', 'docs:build'],
     outputDir: 'docs-site/build',
   },
@@ -108,6 +113,10 @@ export async function buildFrontendTargets(
   const built: FrontendBuildResult[] = [];
   for (const target of targets) {
     const cfg = TARGETS[target];
+    // Install deps first — uct builds inside a fresh worktree of the picked ref
+    // with no node_modules, so the build script would hit `vite: command not
+    // found` (exit 127) without this.
+    await runNpm(['--prefix', cfg.buildDir, ...installArgsFor(resolve(root, cfg.buildDir))], root);
     await runNpm(cfg.args, root);
     built.push({ target, outputDir: resolve(root, cfg.outputDir) });
   }
