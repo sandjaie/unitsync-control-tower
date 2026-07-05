@@ -6,6 +6,9 @@ import {
   deriveEvents,
   nextTracker,
   isRolloutActive,
+  panelTone,
+  localClock,
+  relativeAge,
   INITIAL_TRACKER,
   type StageTrackerState,
 } from '../src/ui/dashboard/snapshot-diff.js';
@@ -199,5 +202,86 @@ describe('isRolloutActive', () => {
     assert.equal(isRolloutActive(base()), false);
     assert.equal(isRolloutActive(svc({ rollout: 'IN_PROGRESS' })), true);
     assert.equal(isRolloutActive(svc({ rollout: 'FAILED' })), true);
+  });
+});
+
+describe('panelTone (the at-a-glance outage beacon)', () => {
+  const unhealthyProbe = {
+    ok: false,
+    results: [
+      { path: 'healthz', url: 'u', status: 200, ok: true },
+      { path: 'readyz', url: 'u', status: 503, ok: false },
+    ],
+  };
+
+  it('is good when settled and fully healthy', () => {
+    assert.equal(panelTone(base()), 'good');
+  });
+
+  it('is deploying when a rollout is active and nothing is unhealthy', () => {
+    assert.equal(panelTone(svc({ rollout: 'IN_PROGRESS' })), 'deploying');
+  });
+
+  it('is alarm on EACH unhealthy signal independently', () => {
+    // rds not available
+    assert.equal(panelTone(base({ rds: { status: 'rebooting', endpoint: 'x' } })), 'alarm');
+    // any probe down (uses the canonical health.ok field)
+    assert.equal(panelTone(base({ health: unhealthyProbe })), 'alarm');
+    // any task not HEALTHY
+    assert.equal(
+      panelTone(base({ tasks: [{ taskArn: ARN_A, lastStatus: 'RUNNING', health: 'UNHEALTHY' }] })),
+      'alarm',
+    );
+    // rollout FAILED
+    assert.equal(panelTone(svc({ rollout: 'FAILED' })), 'alarm');
+  });
+
+  it('alarm WINS over deploying — a FAILED rollout is red, not amber', () => {
+    // FAILED is both "rollout active" (isRolloutActive) and unhealthy;
+    // the unhealthy check must be evaluated first so it shows red.
+    assert.equal(panelTone(svc({ rollout: 'FAILED' })), 'alarm');
+    // a healthy IN_PROGRESS rollout with a sick task is still red, not amber.
+    assert.equal(
+      panelTone(
+        base({
+          service: { ...base().service, rollout: 'IN_PROGRESS' },
+          tasks: [{ taskArn: ARN_A, lastStatus: 'RUNNING', health: 'UNKNOWN' }],
+        }),
+      ),
+      'alarm',
+    );
+  });
+});
+
+describe('localClock', () => {
+  it('renders the LOCAL wall clock (HH:MM:SS), not a UTC slice of the ISO string', () => {
+    // A fixed UTC instant; assert HH:MM:SS shape and that it reflects the
+    // local zone conversion rather than the raw ISO substring.
+    const iso = '2026-07-05T10:00:00.000Z';
+    const out = localClock(iso);
+    assert.match(out, /^\d{2}:\d{2}:\d{2}$/);
+    const expected = new Date(iso).toLocaleTimeString('en-GB', { hour12: false });
+    assert.equal(out, expected);
+  });
+});
+
+describe('relativeAge', () => {
+  const start = new Date('2026-07-05T10:00:00.000Z').getTime();
+  const after = (secs: number) => start + secs * 1000;
+
+  it('formats each magnitude band and clamps a future start to 0s', () => {
+    assert.equal(relativeAge(new Date(start).toISOString(), after(45)), '45s');
+    assert.equal(relativeAge(new Date(start).toISOString(), after(12 * 60)), '12m');
+    assert.equal(relativeAge(new Date(start).toISOString(), after(2 * 3600 + 5 * 60)), '2h 5m');
+    assert.equal(relativeAge(new Date(start).toISOString(), after(3 * 86400 + 4 * 3600)), '3d 4h');
+    assert.equal(relativeAge(new Date(start).toISOString(), after(-100)), '0s'); // future start clamped
+  });
+
+  it('is exact at each boundary', () => {
+    assert.equal(relativeAge(new Date(start).toISOString(), after(59)), '59s');
+    assert.equal(relativeAge(new Date(start).toISOString(), after(60)), '1m');
+    assert.equal(relativeAge(new Date(start).toISOString(), after(3599)), '59m');
+    assert.equal(relativeAge(new Date(start).toISOString(), after(3600)), '1h 0m');
+    assert.equal(relativeAge(new Date(start).toISOString(), after(86400)), '1d 0h');
   });
 });

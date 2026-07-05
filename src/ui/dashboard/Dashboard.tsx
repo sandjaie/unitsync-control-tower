@@ -29,9 +29,13 @@ import {
   deriveEvents,
   nextTracker,
   isRolloutActive,
+  panelTone,
+  localClock,
+  relativeAge,
   INITIAL_TRACKER,
   type ChangedFields,
   type DashboardEvent,
+  type PanelTone,
   type StagePhase,
   type StageTrackerState,
 } from './snapshot-diff.js';
@@ -52,17 +56,12 @@ const ALARM = 'red';
 
 type ExitReason = 'menu' | 'quit';
 
-/** Overall panel health drives the border color — an at-a-glance beacon:
- * red if anything is unhealthy, amber during a rollout, else emerald. */
-function panelTone(snap: StatusSnapshot): string {
-  const unhealthy =
-    !rdsAvailable(snap.rds.status) ||
-    !snap.health.results.every((r) => r.ok) ||
-    snap.tasks.some((t) => !taskHealthy(t.health)) ||
-    snap.service.rollout === 'FAILED';
-  if (unhealthy) return ALARM;
-  return isRolloutActive(snap) ? DEPLOYING : ACCENT;
-}
+/** Map the pure PanelTone (snapshot-diff) to this theme's Ink colors. */
+const TONE_COLOR: Record<PanelTone, string> = {
+  good: ACCENT,
+  deploying: DEPLOYING,
+  alarm: ALARM,
+};
 
 /** Flash background per kind; a changed field briefly inverts to catch the eye. */
 function Flash({ id, flashes, children }: { id: string; flashes: ChangedFields; children: React.ReactNode }) {
@@ -105,12 +104,6 @@ function Stage({ name, phase }: { name: string; phase: StagePhase }) {
       </Text>
     </Text>
   );
-}
-
-/** fetchedAt is UTC ISO; render the operator's LOCAL wall clock — slicing
- * the ISO string would read 5.5h off in ap-south-1 (review finding). */
-function localClock(iso: string): string {
-  return new Date(iso).toLocaleTimeString('en-GB', { hour12: false });
 }
 
 function EventLine({ event }: { event: DashboardEvent }) {
@@ -203,7 +196,7 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
   const agoS = Math.max(0, Math.round((now - lastFetch.current) / 1000));
   const nextS = Math.max(0, Math.ceil((lastFetch.current + POLL_MS - now) / 1000));
   const deploying = isRolloutActive(snap);
-  const tone = panelTone(snap);
+  const tone = TONE_COLOR[panelTone(snap)];
   // Predicates/words shared with showStatus via ui/format.ts (no drift).
   const countGlyph = countsConverged(svc) ? '✓' : '◐';
   const stateGlyph = (ok: boolean) => (ok ? '✓' : '◐');
@@ -364,18 +357,6 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
       </Box>
     </Box>
   );
-}
-
-/** Compact relative age ("3d 4h", "12m", "45s") for a task's ISO start time. */
-function relativeAge(isoStart: string, nowMs: number): string {
-  const s = Math.max(0, Math.floor((nowMs - new Date(isoStart).getTime()) / 1000));
-  const d = Math.floor(s / 86400);
-  const h = Math.floor((s % 86400) / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m`;
-  return `${s}s`;
 }
 
 /** Mount the dashboard; resolve when the operator returns to the menu.

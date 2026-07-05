@@ -11,7 +11,7 @@
  */
 
 import type { StatusSnapshot } from '../../commands/status.js';
-import { shortArn, countsConverged } from '../format.js';
+import { shortArn, countsConverged, rdsAvailable, taskHealthy } from '../format.js';
 
 export type FlashKind = 'good' | 'bad' | 'identity';
 
@@ -191,4 +191,46 @@ export function nextTracker(
   const smoke: StagePhase = roll === 'done' ? (next.health.ok ? 'done' : 'failed') : t.smoke;
 
   return { register, roll, verify, smoke, prune: 'unknown' };
+}
+
+/**
+ * The at-a-glance panel-health beacon that drives the dashboard's border
+ * color — kept HERE (pure, tested) rather than in the render file so a
+ * regressed disjunct can't silently paint the frame green during an outage:
+ *   'alarm'     — something is actually wrong (rds not available, any probe
+ *                 down, any task not HEALTHY, or the rollout FAILED)
+ *   'deploying' — a rollout is in progress and nothing is (yet) unhealthy
+ *   'good'      — settled and healthy
+ * The render layer maps these three tones to Ink colors. `health.ok` is the
+ * canonical "all probes ok" field (aws/health.ts) — reused, not recomputed.
+ */
+export type PanelTone = 'good' | 'deploying' | 'alarm';
+
+export function panelTone(snap: StatusSnapshot): PanelTone {
+  const unhealthy =
+    !rdsAvailable(snap.rds.status) ||
+    !snap.health.ok ||
+    snap.tasks.some((t) => !taskHealthy(t.health)) ||
+    snap.service.rollout === 'FAILED';
+  if (unhealthy) return 'alarm';
+  return isRolloutActive(snap) ? 'deploying' : 'good';
+}
+
+/** ISO instant → the operator's LOCAL wall clock (HH:MM:SS). Slicing the ISO
+ * string would read hours off in a non-UTC zone (e.g. +5:30 in ap-south-1). */
+export function localClock(iso: string): string {
+  return new Date(iso).toLocaleTimeString('en-GB', { hour12: false });
+}
+
+/** Compact relative age ("3d 4h", "2h 5m", "12m", "45s") for a task's ISO
+ * start time, given the current time in ms. Clamps a future start to 0. */
+export function relativeAge(isoStart: string, nowMs: number): string {
+  const s = Math.max(0, Math.floor((nowMs - new Date(isoStart).getTime()) / 1000));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${s}s`;
 }
