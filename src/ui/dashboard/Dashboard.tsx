@@ -74,11 +74,17 @@ function Stage({ name, phase }: { name: string; phase: StagePhase }) {
   );
 }
 
+/** fetchedAt is UTC ISO; render the operator's LOCAL wall clock — slicing
+ * the ISO string would read 5.5h off in ap-south-1 (review finding). */
+function localClock(iso: string): string {
+  return new Date(iso).toLocaleTimeString('en-GB', { hour12: false });
+}
+
 function EventLine({ event }: { event: DashboardEvent }) {
   const color = event.kind === 'good' ? 'green' : event.kind === 'warn' ? 'yellow' : 'gray';
   return (
     <Text>
-      <Text dimColor>{event.at.slice(11, 19)}</Text> <Text color={color}>{event.text}</Text>
+      <Text dimColor>{localClock(event.at)}</Text> <Text color={color}>{event.text}</Text>
     </Text>
   );
 }
@@ -99,6 +105,7 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
   const prevRef = useRef<StatusSnapshot | null>(null);
   const inFlight = useRef(false);
   const lastFetch = useRef(0);
+  const flashTimer = useRef<NodeJS.Timeout | null>(null);
 
   useInput((input, key) => {
     if (key.escape || input === 'q') onExit('menu');
@@ -118,7 +125,10 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
           const changed = diffSnapshots(prev, next);
           if (changed.size > 0) {
             setFlashes(changed);
-            setTimeout(() => {
+            // One live clear-timer at a time: a stale timer from a previous
+            // poll must not wipe THIS poll's flashes early (review finding).
+            if (flashTimer.current) clearTimeout(flashTimer.current);
+            flashTimer.current = setTimeout(() => {
               if (!cancelled) setFlashes(new Map());
             }, FLASH_MS);
           }
@@ -142,6 +152,7 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
       cancelled = true;
       clearInterval(poll);
       clearInterval(clock);
+      if (flashTimer.current) clearTimeout(flashTimer.current);
     };
   }, [clients, env]);
 
