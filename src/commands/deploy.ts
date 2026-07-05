@@ -10,8 +10,9 @@
  *   with active revert to the CAPTURED pre-deploy revision → post-success
  *   prune (never the live revision). Canonical failure-mode table:
  *   docs/deploy-sequence.md.
- * Consumers: index.ts, audit.ts (result types) — the deploy wizard + the
- *   (future) CI wrapper.
+ * Consumers: index.ts, audit.ts (result types), ui/deploy-view/run.ts
+ *   (DeployResult) — the deploy wizard + the live Ink view + the (future) CI
+ *   wrapper.
  * Feature: UnitSync deploy control tower — deploy orchestration.
  */
 

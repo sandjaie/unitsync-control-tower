@@ -7,8 +7,7 @@
  *   notice that MUST persist), and the terminal ok/tone. No Ink, no AWS, no
  *   timers — all deploy-view decision logic is HERE and unit-tested; the
  *   render layer stays thin (UCT-12).
- * Consumers: the DeployView Ink render + runDeployView (wired in later tasks),
- *   plus tests. No src importers yet — this reducer is introduced first.
+ * Consumers: ui/deploy-view/DeployView.tsx, ui/deploy-view/run.ts, plus tests.
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).
  */
 

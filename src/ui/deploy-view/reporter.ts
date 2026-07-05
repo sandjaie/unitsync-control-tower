@@ -8,7 +8,7 @@
  *   panel (inkDeployReporter, ui/deploy-view/run.ts). silentReporter is the
  *   no-op test/headless default; captureReporter records events for tests.
  * Consumers: commands/deploy.ts, commands/build.ts, index.ts,
- *   ui/deploy-view/deploy-state.ts, tests.
+ *   ui/deploy-view/deploy-state.ts, ui/deploy-view/run.ts, tests.
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).
  */
 

@@ -22,8 +22,9 @@ import {
   frontendDeployBlockedReason,
   type BuildTargetKey,
 } from './commands/build.js';
-import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
-import { clackReporter } from './ui/deploy-view/reporter.js';
+import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP, type DeployResult } from './commands/deploy.js';
+import { clackReporter, type DeployReporter } from './ui/deploy-view/reporter.js';
+import { runDeployView } from './ui/deploy-view/run.js';
 import { repoRoot } from './build/docker.js';
 import {
   resolveSourceRef,
@@ -203,61 +204,74 @@ export async function runAction(
       }
 
       // Reporter selection: command mode, --ci, and any non-TTY output route
-      // through clackReporter — byte-for-byte today's spinner/note output.
-      // interactiveTty (the interactive-TTY beacon) is computed here and
-      // consumed by the Ink path in a later task; for now everything uses
-      // clack so command-mode behavior is identical to today.
+      // through clackReporter — byte-for-byte today's spinner/note output; an
+      // interactive TTY mounts the live Ink deploy panel instead. Both paths
+      // run the SAME runDeploy closure so the audit trail is identical.
       const interactiveTty = !ctx.commandMode && !ctx.opts.ci && Boolean(process.stdout.isTTY);
-      void interactiveTty; // computed now; the Ink path consumes it in a later task
-      const reporter = clackReporter();
-
+      const auditAction = plan.deployBackend ? ('deploy' as const) : ('migrate' as const);
       const requiredTargets: BuildTargetKey[] = [
         ...(plan.deployBackend ? (['backend'] as const) : []),
         ...(plan.runMigrate ? (['flyway'] as const) : []),
       ];
-      const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, reporter);
-      const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
-      const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
-      if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');
-      if (plan.runMigrate && !migrateRef) throw new Error('build did not produce a flyway image');
 
-      const auditAction = plan.deployBackend ? ('deploy' as const) : ('migrate' as const);
-      const auditImages = [backendRef, migrateRef].filter((ref): ref is string => Boolean(ref));
-      let result;
-      try {
-        result = plan.deployBackend
-          ? await deployBackend(clients, env, {
-              runMigrate: plan.runMigrate,
-              backendImage: backendRef ?? '',
-              migrateImage: migrateRef ?? '',
-              pruneKeep,
-            }, { reporter })
-          : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep, { reporter });
-      } catch (e) {
-        // Thrown paths (in-flight refusal, register failure after a migration
-        // was applied, …) are exactly what forensics needs recorded (UCT-5).
-        recordAudit({
-          env: env.key,
-          action: auditAction,
-          ok: false,
-          images: auditImages,
-          ...(built.gitSha ? { gitSha: built.gitSha } : {}),
-          ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
-          detail: `threw: ${(e as Error).message}`,
-        });
-        throw e;
+      const runDeploy = async (reporter: DeployReporter): Promise<DeployResult> => {
+        const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, reporter);
+        const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
+        const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
+        if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');
+        if (plan.runMigrate && !migrateRef) throw new Error('build did not produce a flyway image');
+        const auditImages = [backendRef, migrateRef].filter((ref): ref is string => Boolean(ref));
+        try {
+          const result = plan.deployBackend
+            ? await deployBackend(clients, env, {
+                runMigrate: plan.runMigrate,
+                backendImage: backendRef ?? '',
+                migrateImage: migrateRef ?? '',
+                pruneKeep,
+              }, { reporter })
+            : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep, { reporter });
+          recordAudit(
+            buildDeployAuditRecord({
+              envKey: env.key,
+              action: auditAction,
+              result,
+              images: auditImages,
+              ...(built.gitSha ? { gitSha: built.gitSha } : {}),
+              ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
+            }),
+          );
+          return result;
+        } catch (e) {
+          // Thrown paths (in-flight refusal, register failure after a migration
+          // was applied, …) are exactly what forensics needs recorded (UCT-5).
+          recordAudit({
+            env: env.key,
+            action: auditAction,
+            ok: false,
+            images: auditImages,
+            ...(built.gitSha ? { gitSha: built.gitSha } : {}),
+            ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
+            detail: `threw: ${(e as Error).message}`,
+          });
+          throw e;
+        }
+      };
+
+      if (interactiveTty) {
+        const outcome = await runDeployView(env.label, runDeploy);
+        if (outcome.detached) {
+          p.log.info('Detached — the deploy continues on ECS. Use "logs"/"status" to watch it.');
+          // The audit record is written inside runDeploy; keep the promise
+          // alive so it lands, and swallow its rejection (already recorded).
+          void outcome.deploy.catch(() => {});
+        } else {
+          renderDeployResult(outcome.result, plan.deployBackend);
+        }
+      } else {
+        const reporter = clackReporter();
+        const result = await runDeploy(reporter);
+        renderDeployResult(result, plan.deployBackend);
       }
-      recordAudit(
-        buildDeployAuditRecord({
-          envKey: env.key,
-          action: auditAction,
-          result,
-          images: auditImages,
-          ...(built.gitSha ? { gitSha: built.gitSha } : {}),
-          ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
-        }),
-      );
-      renderDeployResult(result, plan.deployBackend);
       break;
     }
     default:
