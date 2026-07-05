@@ -18,6 +18,8 @@ import { ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balan
 import { RDSClient } from '@aws-sdk/client-rds';
 import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
+import { S3Client } from '@aws-sdk/client-s3';
+import { CloudFrontClient } from '@aws-sdk/client-cloudfront';
 import { fromIni } from '@aws-sdk/credential-providers';
 import type { EnvConfig } from '../config/environments.js';
 
@@ -30,6 +32,8 @@ export interface AwsClients {
   readonly rds: RDSClient;
   readonly secrets: SecretsManagerClient;
   readonly sts: STSClient;
+  readonly s3: S3Client;
+  readonly cloudfront: CloudFrontClient;
 }
 
 /** Build all SDK clients for an environment, pinned to its profile + region. */
@@ -48,6 +52,8 @@ export function makeClients(env: EnvConfig): AwsClients {
     rds: new RDSClient(base),
     secrets: new SecretsManagerClient(base),
     sts: new STSClient(base),
+    s3: new S3Client(base),
+    cloudfront: new CloudFrontClient(base),
   };
 }
 
