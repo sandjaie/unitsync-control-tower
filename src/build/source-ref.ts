@@ -7,7 +7,8 @@
  *   `--repo`/UNITSYNC_REPO bypass this module entirely (SourceRef kind
  *   'local') and never require UNITSYNC_READ_TOKEN.
  * Consumers: ui/wizard.ts (pickSourceRef), commands/build.ts,
- *   commands/dry-run.ts, commands/migration-safety.ts, index.ts.
+ *   commands/dry-run.ts, commands/migration-safety.ts,
+ *   commands/deploy-frontend.ts, index.ts.
  * Feature: UnitSync deploy control tower — source-ref selection.
  */
 

@@ -1025,7 +1025,7 @@ git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/u
 
 - [ ] **Step 1: Update the prose**
 
-- `docs/HANDOFF.md` "What is PENDING" item 1: change from "Frontend deploy remains infra-gated" to "Frontend deploy DONE for CAC + Platform (staging); docs deferred (no bucket)." 
+- `docs/HANDOFF.md` "What is PENDING" item 1: change from "Frontend deploy remains infra-gated" to "Frontend deploy DONE for CAC + Platform (staging); docs deferred (no bucket)."
 - `docs/README.md` + `docs/HOW-TO-USE.md`: add frontend deploy to the command/usage tables (interactive Deploy → tick CAC/Platform).
 - `docs/GAP-REGISTER.md`: add three rows, each Status: Open with an `Addressed-by: —`:
   1. **docs-site frontend deploy** — type: Product limitation — seed "add `frontends.apps.docs` + provision bucket/distribution in infra".

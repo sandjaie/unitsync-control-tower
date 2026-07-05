@@ -53,7 +53,7 @@ src/
 ├── build/
 │   ├── docker.ts         docker buildx/push (the two opposite contexts, amd64, GIT_SHA)
 │   ├── source-ref.ts     managed read-only clone of unitsync-core + --ref resolution
-│   └── frontends.ts      local CAC/platform/docs builds while deploy is infra-gated
+│   └── frontends.ts      CAC/platform/docs build → S3 sync → CloudFront invalidate (docs build-only, not provisioned)
 ├── commands/             one file per user action — orchestration, no raw SDK
 │   ├── deploy.ts         THE deploy sequence (all the gates above) + migrate-only
 │   ├── dry-run.ts        --dry-run previews (read-only "what would this do")
@@ -86,7 +86,8 @@ src/
 | `uct deploy --ci` / `--yes` / target flags | ✅ Implemented for future CI wrapper and operator automation |
 | `uct rollback` | ✅ Implemented (verifies the revert landed) |
 | `uct prune` / post-success pruning | ✅ Implemented; keeps newest 20 task-def revisions by default |
-| Frontends (cac/platform/docs) | ⚠️ Local builds implemented via `uct build --targets frontends`; **deploy is infra-gated** (no S3/CloudFront perms yet, platform+docs buckets not applied, CloudFront on an AWS support case) |
+| Frontend deploy — CAC + Platform Admin | ✅ Interactive `uct` → Deploy → tick CAC / Platform Admin runs build → S3 sync → CloudFront invalidation per app; `--dry-run` previews it |
+| Frontend deploy — docs-site | ⚠️ Build-only (`uct build --targets docs`); **not provisioned** (no bucket/distribution) — a ticked docs app previews/reports as SKIP. See GAP-REGISTER |
 | Production env | ⛔ Not stood up (Epic 62 Phase E) — `--env production` throws by design |
 | GitHub Actions wrapper | ⏳ Later — the workflow will call `uct` in CI |
 
