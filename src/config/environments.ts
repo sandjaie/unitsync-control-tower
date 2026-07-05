@@ -154,7 +154,13 @@ const STAGING: EnvConfig = {
         outputDir: 'dist',
         bucket: 'us-stg-ap-south-1-s3-platform-admin-gbl-01',
         distributionId: 'E21R0HO9O7DO3R',
-        viteEnv: { VITE_API_URL: 'https://api.stg.unitsync.one' },
+        // VITE_BASE_DOMAIN is read by platform-admin's onboarding HandoffStep to
+        // build CAC/guard URLs; without it the app falls back to the prod domain
+        // 'unitsync.one', so a staging build must bake the staging base domain.
+        viteEnv: {
+          VITE_API_URL: 'https://api.stg.unitsync.one',
+          VITE_BASE_DOMAIN: 'stg.unitsync.one',
+        },
       },
       // docs: not provisioned yet (no bucket/distribution) — intentionally absent.
     },

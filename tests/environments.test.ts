@@ -10,5 +10,8 @@ test('staging CAC + Platform frontends are configured; docs is not', () => {
   assert.equal(cac?.distributionId, 'E1QGCHT7WN13S0');
   assert.equal(cac?.viteEnv.VITE_BASE_DOMAIN, 'stg.unitsync.one');
   assert.equal(frontendApp(env, 'platform')?.distributionId, 'E21R0HO9O7DO3R');
+  // platform-admin's HandoffStep reads VITE_BASE_DOMAIN → must be baked for staging
+  // (else it falls back to the prod domain unitsync.one).
+  assert.equal(frontendApp(env, 'platform')?.viteEnv.VITE_BASE_DOMAIN, 'stg.unitsync.one');
   assert.equal(frontendApp(env, 'docs'), undefined);
 });
