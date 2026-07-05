@@ -23,6 +23,7 @@ import {
   type BuildTargetKey,
 } from './commands/build.js';
 import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
+import { clackReporter } from './ui/deploy-view/reporter.js';
 import { repoRoot } from './build/docker.js';
 import {
   resolveSourceRef,
@@ -201,11 +202,20 @@ export async function runAction(
         }
       }
 
+      // Reporter selection: command mode, --ci, and any non-TTY output route
+      // through clackReporter — byte-for-byte today's spinner/note output.
+      // interactiveTty (the interactive-TTY beacon) is computed here and
+      // consumed by the Ink path in a later task; for now everything uses
+      // clack so command-mode behavior is identical to today.
+      const interactiveTty = !ctx.commandMode && !ctx.opts.ci && Boolean(process.stdout.isTTY);
+      void interactiveTty; // computed now; the Ink path consumes it in a later task
+      const reporter = clackReporter();
+
       const requiredTargets: BuildTargetKey[] = [
         ...(plan.deployBackend ? (['backend'] as const) : []),
         ...(plan.runMigrate ? (['flyway'] as const) : []),
       ];
-      const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef);
+      const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, reporter);
       const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
       const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
       if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');
@@ -221,8 +231,8 @@ export async function runAction(
               backendImage: backendRef ?? '',
               migrateImage: migrateRef ?? '',
               pruneKeep,
-            })
-          : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep);
+            }, { reporter })
+          : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep, { reporter });
       } catch (e) {
         // Thrown paths (in-flight refusal, register failure after a migration
         // was applied, …) are exactly what forensics needs recorded (UCT-5).

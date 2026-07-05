@@ -7,7 +7,7 @@
  *   default, byte-for-byte unchanged, used for --ci/non-TTY) or the live Ink
  *   panel (inkDeployReporter, ui/deploy-view/run.ts). silentReporter is the
  *   no-op test/headless default; captureReporter records events for tests.
- * Consumers: commands/deploy.ts, tests.
+ * Consumers: commands/deploy.ts, commands/build.ts, index.ts, tests.
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).
  */
 
