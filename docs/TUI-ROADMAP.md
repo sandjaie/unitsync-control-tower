@@ -61,7 +61,9 @@ the Phase 1 dashboard, and the dashboard's key legend was aligned to match
 wording from the same single source of truth. Phase 3 will adopt HelpBar
 too when its list-picker ships.
 
-## Phase 3 — Arrow-key list navigation  ⏳ not started
+## Phase 3 — Arrow-key list navigation  ✅ shipped
+
+Spec: `docs/superpowers/specs/2026-07-05-tui-phase3-list-picker-design.md`
 
 A reusable Ink list-picker for screens whose data is a *list the operator
 chooses from*, replacing type-a-number/scroll-raw-output interactions:
@@ -82,6 +84,25 @@ Decisions already locked:
 - The component is built once, generically, in `src/ui/` and adopted
   per-command; each adoption keeps its existing confirm gates (rollback/
   prune confirmation semantics do not weaken).
+
+Landed as designed. The reusable picker is `src/ui/list-picker/` — a pure
+reducer (`list-picker-state.ts`, unit-tested), an Ink render
+(`ListPicker.tsx`, never imported by tests), and a mount/resolve (`run.ts`).
+Two refinements worth recording:
+
+- `uct rollback` gained a real capability: interactive mode now targets ANY
+  ACTIVE backend revision (rows show LIVE / image sha / age, with a passive
+  forward-only footer note), where before it could only revert one step. The
+  non-interactive/`--ci`/`--dry-run` path keeps the one-step
+  `previousBackendRevision` behavior unchanged.
+- `uct prune` is deselect-to-rescue: the computed stale set is pre-checked,
+  Space rescues a row, kept + live revisions render locked for context, and
+  the live revision is doubly protected (locked in the picker AND re-guarded
+  in `deregisterTaskDefinitions`). The selected pick still passes through the
+  existing `p.confirm` gate before any deregistration.
+
+Command mode / `--ci` / `--dry-run` for both commands is byte-for-byte
+unchanged (the picker only mounts behind the `interactiveTty` gate).
 
 ## Order and rationale
 

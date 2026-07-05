@@ -38,6 +38,24 @@ the panel. Use `uct status` or `uct logs` to keep watching it from outside.
 Command mode (`uct deploy`, `uct migrate`, `--ci`) is unchanged: the same
 clack spinner/log output as before, no Ink panel.
 
+**Rollback and prune are navigable lists.** Selecting **rollback** or
+**prune** in the interactive menu opens an arrow-key list:
+
+- **rollback** — a list of ACTIVE backend revisions (newest first, the live
+  one flagged and locked, each with its image sha and age). Move with `↑↓`,
+  press **Enter** on the revision you want to revert to, then confirm at the
+  usual `Roll … → …?` prompt. A footer note reminds you the DB is
+  forward-only — the revision you pick must be schema-compatible with the
+  already-migrated database. **Esc** backs out with no change.
+- **prune** — a multi-select list of stale revisions, all pre-checked for
+  deregistration. Press **Space** to *deselect* (rescue) any you want to
+  keep; kept and live revisions are shown locked for context. **Enter**
+  deregisters exactly the still-checked set (after a confirm); the live
+  revision is never deregistered. **Esc** backs out with no change.
+
+Scripted usage is unchanged: `uct rollback`/`uct prune` with `--ci` (or any
+non-TTY / `--dry-run`) keep today's exact behavior — no list, no picker.
+
 ## Choosing a source ref
 
 | You want | Pick in the wizard | Or pass |

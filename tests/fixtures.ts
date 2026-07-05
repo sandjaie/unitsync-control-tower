@@ -73,14 +73,22 @@ export function testEnv(): EnvConfig {
   };
 }
 
-type HandlerFn = () => unknown;
+// Deliberately permissive so callers can type their handler's `input` param
+// narrowly (e.g. `(input: { taskDefinition: string }) => ...`) without a
+// contravariant assignability error; `send` always calls this with the real
+// command input.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type HandlerFn = (input?: any) => unknown;
 type Handler = HandlerFn | Record<string, unknown>;
 
 /**
  * A scripted fake for AwsClients.ecs (and friends): `send` dispatches on the
  * command's constructor name. A handler may be a single value/function (used
  * for every call) or an array consumed one entry per call (the last entry
- * repeats). A function handler may throw to simulate an SDK error.
+ * repeats). A function handler receives the command's `input` (so it can
+ * derive a response from what was requested — e.g. keying a per-revision
+ * DescribeTaskDefinition response off the requested ARN) and may throw to
+ * simulate an SDK error.
  */
 export function fakeClients(handlers: Record<string, Handler | Handler[]>): {
   clients: AwsClients;
@@ -101,7 +109,7 @@ export function fakeClients(handlers: Record<string, Handler | Handler[]>): {
     }
     const entry = queue.length > 1 ? queue.shift() : queue[0];
     try {
-      const value = typeof entry === 'function' ? entry() : entry;
+      const value = typeof entry === 'function' ? entry(command.input) : entry;
       return Promise.resolve(value);
     } catch (e) {
       return Promise.reject(e instanceof Error ? e : new Error(String(e)));

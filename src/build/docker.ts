@@ -6,7 +6,7 @@
  *   image = exec format error at task start), and the GIT_SHA build-arg.
  *   Captures the pushed immutable digest from buildx metadata for deploy.
  * Consumers: commands/build.ts, commands/migration-safety.ts,
- *   commands/dry-run.ts, commands/status.ts, index.ts.
+ *   commands/dry-run.ts, commands/status.ts, index.ts, aws/ecs.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 
