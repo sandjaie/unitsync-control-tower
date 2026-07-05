@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { join } from 'node:path';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { cacheControlFor, contentTypeFor, staleKeys, syncDir } from '../src/aws/s3.js';
+import { cacheControlFor, contentTypeFor, staleKeys, syncDir, headBucket } from '../src/aws/s3.js';
 
 describe('cacheControlFor', () => {
   it('is no-cache for index.html, immutable for a fingerprinted asset', () => {
@@ -27,6 +27,26 @@ describe('staleKeys', () => {
     assert.deepEqual(staleKeys(['a', 'old.js', 'b'], ['a', 'b']), ['old.js']);
     assert.deepEqual(staleKeys([], ['a']), []);
     assert.deepEqual(staleKeys(['a'], ['a']), []);
+  });
+});
+
+describe('headBucket', () => {
+  it('resolves without throwing when s3.send succeeds', async () => {
+    const clients = { s3: { send: () => Promise.resolve({}) } } as never;
+    await assert.doesNotReject(() => headBucket(clients, 'some-bucket'));
+  });
+
+  it('wraps a send failure with an enable_frontend_deploy hint', async () => {
+    const clients = {
+      s3: { send: () => Promise.reject(new Error('AccessDenied')) },
+    } as never;
+    await assert.rejects(
+      () => headBucket(clients, 'some-bucket'),
+      (err: Error) => {
+        assert.match(err.message, /enable_frontend_deploy/);
+        return true;
+      },
+    );
   });
 });
 
