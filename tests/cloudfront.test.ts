@@ -33,9 +33,9 @@ describe('invalidateIndex', () => {
     let sent: Record<string, unknown> | undefined;
     const clients = {
       cloudfront: {
-        send: async (cmd: { input: Record<string, unknown> }) => {
+        send: (cmd: { input: Record<string, unknown> }) => {
           sent = cmd.input;
-          return { Invalidation: { Id: 'I2J3K4L5' } };
+          return Promise.resolve({ Invalidation: { Id: 'I2J3K4L5' } });
         },
       },
     } as never;
