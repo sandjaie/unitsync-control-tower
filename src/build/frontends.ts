@@ -1,15 +1,18 @@
 /**
  * File: src/build/frontends.ts
- * Purpose: Local frontend build helpers for the UnitSync apps. This runs the
- *   existing app-repo build scripts, bakes each app's per-env VITE_* into the
- *   build process env, and reports the output directories. The deploy itself
- *   (S3 sync + CloudFront invalidation) lives in commands/deploy-frontend.ts.
+ * Purpose: Local frontend build helpers for the UnitSync apps. This installs
+ *   deps (npm ci/install — the deploy worktree is a clean checkout with no
+ *   node_modules), runs the app-repo build scripts, bakes each app's per-env
+ *   VITE_* into the build process env, and reports the output directories. The
+ *   deploy itself (S3 sync + CloudFront invalidation) lives in
+ *   commands/deploy-frontend.ts.
  * Consumers: commands/build.ts, commands/deploy-frontend.ts.
  * Feature: UnitSync deploy control tower — frontend local builds.
  */
 
 import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { FrontendApp } from '../config/environments.js';
 
 export type FrontendBuildTarget = 'cac' | 'platform' | 'docs';
@@ -72,10 +75,25 @@ export function buildEnvFor(
   return { ...cleaned, ...viteEnv };
 }
 
-/** Build one frontend app from `root`, VITE_* baked in; return its output dir. */
+/** The npm install command for a freshly-checked-out app dir: `ci` when a
+ * committed lockfile is present (clean, reproducible, pinned), else `install`.
+ * `uct` builds frontends inside a fresh git worktree of the chosen ref, which
+ * has NO node_modules — without this the build fails with `vite: command not
+ * found`. Exported for unit testing. */
+export function installArgsFor(appDir: string): readonly string[] {
+  const hasLock = existsSync(join(appDir, 'package-lock.json'));
+  return hasLock ? ['ci'] : ['install'];
+}
+
+/** Build one frontend app from `root`, VITE_* baked in; return its output dir.
+ * Installs deps first (the worktree is a clean checkout with no node_modules). */
 export async function buildFrontendApp(root: string, app: FrontendApp): Promise<string> {
+  const appDir = resolve(root, app.buildDir);
+  // Install into the worktree's app dir before building — a fresh checkout has
+  // no node_modules, so `npm run build` would hit `vite: command not found`.
+  await runNpm(['--prefix', app.buildDir, ...installArgsFor(appDir)], root);
   await runNpm(['--prefix', app.buildDir, 'run', 'build'], root, buildEnvFor(app.viteEnv));
-  return resolve(root, app.buildDir, app.outputDir);
+  return resolve(appDir, app.outputDir);
 }
 
 export function frontendLabel(target: FrontendBuildTarget): string {
