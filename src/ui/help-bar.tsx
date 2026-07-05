@@ -7,7 +7,8 @@
  *   keys active on that screen (formatHints is the pure, tested contract;
  *   the JSX is a thin dim one-liner). Ctrl+C is deliberately never shown —
  *   it is an OS interrupt, not a uct navigation control.
- * Consumers: ui/dashboard/Dashboard.tsx, ui/deploy-view/DeployView.tsx, tests.
+ * Consumers: ui/dashboard/Dashboard.tsx, ui/deploy-view/DeployView.tsx,
+ *   ui/list-picker/ListPicker.tsx, tests.
  * Feature: UnitSync deploy control tower — shared TUI help bar.
  */
 
