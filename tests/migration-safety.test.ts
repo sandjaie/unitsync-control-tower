@@ -219,5 +219,9 @@ describe('formatContractWarning output cap (scan-all must stay survivable)', () 
     assert.equal(text.includes('V0011__m.sql'), true); // 12th shown
     assert.equal(text.includes('V0012__m.sql'), false); // 13th hidden
     assert.match(text, /… and 18 more/); // 30 - 12
+    // Must point at a command that actually lists all findings: deploy/migrate
+    // do NOT honor --json, so the suffix directs the operator to --dry-run.
+    assert.match(text, /--dry-run/);
+    assert.doesNotMatch(text, /--json/);
   });
 });

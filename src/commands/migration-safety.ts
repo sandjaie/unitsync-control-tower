@@ -440,7 +440,8 @@ function compact(statement: string): string {
  * is unconditional — it also fires on a scoped scan with >12 findings — so the
  * suffix does not assert the scan basis (the `Basis:` line already states it).
  * Exported for tests; the gate decision and the returned findings[] are
- * unaffected — the full set remains available via `--json`/the audit record.
+ * unaffected — the full uncapped set is available by re-running with
+ * `--dry-run` (commands/dry-run.ts lists every finding).
  */
 export function formatContractWarning(result: MigrationSafetyResult): string {
   const shown = result.findings.slice(0, MAX_SHOWN_FINDINGS);
@@ -452,7 +453,9 @@ export function formatContractWarning(result: MigrationSafetyResult): string {
   // (scoped-since-live vs. scan-all fallback); the suffix only reports how many
   // findings were withheld from the display, without re-asserting the basis
   // (the cap is unconditional, so a scoped scan with >12 findings can hit it).
-  const more = hidden > 0 ? `\n… and ${hidden} more (see basis above; full list in --json)` : '';
+  // Point at `--dry-run`, which lists EVERY finding uncapped (commands/dry-run
+  // .ts) — deploy/migrate do not honor `--json`, so it is not a real out here.
+  const more = hidden > 0 ? `\n… and ${hidden} more (run with --dry-run to list all)` : '';
   return [
     'This violates UnitSync\'s additive-only production migration policy.',
     `Basis: ${result.basis}.`,
