@@ -1,14 +1,16 @@
 /**
  * File: src/build/frontends.ts
- * Purpose: Local frontend build helpers for the UnitSync apps whose AWS deploy
- *   path is still infra-gated. This runs the existing app-repo build scripts
- *   and reports the output directories without attempting S3/CloudFront deploy.
- * Consumers: commands/build.ts.
+ * Purpose: Local frontend build helpers for the UnitSync apps. This runs the
+ *   existing app-repo build scripts, bakes each app's per-env VITE_* into the
+ *   build process env, and reports the output directories. The deploy itself
+ *   (S3 sync + CloudFront invalidation) lives in commands/deploy-frontend.ts.
+ * Consumers: commands/build.ts, commands/deploy-frontend.ts.
  * Feature: UnitSync deploy control tower — frontend local builds.
  */
 
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
+import type { FrontendApp } from '../config/environments.js';
 
 export type FrontendBuildTarget = 'cac' | 'platform' | 'docs';
 
@@ -41,14 +43,32 @@ const TARGETS: Record<FrontendBuildTarget, FrontendTarget> = {
   },
 };
 
-function runNpm(args: readonly string[], cwd: string): Promise<void> {
+function runNpm(
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   return new Promise((res, rej) => {
-    const child = spawn('npm', [...args], { cwd, stdio: 'inherit' });
+    const child = spawn('npm', [...args], { cwd, stdio: 'inherit', env });
     child.on('error', rej);
     child.on('close', (code) =>
       code === 0 ? res() : rej(new Error(`npm ${args.join(' ')} exited ${code}`)),
     );
   });
+}
+
+/** Merge an app's baked VITE_* over a base env (defaults to process.env). */
+export function buildEnvFor(
+  viteEnv: Readonly<Record<string, string>>,
+  base: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  return { ...base, ...viteEnv };
+}
+
+/** Build one frontend app from `root`, VITE_* baked in; return its output dir. */
+export async function buildFrontendApp(root: string, app: FrontendApp): Promise<string> {
+  await runNpm(['--prefix', app.buildDir, 'run', 'build'], root, buildEnvFor(app.viteEnv));
+  return resolve(root, app.buildDir, app.outputDir);
 }
 
 export function frontendLabel(target: FrontendBuildTarget): string {
