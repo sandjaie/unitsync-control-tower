@@ -23,9 +23,13 @@ import type { AwsClients } from './clients.js';
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 const NO_CACHE = 'public, max-age=0, must-revalidate';
 
-/** index.html must revalidate every load; fingerprinted assets are immutable. */
+/** Only Vite's fingerprinted build output (under assets/, content-hashed) is
+ * safe to cache immutably. index.html and any top-level public file
+ * (favicon.ico, manifest.json, robots.txt, sw.js, …) have STABLE names but
+ * are only covered by the /index.html invalidation, so they must revalidate. */
 export function cacheControlFor(key: string): string {
-  return key === 'index.html' ? NO_CACHE : IMMUTABLE;
+  const fingerprinted = key.startsWith('assets/');
+  return fingerprinted ? IMMUTABLE : NO_CACHE;
 }
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -116,14 +120,23 @@ export async function syncDir(
   } while (continuationToken);
   const toDelete = staleKeys(existing, keys);
   // DeleteObjects caps at 1000 keys/request — chunk defensively.
+  let deleted = 0;
   for (let i = 0; i < toDelete.length; i += 1000) {
     const chunk = toDelete.slice(i, i + 1000);
-    await clients.s3.send(
+    const out = await clients.s3.send(
       new DeleteObjectsCommand({
         Bucket: args.bucket,
         Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
       }),
     );
+    const first = out.Errors?.[0];
+    if (first) {
+      throw new Error(
+        `S3 DeleteObjects failed for ${out.Errors?.length ?? 1} key(s) in ${args.bucket} ` +
+          `(e.g. ${first.Key}: ${first.Code} ${first.Message}). Stale assets may remain.`,
+      );
+    }
+    deleted += chunk.length;
   }
-  return { uploaded: keys.length, deleted: toDelete.length };
+  return { uploaded: keys.length, deleted };
 }

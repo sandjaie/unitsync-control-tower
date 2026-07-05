@@ -62,7 +62,14 @@ export function buildEnvFor(
   viteEnv: Readonly<Record<string, string>>,
   base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  return { ...base, ...viteEnv };
+  // Strip ambient VITE_* so the deploy config is the ONLY source of baked
+  // frontend env — an operator's local/prod VITE_* must never leak into a
+  // staging bundle. Non-VITE vars (PATH, HOME, …) pass through unchanged.
+  const cleaned: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (!k.startsWith('VITE_')) cleaned[k] = v;
+  }
+  return { ...cleaned, ...viteEnv };
 }
 
 /** Build one frontend app from `root`, VITE_* baked in; return its output dir. */

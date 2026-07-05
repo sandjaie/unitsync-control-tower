@@ -10,6 +10,13 @@ describe('cacheControlFor', () => {
     assert.equal(cacheControlFor('index.html'), 'public, max-age=0, must-revalidate');
     assert.equal(cacheControlFor('assets/app.4f2a.js'), 'public, max-age=31536000, immutable');
   });
+
+  it('is no-cache for stable (unfingerprinted) root public files', () => {
+    assert.equal(cacheControlFor('favicon.ico'), 'public, max-age=0, must-revalidate');
+    assert.equal(cacheControlFor('manifest.json'), 'public, max-age=0, must-revalidate');
+    assert.equal(cacheControlFor('robots.txt'), 'public, max-age=0, must-revalidate');
+    assert.equal(cacheControlFor('sw.js'), 'public, max-age=0, must-revalidate');
+  });
 });
 
 describe('contentTypeFor', () => {
@@ -73,5 +80,34 @@ describe('syncDir', () => {
     assert.deepEqual(puts.sort(), ['assets/app.4f2a.js', 'index.html']);
     assert.equal(res.uploaded, 2);
     assert.equal(res.deleted, 0); // stub returns no existing keys — see comment above
+  });
+
+  it('rejects when DeleteObjects reports a per-key error', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+
+    const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      const name = cmd.constructor.name;
+      if (name === 'PutObjectCommand') return Promise.resolve({});
+      if (name === 'ListObjectsV2Command') {
+        return Promise.resolve({ Contents: [{ Key: 'old.js' }], IsTruncated: false });
+      }
+      if (name === 'DeleteObjectsCommand') {
+        return Promise.resolve({
+          Errors: [{ Key: 'old.js', Code: 'AccessDenied', Message: 'no' }],
+        });
+      }
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+
+    await assert.rejects(
+      () => syncDir(clients, { dir, bucket: 'b' }),
+      (err: Error) => {
+        assert.match(err.message, /old\.js/);
+        assert.match(err.message, /AccessDenied/);
+        return true;
+      },
+    );
   });
 });
