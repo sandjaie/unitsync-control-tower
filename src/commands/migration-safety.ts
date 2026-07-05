@@ -17,7 +17,7 @@ import type { AwsClients } from '../aws/clients.js';
 import { imageTagsForDigest } from '../aws/ecr.js';
 import { liveBackendImage } from '../aws/ecs.js';
 import type { EnvConfig } from '../config/environments.js';
-import { assertAppRepo, deployTagSha } from '../build/docker.js';
+import { assertAppRepo, shaFromDeployTag, shaFromImageRefTag } from '../build/docker.js';
 import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
 
 interface ContractRule {
@@ -41,6 +41,11 @@ export interface MigrationSafetyResult {
 
 const MIGRATION_DIR = 'backend/src/db/migrations';
 const MIGRATION_FILE = /^V[0-9]{4}__.+\.sql$/;
+
+/** Cap on findings rendered in the operator warning; the fail-safe scan-all
+ *  path can surface a large historical backlog and a full dump is unusable.
+ *  The gate decision and the returned findings[] are unaffected. */
+const MAX_SHOWN_FINDINGS = 12;
 
 /** Whether a path's basename matches the Flyway migration naming scheme. */
 export function isMigrationFile(name: string): boolean {
@@ -220,13 +225,33 @@ async function migrationFilesChangedSinceLive(
 ): Promise<CandidateSelection> {
   try {
     const liveImage = await liveBackendImage(clients, env);
-    const digest = liveImage.match(/@(sha256:[0-9a-f]{64})$/)?.[1];
-    if (!digest) {
-      return { files: [], basis: 'live backend image is not a digest ref', reliable: false };
+
+    // Preferred: the live image is TAG-referenced (…:develop-<sha>) — the sha
+    // is already IN the ref, so recover it directly with no ECR round-trip.
+    const tagSha = shaFromImageRefTag(liveImage);
+    if (tagSha) {
+      const commit = tryResolveCommit(root, tagSha);
+      if (commit) {
+        return diffSinceLive(root, commit, `live backend tag sha ${tagSha}`);
+      }
+      // Recovered a sha but it is not a commit in this checkout — do NOT trust
+      // it as a diff base. Fall through to the digest path / scan-all.
     }
 
+    // Fallback: a DIGEST-referenced image (…@sha256:…) — look the digest's ECR
+    // tags up and recover the sha from a recognized deploy tag among them.
+    const digest = liveImage.match(/@(sha256:[0-9a-f]{64})$/)?.[1];
+    if (!digest) {
+      return {
+        files: [],
+        basis: `live backend image tag is not a recognized deploy tag (${liveImage.split('/').pop()})`,
+        reliable: false,
+      };
+    }
     const tags = await imageTagsForDigest(clients, env, env.ecr.backendRepo, digest);
-    const shortSha = tags.map((tag) => deployTagSha(tag)).find((sha): sha is string => sha !== null);
+    const shortSha = tags
+      .map((tag) => shaFromDeployTag(tag))
+      .find((sha): sha is string => sha !== null);
     if (!shortSha) {
       return {
         files: [],
@@ -234,41 +259,15 @@ async function migrationFilesChangedSinceLive(
         reliable: false,
       };
     }
-
-    const liveCommit = git(root, ['rev-parse', '--verify', `${shortSha}^{commit}`]);
-    // Diff the WORKING TREE against the live commit (no `..HEAD`): the Docker
-    // build bakes the working tree, so uncommitted migration edits MUST be in
-    // the candidate set. Untracked migration files are unioned in separately —
-    // `git diff` cannot see them.
-    // --no-renames: a modified-and-renamed migration would otherwise be
-    // classified R and slip past the AM filter — Flyway would run it as a new
-    // version, unscanned. With renames off it appears as a plain A.
-    const changed = git(root, [
-      'diff',
-      '--name-only',
-      '--no-renames',
-      '--diff-filter=AM',
-      liveCommit,
-      '--',
-      MIGRATION_DIR,
-    ]).split('\n');
-    // No --exclude-standard: even a GITIGNORED migration gets baked into the
-    // image by the Docker build, so it must be scanned. The isMigrationFile
-    // filter keeps editor droppings out of the candidate set.
-    const untracked = git(root, [
-      'ls-files',
-      '--others',
-      '--',
-      MIGRATION_DIR,
-    ]).split('\n');
-    const names = [...new Set([...changed, ...untracked])]
-      .filter((name) => isMigrationFile(name))
-      .sort();
-    return {
-      files: names,
-      basis: `migrations changed since live backend ${shortSha} (working tree + untracked included)`,
-      reliable: true,
-    };
+    const commit = tryResolveCommit(root, shortSha);
+    if (!commit) {
+      return {
+        files: [],
+        basis: `live backend digest sha ${shortSha} is not a commit in this checkout`,
+        reliable: false,
+      };
+    }
+    return diffSinceLive(root, commit, `live backend ${shortSha}`);
   } catch (e) {
     return {
       files: [],
@@ -276,6 +275,50 @@ async function migrationFilesChangedSinceLive(
       reliable: false,
     };
   }
+}
+
+/** Resolve a (short or full) sha to a commit in `root`, or null if it is not a
+ *  real commit here. This is the safety gate: a recovered sha is trusted as a
+ *  diff base only after this succeeds. */
+function tryResolveCommit(root: string, sha: string): string | null {
+  try {
+    return git(root, ['rev-parse', '--verify', `${sha}^{commit}`]);
+  } catch {
+    return null;
+  }
+}
+
+/** The candidate set of migrations the build would bake that `liveCommit` does
+ *  not have: working-tree changes since liveCommit PLUS untracked files. */
+function diffSinceLive(root: string, liveCommit: string, shaLabel: string): CandidateSelection {
+  // Diff the WORKING TREE against the live commit (no `..HEAD`): the Docker
+  // build bakes the working tree, so uncommitted migration edits MUST be in
+  // the candidate set. Untracked migration files are unioned in separately —
+  // `git diff` cannot see them.
+  // --no-renames: a modified-and-renamed migration would otherwise be
+  // classified R and slip past the AM filter — Flyway would run it as a new
+  // version, unscanned. With renames off it appears as a plain A.
+  const changed = git(root, [
+    'diff',
+    '--name-only',
+    '--no-renames',
+    '--diff-filter=AM',
+    liveCommit,
+    '--',
+    MIGRATION_DIR,
+  ]).split('\n');
+  // No --exclude-standard: even a GITIGNORED migration gets baked into the
+  // image by the Docker build, so it must be scanned. The isMigrationFile
+  // filter keeps editor droppings out of the candidate set.
+  const untracked = git(root, ['ls-files', '--others', '--', MIGRATION_DIR]).split('\n');
+  const names = [...new Set([...changed, ...untracked])]
+    .filter((name) => isMigrationFile(name))
+    .sort();
+  return {
+    files: names,
+    basis: `migrations changed since ${shaLabel} (working tree + untracked included)`,
+    reliable: true,
+  };
 }
 
 /**
@@ -390,15 +433,34 @@ function compact(statement: string): string {
   return value.length <= 160 ? value : `${value.slice(0, 157)}...`;
 }
 
-function formatContractWarning(result: MigrationSafetyResult): string {
-  const findings = result.findings
+/**
+ * Render the operator-facing contract-migration warning. Findings are capped
+ * at MAX_SHOWN_FINDINGS with a `… and N more` line so the fail-safe scan-all
+ * path (which can surface a large historical backlog) stays readable. The cap
+ * is unconditional — it also fires on a scoped scan with >12 findings — so the
+ * suffix does not assert the scan basis (the `Basis:` line already states it).
+ * Exported for tests; the gate decision and the returned findings[] are
+ * unaffected — the full uncapped set is available by re-running with
+ * `--dry-run` (commands/dry-run.ts lists every finding).
+ */
+export function formatContractWarning(result: MigrationSafetyResult): string {
+  const shown = result.findings.slice(0, MAX_SHOWN_FINDINGS);
+  const hidden = result.findings.length - shown.length;
+  const findings = shown
     .map((finding) => `x ${finding.file}\n  ${finding.rule}: ${finding.snippet}`)
     .join('\n');
+  // The `Basis:` line above already states WHY this many files were scanned
+  // (scoped-since-live vs. scan-all fallback); the suffix only reports how many
+  // findings were withheld from the display, without re-asserting the basis
+  // (the cap is unconditional, so a scoped scan with >12 findings can hit it).
+  // Point at `--dry-run`, which lists EVERY finding uncapped (commands/dry-run
+  // .ts) — deploy/migrate do not honor `--json`, so it is not a real out here.
+  const more = hidden > 0 ? `\n… and ${hidden} more (run with --dry-run to list all)` : '';
   return [
     'This violates UnitSync\'s additive-only production migration policy.',
     `Basis: ${result.basis}.`,
     '',
-    findings,
+    findings + more,
     '',
     'Forward-only deploy means the DB is NOT rolled back if ECS rolls back the app.',
     'The previous backend must keep working against this schema.',
