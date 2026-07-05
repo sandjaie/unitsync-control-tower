@@ -42,7 +42,7 @@ import { deployDryRun, rollbackDryRun, pruneDryRun, buildDryRun } from './comman
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
 import { runDoctor } from './commands/doctor.js';
-import { rollbackBackend } from './commands/rollback.js';
+import { rollbackBackend, rollbackBackendInteractive } from './commands/rollback.js';
 import { pruneTaskDefinitions } from './commands/prune.js';
 import { confirmMigrationSafety } from './commands/migration-safety.js';
 import { parseArgs, type ParsedArgs } from './cli/args.js';
@@ -125,13 +125,16 @@ export async function runAction(
     case 'doctor':
       await runDoctor(clients, env, ctx.opts.json);
       break;
-    case 'rollback':
+    case 'rollback': {
       if (ctx.opts.dryRun) {
         await rollbackDryRun(clients, env);
         break;
       }
-      await rollbackBackend(clients, env, assumeYes);
+      const interactiveTty = !ctx.commandMode && !ctx.opts.ci && Boolean(process.stdout.isTTY);
+      if (interactiveTty) await rollbackBackendInteractive(clients, env);
+      else await rollbackBackend(clients, env, assumeYes);
       break;
+    }
     case 'prune':
       if (ctx.opts.dryRun) {
         await pruneDryRun(clients, env, pruneKeep);

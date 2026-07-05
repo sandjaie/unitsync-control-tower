@@ -2,7 +2,9 @@
  * File: src/commands/rollback.ts
  * Purpose: Manually roll the backend service back to its previous ACTIVE
  *   task-def revision (operator escape hatch — distinct from the automatic
- *   circuit-breaker + smoke-failure reverts in the deploy path).
+ *   circuit-breaker + smoke-failure reverts in the deploy path). Also offers
+ *   an interactive single-select picker over ANY ACTIVE revision (Phase 3),
+ *   not just the immediately-previous one.
  * Consumers: index.ts (interactive menu + `rollback` command).
  * Feature: UnitSync deploy control tower — manual rollback.
  */
@@ -15,9 +17,14 @@ import {
   previousBackendRevision,
   rollService,
   waitServiceStable,
+  activeBackendRevisions,
+  type RevisionRow,
 } from '../aws/ecs.js';
 import { shortArn } from '../ui/format.js';
 import { recordAudit } from '../audit.js';
+import { relativeAge } from '../ui/dashboard/snapshot-diff.js';
+import { runListPicker } from '../ui/list-picker/run.js';
+import type { PickerRow } from '../ui/list-picker/list-picker-state.js';
 
 /** Roll the service back one revision, with a confirm gate unless assumeYes. */
 export async function rollbackBackend(
@@ -44,13 +51,90 @@ export async function rollbackBackend(
     }
   }
 
+  await rollAndVerify(clients, env, live, prev);
+}
+
+/** Map ACTIVE backend revisions to picker rows: the live row is locked (you
+ *  cannot roll back to what is already live), the newest NON-live row is the
+ *  pre-selected default target, and each row shows LIVE / sha / age badges. */
+export function rollbackPickerRows(revs: RevisionRow[], nowMs: number): PickerRow[] {
+  const firstNonLive = revs.find((r) => !r.isLive)?.arn;
+  return revs.map((r) => ({
+    id: r.arn,
+    label: `rev ${r.revision}`,
+    badges: [
+      ...(r.isLive ? ['LIVE'] : []),
+      r.imageSha ?? '—',
+      r.registeredAt ? relativeAge(r.registeredAt, nowMs) : '—',
+    ],
+    selectable: !r.isLive,
+    selected: r.arn === firstNonLive,
+  }));
+}
+
+const FORWARD_ONLY_NOTE =
+  'DB is forward-only — the target must be schema-compatible with the ' +
+  'already-migrated DB. UCT does not roll back the DB.';
+
+/** Interactive rollback: pick ANY ACTIVE backend revision from a navigable
+ *  list, then run the SAME confirm + roll + verify + audit as rollbackBackend. */
+export async function rollbackBackendInteractive(
+  clients: AwsClients,
+  env: EnvConfig,
+): Promise<void> {
+  const revs = await activeBackendRevisions(clients, env);
+  if (!revs.some((r) => !r.isLive)) {
+    p.log.error('No previous ACTIVE revision to roll back to.');
+    process.exitCode = 1;
+    return;
+  }
+  const picked = await runListPicker({
+    title: `Rollback → ${env.label} backend`,
+    rows: rollbackPickerRows(revs, Date.now()),
+    mode: 'single',
+    note: FORWARD_ONLY_NOTE,
+  });
+  const target = picked.confirmed ? picked.ids[0] : undefined;
+  if (!target) {
+    p.cancel('Rollback cancelled.');
+    return;
+  }
+  const live = revs.find((r) => r.isLive)?.arn ?? (await liveTaskDef(clients, env));
+  await rollToTarget(clients, env, live, target);
+}
+
+/** Confirm (unless already gated by the picker), then roll + verify + audit. */
+async function rollToTarget(
+  clients: AwsClients,
+  env: EnvConfig,
+  live: string,
+  target: string,
+): Promise<void> {
+  const go = await p.confirm({
+    message: `Roll ${env.label} backend from ${shortArn(live)} → ${shortArn(target)}?`,
+    initialValue: false,
+  });
+  if (p.isCancel(go) || !go) {
+    p.cancel('Rollback cancelled.');
+    return;
+  }
+  await rollAndVerify(clients, env, live, target);
+}
+
+/** The shared roll + wait + verify + audit (identical for both entry points). */
+async function rollAndVerify(
+  clients: AwsClients,
+  env: EnvConfig,
+  live: string,
+  target: string,
+): Promise<void> {
   const s = p.spinner();
-  s.start(`Rolling back to ${shortArn(prev)}`);
+  s.start(`Rolling back to ${shortArn(target)}`);
   let verified: boolean;
   try {
-    await rollService(clients, env, prev);
+    await rollService(clients, env, target);
     await waitServiceStable(clients, env);
-    verified = (await liveTaskDef(clients, env)) === prev;
+    verified = (await liveTaskDef(clients, env)) === target;
   } catch {
     verified = false;
   }
@@ -59,14 +143,14 @@ export async function rollbackBackend(
     action: 'rollback',
     ok: verified,
     preDeployLive: live,
-    rolledBackTo: prev,
+    rolledBackTo: target,
     detail: verified ? 'revert verified' : 'revert did NOT verify',
   });
   if (verified) {
-    s.stop(`Rolled back to ${shortArn(prev)} ✔`);
+    s.stop(`Rolled back to ${shortArn(target)} ✔`);
   } else {
     // Don't print a green checkmark we couldn't verify (M5).
-    s.stop(`Rollback to ${shortArn(prev)} did NOT verify — check the service state now.`, 1);
+    s.stop(`Rollback to ${shortArn(target)} did NOT verify — check the service state now.`, 1);
     process.exitCode = 1;
   }
 }

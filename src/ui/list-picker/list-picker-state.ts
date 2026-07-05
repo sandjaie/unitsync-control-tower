@@ -5,7 +5,8 @@
  *   and this can be unit-tested without Ink or a TTY (UCT-12). Consumed by the
  *   render layer and commands (rollback, prune) in Phase 3. Enter/Esc are NOT
  *   events here — they terminate the picker and are handled in run.ts.
- * Consumers: ui/list-picker/ListPicker.tsx, ui/list-picker/run.ts, tests.
+ * Consumers: ui/list-picker/ListPicker.tsx, ui/list-picker/run.ts,
+ *   commands/rollback.ts, tests.
  * Feature: UnitSync deploy control tower — Phase 3 list navigation.
  */
 
