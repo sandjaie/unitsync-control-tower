@@ -6,7 +6,7 @@
  *   S3 sync (immutable assets, no-cache index.html, stale delete) → CloudFront
  *   /index.html invalidation. Structured result per app; throws only on
  *   unexpected AWS errors. Reported through the shared DeployReporter.
- * Consumers: index.ts (interactive deploy), tests.
+ * Consumers: index.ts (interactive deploy), audit.ts (FrontendDeployResult type), tests.
  * Feature: UnitSync deploy control tower — frontend deploy orchestration.
  */
 import type { AwsClients } from '../aws/clients.js';
@@ -47,6 +47,10 @@ export async function deployFrontends(
 ): Promise<FrontendDeployResult[]> {
   const reporter = deps.reporter ?? silentReporter();
   const results: FrontendDeployResult[] = [];
+  // Per-run nonce, shared across every app in this run so `n` disambiguates
+  // apps while two separate runs of the same ref never collide (see
+  // callerReference). Computed in the orchestrator to keep callerReference pure.
+  const runNonce = Date.now().toString(36);
 
   for (const [i, key] of input.apps.entries()) {
     // ── gate ──
@@ -100,7 +104,7 @@ export async function deployFrontends(
     // ── invalidate ──
     try {
       reporter.stageStart('invalidate', `Invalidating ${app.distributionId} /index.html`);
-      const ref = callerReference(sourceRefSha(input.sourceRef), i);
+      const ref = callerReference(sourceRefSha(input.sourceRef), i, runNonce);
       const invalidationId = await invalidateIndex(clients, app.distributionId, ref);
       reporter.stageDone('invalidate', `invalidation ${invalidationId}`);
       results.push({

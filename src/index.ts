@@ -38,7 +38,7 @@ import {
   type SourceRef,
   type SourceRefRequest,
 } from './build/source-ref.js';
-import { configureAudit, recordAudit, buildDeployAuditRecord } from './audit.js';
+import { configureAudit, recordAudit, buildDeployAuditRecord, buildFrontendDeployAuditRecord } from './audit.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun, buildDryRun } from './commands/dry-run.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
@@ -198,6 +198,11 @@ export async function runAction(
         p.cancel('Deploy cancelled.');
         break;
       }
+      // Frontends must NOT publish against a backend/schema that failed to roll
+      // out (or is still rolling out on ECS after a detached run). When a
+      // backend/migrate was ticked, capture whether it succeeded here; a
+      // frontends-only run has no backend to gate on.
+      let backendOk = true;
       // Backend/migrate rollout — skipped entirely for a frontends-only run
       // (those never build/roll ECS, they route through deployFrontends below).
       if (plan.deployBackend || plan.runMigrate) {
@@ -274,21 +279,30 @@ export async function runAction(
           // The audit record is written inside runDeploy; keep the promise
           // alive so it lands, and swallow its rejection (already recorded).
           void outcome.deploy.catch(() => {});
+          // Detached: the backend may still be rolling out on ECS — NOT safe to
+          // publish frontends against it yet.
+          backendOk = false;
         } else {
+          backendOk = outcome.result.ok;
           renderDeployResult(outcome.result, plan.deployBackend);
         }
       } else {
         const reporter = clackReporter();
         const result = await runDeploy(reporter);
+        backendOk = result.ok;
         renderDeployResult(result, plan.deployBackend);
       }
       }
 
-      // Frontends run whether or not a backend/migrate was also ticked; they
-      // share the one resolved sourceRef. The Ink deploy view (if any) is
-      // scoped to runDeploy above and has unmounted by now, so frontends
+      // Frontends share the one resolved sourceRef. The Ink deploy view (if any)
+      // is scoped to runDeploy above and has unmounted by now, so frontends
       // always report through the plain clack reporter — never the Ink panel.
-      if (plan.frontends.length > 0) {
+      // Gate: a frontends-only run is always safe; when a backend/migrate was
+      // also ticked, only publish the UI after that rollout actually completed
+      // (not failed, not detached) so we never ship UI against a backend/schema
+      // that wasn't rolled out or is still in flight on ECS.
+      const frontendsSafeToRun = (!plan.deployBackend && !plan.runMigrate) || backendOk;
+      if (plan.frontends.length > 0 && frontendsSafeToRun) {
         const feResults = await deployFrontends(
           clients,
           env,
@@ -296,6 +310,19 @@ export async function runAction(
           { reporter: clackReporter() },
         );
         renderFrontendResults(feResults);
+        // UCT-5: the S3/CloudFront mutations must be audited too.
+        recordAudit(
+          buildFrontendDeployAuditRecord({
+            envKey: env.key,
+            results: feResults,
+            sourceRefLabel: sourceRefLabel(sourceRef),
+          }),
+        );
+      } else if (plan.frontends.length > 0) {
+        p.log.warn(
+          'Skipping frontend deploy — backend deploy did not complete successfully (or was detached). Re-run frontends after the backend succeeds.',
+        );
+        if (process.exitCode === undefined) process.exitCode = 1;
       }
       break;
     }

@@ -3,8 +3,12 @@ import { describe, it } from 'node:test';
 import { callerReference, assertDistribution, invalidateIndex } from '../src/aws/cloudfront.js';
 
 describe('callerReference', () => {
-  it('is stable for the same inputs', () => {
-    assert.equal(callerReference('c9df61cabc', 0), 'uct-c9df61c-0');
+  it('embeds the short sha, index, and nonce', () => {
+    assert.equal(callerReference('c9df61cabc', 0, 'z9'), 'uct-c9df61c-0-z9');
+  });
+
+  it('differs for two runs (different nonce) so CloudFront never returns a stale idempotent retry', () => {
+    assert.notEqual(callerReference('c9df61cabc', 0, 'aaa'), callerReference('c9df61cabc', 0, 'bbb'));
   });
 });
 

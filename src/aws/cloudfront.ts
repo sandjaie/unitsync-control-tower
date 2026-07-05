@@ -10,9 +10,13 @@
 import { CreateInvalidationCommand, GetDistributionCommand } from '@aws-sdk/client-cloudfront';
 import type { AwsClients } from './clients.js';
 
-/** Unique-per-run caller reference; short SHA + a monotonic index within the run. */
-export function callerReference(sha: string, n: number): string {
-  return `uct-${sha.slice(0, 7)}-${n}`;
+/** Unique-per-run caller reference; short SHA + a monotonic index within the run
+ * + a per-run nonce. The nonce is injected (kept pure/deterministic here) so a
+ * genuine re-deploy of the same ref never collides with a prior CallerReference —
+ * CloudFront treats a repeated CallerReference as an idempotent retry and returns
+ * the OLD invalidation, which would leave edges serving stale /index.html. */
+export function callerReference(sha: string, n: number, nonce: string): string {
+  return `uct-${sha.slice(0, 7)}-${n}-${nonce}`;
 }
 
 /** Preflight: confirm the distribution exists and the role can read it. */

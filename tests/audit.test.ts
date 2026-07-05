@@ -8,10 +8,12 @@ import {
   configureAudit,
   auditLogPath,
   buildDeployAuditRecord,
+  buildFrontendDeployAuditRecord,
   type AuditInput,
   type AuditRecord,
 } from '../src/audit.js';
 import type { DeployResult } from '../src/commands/deploy.js';
+import type { FrontendDeployResult } from '../src/commands/deploy-frontend.js';
 
 let dir: string;
 
@@ -156,5 +158,45 @@ describe('buildDeployAuditRecord', () => {
       ok: true,
       images: ['reg/migrate@sha256:def'],
     });
+  });
+});
+
+describe('buildFrontendDeployAuditRecord', () => {
+  it('summarizes an all-ok run with action:deploy, ok:true, and per-app detail', () => {
+    const results: FrontendDeployResult[] = [
+      {
+        key: 'cac',
+        ok: true,
+        bucket: 'uct-cac-staging',
+        distributionId: 'E1QGCHT7WN13S0',
+        uploaded: 12,
+        deleted: 3,
+        invalidationId: 'I2J3K4L5',
+      },
+    ];
+    const record = buildFrontendDeployAuditRecord({
+      envKey: 'staging',
+      results,
+      sourceRefLabel: 'develop (tip)',
+    });
+    assert.equal(record.env, 'staging');
+    assert.equal(record.action, 'deploy');
+    assert.equal(record.ok, true);
+    assert.equal(record.sourceRefLabel, 'develop (tip)');
+    assert.match(
+      record.detail ?? '',
+      /cac:ok bucket=uct-cac-staging dist=E1QGCHT7WN13S0 inv=I2J3K4L5/,
+    );
+  });
+
+  it('reports ok:false and the failed stage when any app failed', () => {
+    const results: FrontendDeployResult[] = [
+      { key: 'cac', ok: true, bucket: 'b1', distributionId: 'd1', invalidationId: 'i1' },
+      { key: 'docs', ok: false, failedStage: 'sync', bucket: 'b2', reason: 'AccessDenied' },
+    ];
+    const record = buildFrontendDeployAuditRecord({ envKey: 'staging', results });
+    assert.equal(record.ok, false);
+    assert.equal(record.action, 'deploy');
+    assert.match(record.detail ?? '', /docs:sync bucket=b2 dist=- inv=-/);
   });
 });
