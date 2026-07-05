@@ -40,16 +40,45 @@ const POLL_MS = 7000;
 const FLASH_MS = 1500;
 const MAX_EVENTS = 8;
 
+// The control tower's identity: emerald accent (matches theme.ts's ▚▚▚
+// banner), amber while deploying, red when something is actually wrong.
+const ACCENT = 'green';
+const DEPLOYING = 'yellow';
+const ALARM = 'red';
+
 type ExitReason = 'menu' | 'quit';
 
-/** Flash background per kind; changed fields briefly invert for the eye. */
+/** Overall panel health drives the border color — an at-a-glance beacon:
+ * red if anything is unhealthy, amber during a rollout, else emerald. */
+function panelTone(snap: StatusSnapshot): string {
+  const unhealthy =
+    !rdsAvailable(snap.rds.status) ||
+    !snap.health.results.every((r) => r.ok) ||
+    snap.tasks.some((t) => !taskHealthy(t.health)) ||
+    snap.service.rollout === 'FAILED';
+  if (unhealthy) return ALARM;
+  return isRolloutActive(snap) ? DEPLOYING : ACCENT;
+}
+
+/** Flash background per kind; a changed field briefly inverts to catch the eye. */
 function Flash({ id, flashes, children }: { id: string; flashes: ChangedFields; children: React.ReactNode }) {
   const kind = flashes.get(id);
   if (!kind) return <Text>{children}</Text>;
   const bg = kind === 'good' ? 'green' : kind === 'bad' ? 'red' : 'blue';
   return (
     <Text backgroundColor={bg} color="black">
-      {children}
+      {' '}
+      {children}{' '}
+    </Text>
+  );
+}
+
+/** A dim uppercase section heading — the spatial grouping (SERVICE / TASKS
+ * / HEALTH / EVENTS) that gives the panel hierarchy. */
+function Section({ title, tone = 'gray' }: { title: string; tone?: string }) {
+  return (
+    <Text color={tone} bold>
+      {title}
     </Text>
   );
 }
@@ -168,28 +197,44 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
   const agoS = Math.max(0, Math.round((now - lastFetch.current) / 1000));
   const nextS = Math.max(0, Math.ceil((lastFetch.current + POLL_MS - now) / 1000));
   const deploying = isRolloutActive(snap);
+  const tone = panelTone(snap);
   // Predicates/words shared with showStatus via ui/format.ts (no drift).
   const countGlyph = countsConverged(svc) ? '✓' : '◐';
+  const stateGlyph = (ok: boolean) => (ok ? '✓' : '◐');
 
   return (
-    <Box flexDirection="column" paddingX={1} paddingY={1}>
-      <Box justifyContent="space-between">
+    <Box
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={tone}
+      paddingX={2}
+      paddingY={1}
+    >
+      {/* Title bar: the ▚▚▚ mark + env, deploy pill, and the live clock right-aligned. */}
+      <Box justifyContent="space-between" marginBottom={1}>
         <Text>
-          <Text bold color="cyan">
+          <Text color={tone} bold>
+            ▚▚▚{' '}
+          </Text>
+          <Text bold color="white">
             {env.label} backend
           </Text>
-          {deploying && <Text color="yellow"> ● deploying</Text>}
+          {deploying && <Text color={DEPLOYING}> ● deploying</Text>}
         </Text>
         <Text dimColor>
           updated {agoS}s ago · next in {nextS}s
         </Text>
       </Box>
-      {pollError && <Text color="yellow">⚠ poll failed — showing last data, retrying: {pollError}</Text>}
-      <Box height={1} />
+      {pollError && (
+        <Box marginBottom={1}>
+          <Text color={DEPLOYING}>⚠ poll failed — showing last data, retrying: {pollError}</Text>
+        </Box>
+      )}
 
+      {/* ROLLOUT — the stage tracker, framed, only while a rollout is live. */}
       {(deploying || tracker.roll !== 'pending') && (
         <Box flexDirection="column" marginBottom={1}>
-          <Text dimColor>rollout stages</Text>
+          <Section title="ROLLOUT" tone={DEPLOYING} />
           <Box>
             <Stage name="register" phase={tracker.register} />
             <Stage name="roll" phase={tracker.roll} />
@@ -200,72 +245,132 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
         </Box>
       )}
 
-      <Box flexDirection="column">
+      {/* SERVICE */}
+      <Box flexDirection="column" marginBottom={1}>
+        <Section title="SERVICE" />
         <Text>
-          <Text color="blueBright">service</Text>{'   '}
-          <Flash id="service.status" flashes={flashes}>{svc.status}</Flash>{'   '}
+          {'  '}
+          <Flash id="service.status" flashes={flashes}>
+            <Text color={svc.status === 'ACTIVE' ? ACCENT : ALARM} bold>
+              {svc.status}
+            </Text>
+          </Flash>
+          {'   '}
+          <Text color={countsConverged(svc) ? ACCENT : DEPLOYING}>{countGlyph}</Text>{' '}
           <Flash id="service.counts" flashes={flashes}>
-            {countGlyph} {svc.running}/{svc.desired} running
-          </Flash>{'   '}
-          <Text color="blueBright">rollout</Text>{' '}
-          <Flash id="service.rollout" flashes={flashes}>{svc.rollout}</Flash>
+            <Text bold>
+              {svc.running}/{svc.desired}
+            </Text>{' '}
+            <Text dimColor>running</Text>
+          </Flash>
+          {'   '}
+          <Text dimColor>rollout</Text>{' '}
+          <Flash id="service.rollout" flashes={flashes}>
+            <Text bold>{svc.rollout}</Text>
+          </Flash>
+          {'   '}
+          <Text dimColor>breaker</Text>{' '}
+          <Flash id="breaker" flashes={flashes}>
+            <Text color={svc.circuitBreakerEnabled ? ACCENT : DEPLOYING}>
+              {breakerLabel(svc.circuitBreakerEnabled)}
+            </Text>
+          </Flash>
         </Text>
         <Text>
-          <Text color="blueBright">taskDef</Text>{'   '}
-          <Flash id="service.taskDef" flashes={flashes}>{shortArn(svc.taskDef)}</Flash>
+          {'  '}
+          <Text dimColor>taskDef </Text>
+          <Flash id="service.taskDef" flashes={flashes}>
+            {shortArn(svc.taskDef)}
+          </Flash>
         </Text>
         {snap.image && (
           <Text>
-            <Text color="blueBright">image</Text>{'     '}
+            {'  '}
+            <Text dimColor>image   </Text>
             <Flash id="image" flashes={flashes}>
-              {snap.image.tag} (sha {snap.image.sha})
+              {snap.image.tag} <Text dimColor>(sha {snap.image.sha})</Text>
             </Flash>
           </Text>
         )}
-        <Text>
-          <Text color="blueBright">breaker</Text>{'   '}
-          <Flash id="breaker" flashes={flashes}>
-            {breakerLabel(svc.circuitBreakerEnabled)}
-          </Flash>
-        </Text>
-        <Text>
-          <Text color="blueBright">rds</Text>{'       '}
-          <Flash id="rds" flashes={flashes}>
-            {rdsAvailable(snap.rds.status) ? '✓' : '◐'} {snap.rds.status}
-          </Flash>
-        </Text>
+      </Box>
+
+      {/* TASKS */}
+      <Box flexDirection="column" marginBottom={1}>
+        <Section title="TASKS" />
+        {snap.tasks.length === 0 && (
+          <Text>
+            {'  '}
+            <Text dimColor>no running tasks</Text>
+          </Text>
+        )}
         {snap.tasks.map((task) => (
           <Text key={task.taskArn}>
-            <Text color="blueBright">task</Text>{'      '}
+            {'  '}
+            <Text color={taskHealthy(task.health) ? ACCENT : DEPLOYING}>
+              {taskHealthy(task.health) ? '●' : '◐'}
+            </Text>{' '}
             <Flash id={`task:${task.taskArn}`} flashes={flashes}>
-              {taskHealthy(task.health) ? '✓' : '◐'} {task.lastStatus}/{task.health} {task.startedAt ?? ''}
+              <Text>{task.lastStatus}</Text> <Text dimColor>/</Text>{' '}
+              <Text color={taskHealthy(task.health) ? ACCENT : DEPLOYING}>{task.health}</Text>
             </Flash>
-          </Text>
-        ))}
-        {snap.health.results.map((result) => (
-          <Text key={result.path}>
-            <Text color="blueBright">http</Text>{'      '}
-            <Flash id={`http:${result.path}`} flashes={flashes}>
-              /{result.path} {httpStatusText(result)}
-            </Flash>
+            {task.startedAt && <Text dimColor>   up {relativeAge(task.startedAt, now)}</Text>}
           </Text>
         ))}
       </Box>
 
+      {/* HEALTH */}
+      <Box flexDirection="column">
+        <Section title="HEALTH" />
+        <Text>
+          {'  '}
+          <Text dimColor>rds </Text>
+          <Flash id="rds" flashes={flashes}>
+            <Text color={rdsAvailable(snap.rds.status) ? ACCENT : ALARM}>
+              {stateGlyph(rdsAvailable(snap.rds.status))} {snap.rds.status}
+            </Text>
+          </Flash>
+          {snap.health.results.map((result) => (
+            <React.Fragment key={result.path}>
+              {'    '}
+              <Text dimColor>/{result.path} </Text>
+              <Flash id={`http:${result.path}`} flashes={flashes}>
+                <Text color={result.ok ? ACCENT : ALARM}>{httpStatusText(result)}</Text>
+              </Flash>
+            </React.Fragment>
+          ))}
+        </Text>
+      </Box>
+
+      {/* EVENTS — the live narrative, only once there is something to narrate. */}
       {events.length > 0 && (
         <Box flexDirection="column" marginTop={1}>
-          <Text dimColor>{'┄'.repeat(56)}</Text>
+          <Section title="EVENTS" />
           {events.map((event, i) => (
-            <EventLine key={`${event.at}-${i}`} event={event} />
+            <Box key={`${event.at}-${i}`}>
+              <Text> </Text>
+              <EventLine event={event} />
+            </Box>
           ))}
         </Box>
       )}
 
       <Box marginTop={1}>
-        <Text dimColor>Esc/q back to menu · Ctrl+C exit</Text>
+        <Text dimColor>Esc/q menu · Ctrl+C exit</Text>
       </Box>
     </Box>
   );
+}
+
+/** Compact relative age ("3d 4h", "12m", "45s") for a task's ISO start time. */
+function relativeAge(isoStart: string, nowMs: number): string {
+  const s = Math.max(0, Math.floor((nowMs - new Date(isoStart).getTime()) / 1000));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m`;
+  return `${s}s`;
 }
 
 /** Mount the dashboard; resolve when the operator returns to the menu.
