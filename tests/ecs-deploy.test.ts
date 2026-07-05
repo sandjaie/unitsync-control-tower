@@ -8,6 +8,8 @@ import {
   registerRevisionWithImage,
   pruneDeployTaskDefinitions,
   assertNoRolloutInFlight,
+  activeBackendRevisions,
+  deregisterTaskDefinitions,
 } from '../src/aws/ecs.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
@@ -426,5 +428,96 @@ describe('rolloutSettledOn', () => {
   it('is false when settled on a DIFFERENT revision', async () => {
     const { clients } = fakeClients({ DescribeServicesCommand: settled(OLD) });
     assert.equal(await rolloutSettledOn(clients, env, NEW), false);
+  });
+});
+
+describe('activeBackendRevisions (rollback picker data)', () => {
+  const env = testEnv();
+  const fam = env.ecs.backendTaskFamily;
+  const arn = (rev: number) => `arn:aws:ecs:x:1:task-definition/${fam}:${rev}`;
+
+  function handlers(liveRev: number) {
+    return {
+      // newest-first ACTIVE list
+      ListTaskDefinitionsCommand: { taskDefinitionArns: [arn(43), arn(42), arn(41)] },
+      // liveTaskDef reads the service's current task-def
+      DescribeServicesCommand: {
+        services: [{ taskDefinition: arn(liveRev), deployments: [{ status: 'PRIMARY', taskDefinition: arn(liveRev) }] }],
+      },
+      // per-revision DescribeTaskDefinition — return image + registeredAt keyed off the requested arn
+      DescribeTaskDefinitionCommand: (input: { taskDefinition: string }) => {
+        const rev = Number(input.taskDefinition.split(':').pop());
+        return {
+          taskDefinition: {
+            registeredAt: new Date(1_700_000_000_000 + rev * 1000),
+            containerDefinitions: [
+              { name: env.ecs.backendContainer, image: `repo:develop-abc123${rev}-20260101000000-1-aabb` },
+            ],
+          },
+        };
+      },
+    };
+  }
+
+  it('lists revisions newest-first, flags the live one, extracts sha + registeredAt', async () => {
+    const { clients } = fakeClients(handlers(42));
+    const rows = await activeBackendRevisions(clients, env);
+    assert.deepEqual(rows.map((r) => r.revision), [43, 42, 41]);
+    assert.deepEqual(rows.map((r) => r.isLive), [false, true, false]);
+    assert.equal(rows[0]?.imageSha, 'abc12343'); // deployTagSha of the tag (rev 43 -> sha "abc12343")
+    assert.equal(typeof rows[0]?.registeredAt, 'string');
+  });
+
+  it('degrades a row whose DescribeTaskDefinition fails (sha/age null) rather than aborting', async () => {
+    const { clients } = fakeClients({
+      ListTaskDefinitionsCommand: { taskDefinitionArns: [arn(43), arn(42)] },
+      DescribeServicesCommand: { services: [{ taskDefinition: arn(42), deployments: [{ status: 'PRIMARY', taskDefinition: arn(42) }] }] },
+      DescribeTaskDefinitionCommand: () => { throw new Error('describe boom'); },
+    });
+    const rows = await activeBackendRevisions(clients, env);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0]?.imageSha, null);
+    assert.equal(rows[0]?.registeredAt, null);
+    assert.equal(rows[1]?.isLive, true); // liveTaskDef still worked
+  });
+});
+
+describe('deregisterTaskDefinitions (explicit-ARN prune from the picker)', () => {
+  const env = testEnv();
+  const bfam = env.ecs.backendTaskFamily;
+  const ffam = env.ecs.flywayTaskFamily;
+  const barn = (rev: number) => `arn:aws:ecs:x:1:task-definition/${bfam}:${rev}`;
+  const farn = (rev: number) => `arn:aws:ecs:x:1:task-definition/${ffam}:${rev}`;
+
+  it('deregisters exactly the given ARNs, grouped per family', async () => {
+    const deregistered: string[] = [];
+    const { clients } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: barn(43), deployments: [{ status: 'PRIMARY', taskDefinition: barn(43) }] }] },
+      DeregisterTaskDefinitionCommand: (input: { taskDefinition: string }) => {
+        deregistered.push(input.taskDefinition);
+        return {};
+      },
+    });
+    const results = await deregisterTaskDefinitions(clients, env, [barn(40), barn(41), farn(9)]);
+    assert.deepEqual(deregistered.sort(), [barn(40), barn(41), farn(9)].sort());
+    const backend = results.find((r) => r.family === bfam);
+    const flyway = results.find((r) => r.family === ffam);
+    assert.deepEqual(backend?.deregistered.sort(), [barn(40), barn(41)].sort());
+    assert.deepEqual(flyway?.deregistered, [farn(9)]);
+  });
+
+  it('never deregisters the live revision, even if passed', async () => {
+    const deregistered: string[] = [];
+    const { clients } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: barn(43), deployments: [{ status: 'PRIMARY', taskDefinition: barn(43) }] }] },
+      DeregisterTaskDefinitionCommand: (input: { taskDefinition: string }) => {
+        deregistered.push(input.taskDefinition);
+        return {};
+      },
+    });
+    const results = await deregisterTaskDefinitions(clients, env, [barn(43), barn(40)]); // barn(43) is live
+    assert.deepEqual(deregistered, [barn(40)]); // live NOT deregistered
+    const backend = results.find((r) => r.family === bfam);
+    assert.deepEqual(backend?.deregistered, [barn(40)]);
   });
 });

@@ -6,7 +6,7 @@
  *   image = exec format error at task start), and the GIT_SHA build-arg.
  *   Captures the pushed immutable digest from buildx metadata for deploy.
  * Consumers: commands/build.ts, commands/migration-safety.ts,
- *   commands/dry-run.ts, commands/status.ts, index.ts.
+ *   commands/dry-run.ts, commands/status.ts, index.ts, aws/ecs.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 
@@ -163,6 +163,37 @@ export function deployTag(ref: TaggableRef, gitSha: string): string {
 /** The (short) git sha encoded in a deploy tag, or null if not a deploy tag. */
 export function deployTagSha(tag: string): string | null {
   return tag.match(DEPLOY_TAG)?.[1] ?? null;
+}
+
+/**
+ * Recover the 7–40-char git sha from a tag the tool may have pushed, covering
+ * BOTH the current unique-suffix scheme (via deployTagSha) AND the bare,
+ * unambiguous `develop-<sha>` / `local-<sha>` forms an older scheme produced
+ * (e.g. a live image tagged `develop-45d504b`). Ambiguous slugged bare forms
+ * (`release-<slug>-<sha>`, `ref-<slug>-<sha>`) are NOT parsed here — the
+ * slug/sha boundary is undecidable, and a wrong base is worse than scan-all —
+ * so they return null and the caller falls back to scanning every migration.
+ * Returns null when no sha can be recovered UNAMBIGUOUSLY.
+ */
+export function shaFromDeployTag(tag: string): string | null {
+  const full = deployTagSha(tag);
+  if (full) return full;
+  return tag.match(/^(?:develop|local)-([0-9a-f]{7,40})$/)?.[1] ?? null;
+}
+
+/**
+ * Recover a deploy-tag sha directly from a full image ref
+ * (`registry[:port]/repo:tag`). The tag is the substring after the LAST colon
+ * only when that colon comes after the final `/` — this skips a `registry:port`
+ * colon, which precedes the repo path. A digest ref (`…@sha256:…`) has no
+ * deploy tag, so it yields null. Returns null when no sha is recoverable.
+ */
+export function shaFromImageRefTag(imageRef: string): string | null {
+  const lastSlash = imageRef.lastIndexOf('/');
+  const lastColon = imageRef.lastIndexOf(':');
+  if (lastColon <= lastSlash) return null; // no tag after the repo path (or registry:port only)
+  const tag = imageRef.slice(lastColon + 1);
+  return shaFromDeployTag(tag);
 }
 
 /**

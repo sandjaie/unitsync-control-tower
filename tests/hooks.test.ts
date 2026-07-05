@@ -92,7 +92,7 @@ describe('scan-secrets hook', () => {
 });
 
 describe('check-header-consumers hook', () => {
-  function fixtureRepo(consumersLine: string): string {
+  function fixtureRepo(consumersLine: string, withTsxImporter = false): string {
     const root = mkdtempSync(join(tmpdir(), 'uct-hdr-'));
     mkdirSync(join(root, 'src'), { recursive: true });
     writeFileSync(
@@ -103,6 +103,12 @@ describe('check-header-consumers hook', () => {
       join(root, 'src/b.ts'),
       `/**\n * File: src/b.ts\n * Purpose: fixture.\n * Consumers: (many)\n * Feature: fixture.\n */\nimport { a } from './a.js';\nexport const b = a;\n`,
     );
+    if (withTsxImporter) {
+      writeFileSync(
+        join(root, 'src/c.tsx'),
+        `/**\n * File: src/c.tsx\n * Purpose: fixture.\n * Consumers: (many)\n * Feature: fixture.\n */\nimport { a } from './a.js';\nexport const c = a;\n`,
+      );
+    }
     return root;
   }
 
@@ -136,6 +142,21 @@ describe('check-header-consumers hook', () => {
       assert.equal(runChecker(root), 0);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('sees .tsx importers (a real .tsx importer must be named, and naming it passes)', () => {
+    const missing = fixtureRepo('b.ts.', true); // c.tsx imports a.ts but is not named
+    try {
+      assert.equal(runChecker(missing), 1);
+    } finally {
+      rmSync(missing, { recursive: true, force: true });
+    }
+    const truthful = fixtureRepo('b.ts, c.tsx.', true);
+    try {
+      assert.equal(runChecker(truthful), 0);
+    } finally {
+      rmSync(truthful, { recursive: true, force: true });
     }
   });
 });

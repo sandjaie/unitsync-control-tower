@@ -17,8 +17,47 @@ Run `uct` with no arguments. It walks you through:
 2. **Source ref** (build/deploy/migrate only) — which unitsync-core commit to
    build: current develop, a recent develop commit, a release tag, a branch,
    a typed-in tag/branch/sha, or your local `~/dev/unitsync` working copy as-is
-3. **Targets/plan** — which images to build, or what to deploy
+3. **Targets/plan** — which images to build, or what to deploy. The deploy
+   plan also lets you tick **CAC** and/or **Platform Admin** frontends; each
+   ticked app runs build → sync to its S3 bucket → CloudFront invalidation.
+   (docs-site is not provisioned yet — ticking it is a no-op/SKIP.)
 4. **Confirmation** — a live-environment write always asks before mutating
+
+**Status is a live view.** Selecting it opens a dashboard that refreshes
+every 7 seconds, flashes anything that changed, keeps a short event log of
+what happened (rollout transitions, tasks coming and going, health flips),
+and shows a register → roll → verify → smoke → prune stage tracker while a
+rollout is converging. Press **Esc** to come back to the menu.
+`uct status` / `uct status --json` from the command line are unchanged:
+one snapshot, then exit.
+
+**Deploy and migrate are also a live view.** Selecting **deploy** or
+**migrate** in the interactive menu opens a persistent panel showing every
+stage of the sequence (preflight → build → migrate gate → register → roll →
+verify → smoke → prune) with live per-stage state and a scrolling roll-log
+pane. Press **Esc** to return to the menu at any time — the deploy itself
+keeps running on ECS; it does not stop or roll back just because you left
+the panel. Use `uct status` or `uct logs` to keep watching it from outside.
+Command mode (`uct deploy`, `uct migrate`, `--ci`) is unchanged: the same
+clack spinner/log output as before, no Ink panel.
+
+**Rollback and prune are navigable lists.** Selecting **rollback** or
+**prune** in the interactive menu opens an arrow-key list:
+
+- **rollback** — a list of ACTIVE backend revisions (newest first, the live
+  one flagged and locked, each with its image sha and age). Move with `↑↓`,
+  press **Enter** on the revision you want to revert to, then confirm at the
+  usual `Roll … → …?` prompt. A footer note reminds you the DB is
+  forward-only — the revision you pick must be schema-compatible with the
+  already-migrated database. **Esc** backs out with no change.
+- **prune** — a multi-select list of stale revisions, all pre-checked for
+  deregistration. Press **Space** to *deselect* (rescue) any you want to
+  keep; kept and live revisions are shown locked for context. **Enter**
+  deregisters exactly the still-checked set (after a confirm); the live
+  revision is never deregistered. **Esc** backs out with no change.
+
+Scripted usage is unchanged: `uct rollback`/`uct prune` with `--ci` (or any
+non-TTY / `--dry-run`) keep today's exact behavior — no list, no picker.
 
 ## Choosing a source ref
 
@@ -65,7 +104,9 @@ uct prune --env staging --keep 20
 
 Add `--dry-run` to `build`/`deploy`/`migrate`/`rollback`/`prune` to preview
 without mutating anything — including the resolved source ref, git sha, and
-what would be built/pushed/deregistered.
+what would be built/pushed/deregistered. A deploy with frontends ticked also
+previews each app as `build → sync s3://<bucket> → invalidate <distributionId>`
+(and SKIPs any app not provisioned, e.g. docs).
 
 ## Where things live
 

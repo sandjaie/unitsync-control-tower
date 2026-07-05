@@ -18,6 +18,8 @@ import { ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balan
 import { RDSClient } from '@aws-sdk/client-rds';
 import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
+import { S3Client } from '@aws-sdk/client-s3';
+import { CloudFrontClient } from '@aws-sdk/client-cloudfront';
 import { fromIni } from '@aws-sdk/credential-providers';
 import type { EnvConfig } from '../config/environments.js';
 
@@ -30,6 +32,8 @@ export interface AwsClients {
   readonly rds: RDSClient;
   readonly secrets: SecretsManagerClient;
   readonly sts: STSClient;
+  readonly s3: S3Client;
+  readonly cloudfront: CloudFrontClient;
 }
 
 /** Build all SDK clients for an environment, pinned to its profile + region. */
@@ -38,8 +42,24 @@ export function makeClients(env: EnvConfig): AwsClients {
   // Unlike the default provider chain with a profile hint, a missing or broken
   // profile FAILS here instead of silently falling through to env vars, the
   // container/instance metadata service, or any other ambient identity.
-  const credentials = fromIni({ profile: env.profile });
-  const base = { region: env.region, credentials } as const;
+  // Bound every request: AWS SDK v3 has NO default request timeout, so a single
+  // stuck socket (half-open connection, SSO-refresh race, proxy hiccup) makes a
+  // call hang FOREVER with no error and no retry — observed as `uct` sitting on
+  // "Preflight …" indefinitely. connectionTimeout fails a stalled TCP connect
+  // fast; requestTimeout caps a stalled in-flight request; maxAttempts then
+  // retries on a fresh socket. Generous enough not to trip real slow calls
+  // (image pushes go through docker, not the SDK).
+  const bounds = {
+    requestHandler: { connectionTimeout: 5_000, requestTimeout: 60_000 },
+    maxAttempts: 3,
+  } as const;
+  // The SAME bounds must cover credential resolution: fromIni spins up its own
+  // inner STS/SSO clients to refresh SSO/AssumeRole creds, and those do NOT
+  // inherit the service client's config — an unbounded SSO refresh is the most
+  // likely cause of the "Preflight …" hang. clientConfig is passed to that
+  // inner client (region/profile are inherited, so only the bounds go here).
+  const credentials = fromIni({ profile: env.profile, clientConfig: bounds });
+  const base = { region: env.region, credentials, ...bounds } as const;
   return {
     ecs: new ECSClient(base),
     ecr: new ECRClient(base),
@@ -48,6 +68,8 @@ export function makeClients(env: EnvConfig): AwsClients {
     rds: new RDSClient(base),
     secrets: new SecretsManagerClient(base),
     sts: new STSClient(base),
+    s3: new S3Client(base),
+    cloudfront: new CloudFrontClient(base),
   };
 }
 

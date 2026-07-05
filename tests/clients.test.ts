@@ -50,6 +50,36 @@ describe('makeClients profile pinning (fromIni fails closed)', () => {
   });
 });
 
+describe('makeClients exposes profile-pinned s3 + cloudfront clients', () => {
+  it('includes s3 and cloudfront clients with a working send()', () => {
+    const clients = makeClients(env);
+    assert.ok(clients.s3, 's3 client present');
+    assert.ok(clients.cloudfront, 'cloudfront client present');
+    assert.equal(typeof clients.s3.send, 'function');
+    assert.equal(typeof clients.cloudfront.send, 'function');
+  });
+});
+
+describe('makeClients bounds every request (no infinite hang)', () => {
+  it('pins maxAttempts and a custom request handler so a stuck socket cannot hang forever', async () => {
+    const clients = makeClients(env);
+    // maxAttempts resolves to a provider or a number depending on SDK version;
+    // normalise, then assert our bounded value is applied (a stuck socket then
+    // retries on a fresh connection instead of blocking on "Preflight …").
+    const raw = (clients.s3.config as { maxAttempts: number | (() => Promise<number>) }).maxAttempts;
+    const maxAttempts = typeof raw === 'function' ? await raw() : raw;
+    assert.equal(maxAttempts, 3);
+    // A configured requestHandler is a NodeHttpHandler (the SDK wraps our
+    // {connectionTimeout, requestTimeout} object into one). Its exact timeout
+    // ms live behind an async configProvider and aren't worth coupling to;
+    // presence of the handler is the stable guard against a refactor dropping
+    // the timeout config and reintroducing the forever-hang.
+    const handler = (clients.s3.config as { requestHandler: { constructor: { name: string } } })
+      .requestHandler;
+    assert.equal(handler.constructor.name, 'NodeHttpHandler');
+  });
+});
+
 describe('assertAccount (the wrong-account guard)', () => {
   it('passes when the resolved account matches the environment', async () => {
     const { clients } = fakeClients({

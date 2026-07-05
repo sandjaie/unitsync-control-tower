@@ -10,6 +10,7 @@
  */
 
 import pc from 'picocolors';
+import { httpStatusText } from './format.js';
 
 export const glyph = {
   ok: pc.green('●'),
@@ -37,9 +38,11 @@ export function banner(env: string, region: string): string {
   ].join('\n');
 }
 
-/** Map an HTTP status to a colored glyph + code for smoke output. */
+/** Color the shared probe text (ui/format.ts httpStatusText — same words as
+ * the dashboard) for terminal smoke/status output. ok mirrors ProbeResult.ok
+ * (aws/health.ts: exactly status 200). */
 export function httpGlyph(status: number): string {
-  if (status === 200) return `${glyph.ok} ${c.ok(String(status))}`;
-  if (status === 0) return `${glyph.err} ${c.err('unreachable')}`;
-  return `${glyph.err} ${c.err(String(status))}`;
+  const ok = status === 200;
+  const text = httpStatusText({ ok, status });
+  return ok ? c.ok(text) : c.err(text);
 }

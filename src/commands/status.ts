@@ -4,20 +4,22 @@
  *   counts, rollout state, running tasks, RDS, secret reachability, the
  *   live image's pushed ECR tag/sha (best-effort), and the HTTP health
  *   probes. Absorbs aws-ops.sh `status`/`health`.
- * Consumers: index.ts (interactive menu + `status` command).
+ * Consumers: index.ts (interactive menu + `status` command),
+ *   ui/dashboard/snapshot-diff.ts, ui/dashboard/Dashboard.tsx.
  * Feature: UnitSync deploy control tower — status command.
  */
 
 import * as p from '@clack/prompts';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
-import { serviceStatus, runningTasks, rdsStatus } from '../aws/status.js';
+import { serviceStatus, runningTasks, rdsStatus, type ServiceStatus, type TaskStatus } from '../aws/status.js';
 import { liveBackendImage } from '../aws/ecs.js';
 import { imageTagsForDigest } from '../aws/ecr.js';
 import { deployTagSha } from '../build/docker.js';
 import { smoke } from '../aws/health.js';
+import type { ProbeResult } from '../aws/health.js';
 import { glyph, c, httpGlyph } from '../ui/theme.js';
-import { shortArn } from '../ui/format.js';
+import { shortArn, countsConverged, breakerLabel, rdsAvailable, taskHealthy } from '../ui/format.js';
 
 /** The live backend image's pushed tag + the sha extracted from it, when
  * derivable. The tag itself already visually encodes which ref kind built
@@ -43,6 +45,32 @@ async function liveImageTag(clients: AwsClients, env: EnvConfig): Promise<{ tag:
   }
 }
 
+/** One consistent snapshot of everything the status views show. Shared by
+ * the one-shot command and the live dashboard so the two can never drift. */
+export interface StatusSnapshot {
+  readonly service: ServiceStatus;
+  readonly tasks: TaskStatus[];
+  readonly rds: { readonly status: string; readonly endpoint: string | undefined };
+  readonly health: { readonly ok: boolean; readonly results: ProbeResult[] };
+  readonly image: { readonly tag: string; readonly sha: string } | null;
+  readonly fetchedAt: string;
+}
+
+export async function fetchStatusSnapshot(
+  clients: AwsClients,
+  env: EnvConfig,
+  deps: { smokeFn?: typeof smoke } = {},
+): Promise<StatusSnapshot> {
+  const [service, tasks, rds, health, image] = await Promise.all([
+    serviceStatus(clients, env),
+    runningTasks(clients, env),
+    rdsStatus(clients, env),
+    (deps.smokeFn ?? smoke)(env),
+    liveImageTag(clients, env),
+  ]);
+  return { service, tasks, rds, health, image, fetchedAt: new Date().toISOString() };
+}
+
 /** Render the full status snapshot to the terminal (or as JSON for the CI
  * wrapper/dashboards — the typed objects, no text scraping). */
 export async function showStatus(
@@ -51,13 +79,7 @@ export async function showStatus(
   json = false,
   deps: { smokeFn?: typeof smoke } = {},
 ): Promise<void> {
-  const [svc, tasks, rds, health, image] = await Promise.all([
-    serviceStatus(clients, env),
-    runningTasks(clients, env),
-    rdsStatus(clients, env),
-    (deps.smokeFn ?? smoke)(env),
-    liveImageTag(clients, env),
-  ]);
+  const { service: svc, tasks, rds, health, image } = await fetchStatusSnapshot(clients, env, deps);
 
   if (json) {
     process.stdout.write(
@@ -67,17 +89,19 @@ export async function showStatus(
   }
 
   const counts = `${svc.running}/${svc.desired}`;
-  const countGlyph = svc.running === svc.desired ? glyph.ok : glyph.warn;
+  // Predicates/words shared with the dashboard via ui/format.ts — the two
+  // views must agree on WHAT is converged/healthy, coloring stays per-view.
+  const countGlyph = countsConverged(svc) ? glyph.ok : glyph.warn;
 
   const lines = [
     `${c.label('service')}   ${svc.status}   ${countGlyph} ${counts} running   ${c.label('rollout')} ${svc.rollout}`,
     `${c.label('taskDef')}   ${shortArn(svc.taskDef)}`,
     ...(image ? [`${c.label('image')}     ${image.tag}   (sha ${image.sha})`] : []),
-    `${c.label('breaker')}   ${svc.circuitBreakerEnabled ? c.ok('enabled') : c.warn('disabled (INFRA-GAP-14)')}`,
-    `${c.label('rds')}       ${rds.status === 'available' ? glyph.ok : glyph.warn} ${rds.status}`,
+    `${c.label('breaker')}   ${svc.circuitBreakerEnabled ? c.ok(breakerLabel(true)) : c.warn(breakerLabel(false))}`,
+    `${c.label('rds')}       ${rdsAvailable(rds.status) ? glyph.ok : glyph.warn} ${rds.status}`,
     ...tasks.map(
       (t) =>
-        `${c.label('task')}      ${t.health === 'HEALTHY' ? glyph.ok : glyph.warn} ${t.lastStatus}/${t.health}   ${t.startedAt ?? ''}`,
+        `${c.label('task')}      ${taskHealthy(t.health) ? glyph.ok : glyph.warn} ${t.lastStatus}/${t.health}   ${t.startedAt ?? ''}`,
     ),
     ...health.results.map((r) => `${c.label('http')}      ${r.path} ${httpGlyph(r.status)}`),
   ];

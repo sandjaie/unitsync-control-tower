@@ -2,18 +2,18 @@
  * File: src/commands/build.ts
  * Purpose: Build + push selected images to ECR and resolve their immutable
  *   digests. Backend + Flyway are fully wired; frontend targets (cac/platform/
- *   docs) build locally but their DEPLOY is infra-gated (S3/CloudFront) — build
- *   here reports that honestly rather than pretending.
+ *   docs) build locally here — frontend DEPLOY (S3 sync + CloudFront invalidation)
+ *   lives in commands/deploy-frontend.ts.
  * Consumers: index.ts, cli/args.ts and ui/wizard.ts (target types),
  *   commands/dry-run.ts (gitSha) — the build wizard + the deploy path.
  * Feature: UnitSync deploy control tower — build orchestration.
  */
 
-import * as p from '@clack/prompts';
 import { execFileSync } from 'node:child_process';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
 import { ecrLogin } from '../aws/ecr.js';
+import { silentReporter, type DeployReporter } from '../ui/deploy-view/reporter.js';
 import {
   buildTargets,
   dockerLogin,
@@ -79,6 +79,7 @@ export async function buildBackendImages(
   env: EnvConfig,
   targets: BackendImage[],
   sourceRef: SourceRef,
+  reporter: DeployReporter = silentReporter(),
 ): Promise<{ images: BuiltImage[]; gitSha: string }> {
   const root = await materializeSourceRef(sourceRef);
   assertAppRepo(root); // fail before building if this isn't the app repo
@@ -86,34 +87,33 @@ export async function buildBackendImages(
   const taggableRef = taggableRefOf(sourceRef);
   const all = buildTargets(env);
 
-  const login = p.spinner();
-  login.start('Authenticating docker to ECR');
+  reporter.stageStart('build', 'Authenticating docker to ECR');
   try {
     const cred = await ecrLogin(clients, env);
     await dockerLogin(cred, root);
   } catch (e) {
-    login.stop(`ECR login failed: ${(e as Error).message}`, 1);
+    reporter.stageFailed('build', `ECR login failed: ${(e as Error).message}`);
     throw e;
   }
-  login.stop('ECR login ✔');
+  reporter.stageProgress('build', 'ECR login ✔');
 
   const built: BuiltImage[] = [];
   for (const key of targets) {
     const target = all[key];
-    const s = p.spinner();
-    s.start(`Building ${key} (linux/amd64) → ECR`);
+    reporter.stageProgress('build', `Building ${key} (linux/amd64) → ECR`);
     let tag: string;
     let digest: string;
     try {
       ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef));
     } catch (e) {
-      s.stop(`${key} build failed: ${(e as Error).message}`, 1);
+      reporter.stageFailed('build', `${key} build failed: ${(e as Error).message}`);
       throw e;
     }
     const ref = `${env.ecr.registry}/${target.repo}@${digest}`;
     built.push({ target: key, tag, digest, ref });
-    s.stop(`${key} pushed ${tag} (${digest.slice(0, 19)}…) ✔`);
+    reporter.stageDetail('build', [`${key} pushed ${tag} (${digest.slice(0, 19)}…) ✔`]);
   }
+  reporter.stageDone('build', `Built + pushed ${built.map((b) => b.target).join(', ')} ✔`);
   return { images: built, gitSha: sha };
 }
 
@@ -123,6 +123,7 @@ export async function buildTargetsForSelection(
   env: EnvConfig,
   targets: readonly BuildTargetKey[],
   sourceRef: SourceRef,
+  reporter: DeployReporter = silentReporter(),
 ): Promise<BuildResult> {
   const backendTargets = targets.filter((t): t is BackendImage => t === 'backend' || t === 'flyway');
   const frontendTargets = targets.filter((t): t is FrontendBuildTarget =>
@@ -133,36 +134,40 @@ export async function buildTargetsForSelection(
   // never re-derived, so the audit record cannot drift from the artifacts.
   const backendBuild =
     backendTargets.length > 0
-      ? await buildBackendImages(clients, env, backendTargets, sourceRef)
+      ? await buildBackendImages(clients, env, backendTargets, sourceRef, reporter)
       : undefined;
   const images = backendBuild?.images ?? [];
   const sha = backendBuild?.gitSha;
 
   const root = await materializeSourceRef(sourceRef);
   const frontends: FrontendBuildResult[] = [];
+  // Frontends are the 'build' stage too. When there was no backend build to
+  // open the stage, open it here so clack shows a spinner; otherwise reuse the
+  // stage backend already started.
+  const frontendOpensStage = frontendTargets.length > 0 && backendTargets.length === 0;
+  if (frontendOpensStage) reporter.stageStart('build', 'Building frontend artifact(s) locally');
   for (const target of frontendTargets) {
-    const s = p.spinner();
-    s.start(`Building ${frontendLabel(target)} locally`);
+    reporter.stageProgress('build', `Building ${frontendLabel(target)} locally`);
     try {
       const [built] = await buildFrontendTargets(root, [target]);
       if (built) frontends.push(built);
-      s.stop(`${frontendLabel(target)} built ✔`);
+      reporter.stageDetail('build', [`${frontendLabel(target)} built ✔`]);
     } catch (e) {
-      s.stop(`${frontendLabel(target)} build failed: ${(e as Error).message}`, 1);
+      reporter.stageFailed('build', `${frontendLabel(target)} build failed: ${(e as Error).message}`);
       throw e;
     }
   }
+  if (frontendOpensStage) reporter.stageDone('build', 'Frontend artifact(s) built ✔');
 
   return { images, frontends, ...(sha ? { gitSha: sha } : {}), sourceRef };
 }
 
-/** Frontend build is local Vite/Docusaurus; DEPLOY is infra-gated — report it. */
+/** Why a frontend deploy is unavailable for this env (deploy gate off). */
 export function frontendDeployBlockedReason(env: EnvConfig): string {
   return (
-    `Frontend deploy is not available yet for env '${env.key}':\n` +
-    `  • the app-deploy role has no S3/CloudFront permissions (enable_frontend_deploy=false)\n` +
-    `  • the platform + docs buckets are not applied\n` +
-    `  • CloudFront is gated on an AWS support case\n` +
-    `You can BUILD frontends locally, but pushing to S3 + invalidating CloudFront is blocked until infra unblocks it.`
+    `Frontend deploy is disabled for env '${env.key}' (frontends.deployEnabled=false).\n` +
+    `Apply enable_frontend_deploy in the infra repo (grants the app-deploy role\n` +
+    `s3:PutObject/DeleteObject + cloudfront:CreateInvalidation), then set\n` +
+    `deployEnabled: true in src/config/environments.ts. You can still BUILD locally.`
   );
 }

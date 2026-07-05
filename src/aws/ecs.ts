@@ -29,6 +29,7 @@ import {
 } from '@aws-sdk/client-ecs';
 import type { AwsClients } from './clients.js';
 import type { EnvConfig } from '../config/environments.js';
+import { deployTagSha } from '../build/docker.js';
 
 /**
  * Take the ACTIVE revision of a task-def family, swap ONE container's image,
@@ -490,8 +491,56 @@ export async function previousBackendRevision(
   return arns[idx + 1] ?? null; // the next-older revision, or none
 }
 
+export interface RevisionRow {
+  readonly arn: string;
+  readonly revision: number;
+  readonly isLive: boolean;
+  readonly imageSha: string | null;
+  readonly registeredAt: string | null; // ISO string, or null if the describe failed
+}
+
+/**
+ * The ACTIVE backend revisions as rows for the rollback picker: newest-first,
+ * the live one flagged, each enriched with its image sha + registeredAt via one
+ * DescribeTaskDefinition. A per-revision describe failure degrades THAT row
+ * (sha/age null) rather than aborting the whole list — the operator can still
+ * pick by revision number.
+ */
+export async function activeBackendRevisions(
+  clients: AwsClients,
+  env: EnvConfig,
+): Promise<RevisionRow[]> {
+  const [arns, live] = await Promise.all([
+    listActiveFamilyArns(clients, env.ecs.backendTaskFamily),
+    liveTaskDef(clients, env),
+  ]);
+  return Promise.all(
+    arns.map(async (arn): Promise<RevisionRow> => {
+      const revision = Number(arn.slice(arn.lastIndexOf(':') + 1)) || 0;
+      const base = { arn, revision, isLive: arn === live };
+      try {
+        const described = await clients.ecs.send(
+          new DescribeTaskDefinitionCommand({ taskDefinition: arn }),
+        );
+        const td = described.taskDefinition;
+        const image = td?.containerDefinitions?.find(
+          (c) => c.name === env.ecs.backendContainer,
+        )?.image;
+        const tag = image?.split(':').pop() ?? '';
+        return {
+          ...base,
+          imageSha: deployTagSha(tag),
+          registeredAt: td?.registeredAt ? new Date(td.registeredAt).toISOString() : null,
+        };
+      } catch {
+        return { ...base, imageSha: null, registeredAt: null };
+      }
+    }),
+  );
+}
+
 /** All ACTIVE revisions of the EXACT family, newest first, fully paginated. */
-async function listActiveFamilyArns(clients: AwsClients, family: string): Promise<string[]> {
+export async function listActiveFamilyArns(clients: AwsClients, family: string): Promise<string[]> {
   const arns: string[] = [];
   let nextToken: string | undefined;
   do {
@@ -590,6 +639,33 @@ export async function pruneDeployTaskDefinitions(
       deregistered.push(arn);
     }
     results.push({ family: plan.family, kept: plan.kept, deregistered });
+  }
+  return results;
+}
+
+/**
+ * Deregister EXACTLY the given ARNs (the operator's picker selection), grouped
+ * per family into PruneResult for the audit. Defense in depth: the revision the
+ * service is currently on is NEVER deregistered even if passed — re-pointing to
+ * it must stay possible. `kept` is left empty here (the picker owns the keep
+ * decision, not a keep-window); the audit reads `deregistered`.
+ */
+export async function deregisterTaskDefinitions(
+  clients: AwsClients,
+  env: EnvConfig,
+  arns: string[],
+): Promise<PruneResult[]> {
+  const live = await liveTaskDef(clients, env);
+  const families = [env.ecs.backendTaskFamily, env.ecs.flywayTaskFamily];
+  const results: PruneResult[] = [];
+  for (const family of families) {
+    const deregistered: string[] = [];
+    for (const arn of arns) {
+      if (familyOf(arn) !== family || arn === live) continue; // wrong family, or protected live
+      await clients.ecs.send(new DeregisterTaskDefinitionCommand({ taskDefinition: arn }));
+      deregistered.push(arn);
+    }
+    results.push({ family, kept: [], deregistered });
   }
   return results;
 }

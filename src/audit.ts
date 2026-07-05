@@ -16,6 +16,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { DeployFailedStage, DeployResult } from './commands/deploy.js';
+import type { FrontendDeployResult } from './commands/deploy-frontend.js';
 
 export interface AuditRecord {
   readonly timestamp: string;
@@ -86,6 +87,32 @@ export function buildDeployAuditRecord(args: {
     ...(result.preDeployLive ? { preDeployLive: result.preDeployLive } : {}),
     ...(result.deployedTaskDef ? { deployedTaskDef: result.deployedTaskDef } : {}),
     ...(result.rolledBackTo ? { rolledBackTo: result.rolledBackTo } : {}),
+  };
+}
+
+/**
+ * Build ONE summary audit record for a frontend S3/CloudFront run (UCT-5: every
+ * deploy mutation is audited). Pure — extracted so the per-app detail mapping is
+ * unit-testable. detail lists each app; recordAudit truncates it to 500 chars.
+ */
+export function buildFrontendDeployAuditRecord(args: {
+  readonly envKey: string;
+  readonly results: readonly FrontendDeployResult[];
+  readonly sourceRefLabel?: string;
+}): AuditInput {
+  const detail = args.results
+    .map(
+      (r) =>
+        `${r.key}:${r.ok ? 'ok' : (r.failedStage ?? 'failed')} ` +
+        `bucket=${r.bucket ?? '-'} dist=${r.distributionId ?? '-'} inv=${r.invalidationId ?? '-'}`,
+    )
+    .join('; ');
+  return {
+    env: args.envKey,
+    action: 'deploy',
+    ok: args.results.every((r) => r.ok),
+    ...(args.sourceRefLabel ? { sourceRefLabel: args.sourceRefLabel } : {}),
+    detail,
   };
 }
 

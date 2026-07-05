@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
 import { runAction } from '../src/index.js';
+import { buildBackendImages } from '../src/commands/build.js';
+import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 import { pruneCandidates } from '../src/aws/ecs.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun } from '../src/commands/dry-run.js';
-import { showStatus } from '../src/commands/status.js';
+import { showStatus, fetchStatusSnapshot } from '../src/commands/status.js';
 import { runDoctor } from '../src/commands/doctor.js';
 import type { smoke } from '../src/aws/health.js';
 import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
@@ -155,6 +157,64 @@ describe('--dry-run previews issue no mutating calls', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('deployDryRun previews a frontends-only plan (provisioned build/sync/invalidate, docs skipped)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'uct-fedry-'));
+    try {
+      mkdirSync(join(root, 'backend'), { recursive: true });
+      writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      execFileSync('git', ['add', '.'], { cwd: root });
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
+        cwd: root,
+      });
+
+      const feEnv = {
+        ...testEnv(),
+        frontends: {
+          deployEnabled: true,
+          apps: {
+            cac: {
+              buildDir: 'community-admin',
+              outputDir: 'dist',
+              bucket: 'cac-bucket',
+              distributionId: 'ECACDIST',
+              viteEnv: {},
+            },
+          },
+        },
+      };
+      const { clients, calls } = fakeClients({
+        DescribeServicesCommand: {
+          services: [
+            {
+              taskDefinition: `${FAMILY}:42`,
+              deployments: [
+                { status: 'PRIMARY', rolloutState: 'COMPLETED', taskDefinition: `${FAMILY}:42` },
+              ],
+            },
+          ],
+        },
+      });
+      const out = await captureStdout(() =>
+        deployDryRun(
+          clients,
+          feEnv,
+          { kind: 'local', path: root },
+          { deployBackend: false, runMigrate: false, frontends: ['cac', 'docs'] },
+        ),
+      );
+      // Provisioned app previews the full build → sync → invalidate line.
+      assert.match(out, /would deploy cac: build → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
+      // Unprovisioned docs is reported as SKIP, not silently dropped.
+      assert.match(out, /would SKIP docs \(not provisioned\)/);
+      // Still read-only — no mutating AWS call slips in.
+      assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('--json output', () => {
@@ -258,6 +318,35 @@ describe('--json output', () => {
     const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
     const parsed = JSON.parse(out) as { image: unknown };
     assert.equal(parsed.image, null);
+  });
+
+  it('fetchStatusSnapshot returns the same typed data showStatus renders, plus fetchedAt', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            taskDefinition: `${FAMILY}:42`,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: {
+        DBInstances: [{ DBInstanceStatus: 'available', Endpoint: { Address: 'db.internal' } }],
+      },
+    });
+    const snap = await fetchStatusSnapshot(clients, env, { smokeFn: smokeGreen });
+    assert.equal(snap.service.rollout, 'COMPLETED');
+    assert.equal(snap.service.running, 2);
+    assert.equal(snap.rds.status, 'available');
+    assert.equal(snap.health.ok, true);
+    assert.equal(snap.image, null); // no task-def/ECR handlers -> best-effort null
+    assert.match(snap.fetchedAt, /^\d{4}-\d{2}-\d{2}T/);
   });
 
   it('doctor --json emits ok + per-check results', async () => {
@@ -417,6 +506,142 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
         action,
       );
     }
+  });
+});
+
+describe('command-mode deploy/migrate uses the clack reporter path, never Ink', () => {
+  // The load-bearing contract Task 4 introduces: reporter selection is
+  //   interactiveTty = !commandMode && !ci && isTTY
+  // so command mode ALWAYS resolves to clack and NOTHING mounts Ink — even
+  // with a real TTY attached. If a regression let command mode take the Ink
+  // branch, render() would mount and this call would never resolve (Ink only
+  // exits on a keypress/unmount), so this test TIMING OUT is exactly the
+  // regression signal. Resolving (here: rejecting at the ECR-login build step,
+  // via the injected clack reporter's stageFailed('build', …)) proves the run
+  // routed through runDeploy → build on the clack path.
+  function appRepoWithCleanMigration(): string {
+    const root = mkdtempSync(join(tmpdir(), 'uct-clack-'));
+    mkdirSync(join(root, 'backend/src/db/migrations'), { recursive: true });
+    writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+    writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+    // A clean, additive migration so the CI migration-safety preflight passes
+    // (ok:true) without any interactive prompt and we reach the build step.
+    writeFileSync(
+      join(root, 'backend/src/db/migrations/V0001__additive.sql'),
+      'CREATE TABLE a (id int);\n',
+    );
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '.'], { cwd: root });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
+      cwd: root,
+    });
+    return root;
+  }
+
+  it('buildBackendImages reports the build stage through the injected reporter (ECR-login failure → stageFailed(build))', async () => {
+    // Task 4 threads a DeployReporter through the build so the live Ink panel
+    // and clack share ONE build-progress source. Injecting a captureReporter
+    // proves build.ts emits typed 'build' stage events instead of calling
+    // clack inline — no docker needed: the ECR-login failure surfaces the
+    // build-stage failure event.
+    const root = appRepoWithCleanMigration();
+    const { reporter, events } = captureReporter();
+    try {
+      const { clients } = fakeClients({
+        GetAuthorizationTokenCommand: () => {
+          throw new Error('ECR-AUTH-SENTINEL');
+        },
+      });
+      await assert.rejects(
+        buildBackendImages(clients, env, ['flyway'], { kind: 'local', path: root }, reporter),
+        /ECR-AUTH-SENTINEL/,
+      );
+      assert.ok(
+        events.some((e) => e.t === 'failed' && e.stage === 'build'),
+        `expected a build-stage failure event; got ${JSON.stringify(events)}`,
+      );
+      assert.ok(events.every((e) => e.t === 'note' || e.stage === 'build'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('command-mode migrate with a TTY attached reaches the build step via clack and never mounts Ink', { timeout: 60_000 }, async () => {
+    const root = appRepoWithCleanMigration();
+    const realTty = process.stdout.isTTY;
+    const savedExitCode = process.exitCode;
+    try {
+      // Force a TTY: the ONLY thing keeping command mode off the Ink branch
+      // is the commandMode guard in the interactiveTty computation.
+      Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+      // Script the ECR auth to fail with a distinctive marker: the build's
+      // reporter.stageFailed('build', 'ECR login failed: …') path re-throws it,
+      // so the rejection reaching us proves we ran through the clack build path.
+      const { clients } = fakeClients({
+        GetAuthorizationTokenCommand: () => {
+          throw new Error('ECR-AUTH-SENTINEL');
+        },
+      });
+      await assert.rejects(
+        runAction('migrate', clients, env, root, {
+          commandMode: true,
+          opts: cliOpts({ ci: true }),
+        }),
+        /ECR-AUTH-SENTINEL/,
+      );
+    } finally {
+      Object.defineProperty(process.stdout, 'isTTY', { value: realTty, configurable: true });
+      process.exitCode = savedExitCode;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("runAction 'status' dispatch keeps the command-mode one-shot contract", () => {
+  // The commandMode guard is the locked 'command-mode unchanged' contract:
+  // if it regressed, `uct status --json` would mount the Ink dashboard and
+  // never resolve. runDashboard only resolves on a keypress, so this test
+  // TIMING OUT (never resolving) is exactly the regression signal; resolving
+  // with one JSON line proves the dispatch routed to showStatus (UCT-12:
+  // nothing renders).
+  it("'status --json' in command mode prints one-shot JSON and resolves", { timeout: 60_000 }, async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            taskDefinition: `${FAMILY}:42`,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: {
+        DBInstances: [{ DBInstanceStatus: 'available', Endpoint: { Address: 'db.internal' } }],
+      },
+    });
+    const out = await captureStdout(() =>
+      runAction('status', clients, env, undefined, {
+        commandMode: true,
+        opts: cliOpts({ json: true }),
+        statusDeps: { smokeFn: smokeGreen }, // hermetic: no real HTTPS probes
+      }),
+    );
+    // Exactly one newline-terminated JSON object on stdout — the CI contract.
+    assert.equal(out.trim().split('\n').length, 1);
+    const parsed = JSON.parse(out) as {
+      env: string;
+      service: { rollout: string; running: number };
+      rds: { status: string };
+    };
+    assert.equal(parsed.env, 'staging');
+    assert.equal(parsed.service.rollout, 'COMPLETED');
+    assert.equal(parsed.service.running, 2);
+    assert.equal(parsed.rds.status, 'available');
   });
 });
 

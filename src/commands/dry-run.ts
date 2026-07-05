@@ -10,7 +10,7 @@
 
 import * as p from '@clack/prompts';
 import type { AwsClients } from '../aws/clients.js';
-import type { EnvConfig } from '../config/environments.js';
+import { frontendApp, type EnvConfig, type FrontendAppKey } from '../config/environments.js';
 import { assertNoRolloutInFlight, previousBackendRevision, liveTaskDef, pruneCandidates } from '../aws/ecs.js';
 import { assertAppRepo, buildTargets } from '../build/docker.js';
 import { materializeSourceRef, sourceRefLabel, type SourceRef } from '../build/source-ref.js';
@@ -28,9 +28,10 @@ export async function deployDryRun(
   clients: AwsClients,
   env: EnvConfig,
   sourceRef: SourceRef,
-  plan: { deployBackend: boolean; runMigrate: boolean },
+  plan: { deployBackend: boolean; runMigrate: boolean; frontends?: FrontendAppKey[] },
   options: { allowContractMigrations?: boolean } = {},
 ): Promise<void> {
+  const frontends = plan.frontends ?? [];
   const root = await materializeSourceRef(sourceRef);
   assertAppRepo(root);
   const sha = gitSha(root);
@@ -97,11 +98,23 @@ export async function deployDryRun(
   } else {
     lines.push('would then  register fresh flyway revision → RunTask → gate on exit 0');
   }
+  // Frontends deploy through S3/CloudFront, not ECS — preview them from config
+  // (an app absent from env.frontends.apps, e.g. docs, is not provisioned).
+  for (const key of frontends) {
+    const app = frontendApp(env, key);
+    lines.push(
+      app
+        ? `frontend    would deploy ${key}: build → sync s3://${app.bucket} → invalidate ${app.distributionId}`
+        : `frontend    would SKIP ${key} (not provisioned)`,
+    );
+  }
+
   if (blocking) {
     lines.push('exit 1      blocking condition(s) above — the real run would not proceed');
     process.exitCode = 1;
   }
-  p.note(lines.join('\n'), `DRY RUN — ${plan.deployBackend ? 'deploy' : 'migrate'} (nothing built or mutated)`);
+  const label = plan.deployBackend || frontends.length > 0 ? 'deploy' : 'migrate';
+  p.note(lines.join('\n'), `DRY RUN — ${label} (nothing built or mutated)`);
 }
 
 /** Preview a build: what would be built and pushed where. A real build IS a
@@ -124,7 +137,7 @@ export async function buildDryRun(
     ...wanted.map(
       (t) => `would build ${t} (${all[t].dockerfile}, context ${all[t].context}) → push to ${env.ecr.registry}/${all[t].repo}`,
     ),
-    ...frontends.map((t) => `would build ${t} locally (frontend artifact — no push; deploy is infra-gated)`),
+    ...frontends.map((t) => `would build ${t} locally (frontend artifact — no push; deploy via S3/CloudFront from the deploy command)`),
     ...(wanted.length + frontends.length === 0 ? ['would build (nothing selected)'] : []),
   ];
   p.note(lines.join('\n'), 'DRY RUN — build (nothing built or pushed)');

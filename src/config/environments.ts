@@ -56,17 +56,29 @@ export interface EnvConfig {
     /** Public API host for /healthz + /readyz smoke checks. */
     readonly baseHost: string;
   };
-  /** Frontend S3 buckets — some not yet applied (undefined). Deploy is infra-gated. */
+  /** Static frontend apps — per-app S3 bucket + CloudFront distribution + the
+   *  VITE_* baked at build time. An app absent from `apps` is not provisioned. */
   readonly frontends: {
-    readonly cacBucket?: string;
-    readonly platformBucket?: string;
-    readonly docsBucket?: string;
-    /** True once the app-deploy role has S3/CloudFront perms + buckets exist. */
+    /** Master gate — true once the app-deploy role has S3/CloudFront perms. */
     readonly deployEnabled: boolean;
+    readonly apps: Partial<Record<FrontendAppKey, FrontendApp>>;
   };
 }
 
 export type EnvKey = 'staging' | 'production';
+
+export type FrontendAppKey = 'cac' | 'platform' | 'docs';
+
+export interface FrontendApp {
+  /** App dir under the repo root, e.g. 'community-admin'. */
+  readonly buildDir: string;
+  /** Build output dir under buildDir: 'dist' (Vite) or 'build' (Docusaurus). */
+  readonly outputDir: string;
+  readonly bucket: string;
+  readonly distributionId: string;
+  /** Per-env VITE_* injected into the build process env (baked into the bundle). */
+  readonly viteEnv: Readonly<Record<string, string>>;
+}
 
 /**
  * Staging — every value from the infra Terragrunt outputs (2026-07-02).
@@ -125,12 +137,33 @@ const STAGING: EnvConfig = {
     baseHost: 'api.stg.unitsync.one',
   },
   frontends: {
-    cacBucket: 'us-stg-ap-south-1-s3-cac-gbl-01',
-    // platform + docs buckets are NOT YET APPLIED (stacks return no outputs) —
-    // intentionally omitted (undefined) rather than set.
-    // App-deploy role has no S3/CloudFront perms yet (enable_frontend_deploy=false);
-    // CloudFront gated on an AWS support case. Deploy is stubbed until this flips.
-    deployEnabled: false,
+    deployEnabled: true,
+    apps: {
+      cac: {
+        buildDir: 'community-admin',
+        outputDir: 'dist',
+        bucket: 'us-stg-ap-south-1-s3-cac-gbl-01',
+        distributionId: 'E1QGCHT7WN13S0',
+        viteEnv: {
+          VITE_BASE_DOMAIN: 'stg.unitsync.one',
+          VITE_API_URL: 'https://api.stg.unitsync.one',
+        },
+      },
+      platform: {
+        buildDir: 'platform-admin',
+        outputDir: 'dist',
+        bucket: 'us-stg-ap-south-1-s3-platform-admin-gbl-01',
+        distributionId: 'E21R0HO9O7DO3R',
+        // VITE_BASE_DOMAIN is read by platform-admin's onboarding HandoffStep to
+        // build CAC/guard URLs; without it the app falls back to the prod domain
+        // 'unitsync.one', so a staging build must bake the staging base domain.
+        viteEnv: {
+          VITE_API_URL: 'https://api.stg.unitsync.one',
+          VITE_BASE_DOMAIN: 'stg.unitsync.one',
+        },
+      },
+      // docs: not provisioned yet (no bucket/distribution) — intentionally absent.
+    },
   },
 };
 
@@ -151,4 +184,9 @@ export function resolveEnv(key: EnvKey): EnvConfig {
     );
   }
   return env;
+}
+
+/** Resolve a configured frontend app, or undefined if not provisioned. */
+export function frontendApp(env: EnvConfig, key: FrontendAppKey): FrontendApp | undefined {
+  return env.frontends.apps[key];
 }
