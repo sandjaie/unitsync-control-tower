@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { join } from 'node:path';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { cacheControlFor, contentTypeFor, staleKeys, syncDir } from '../src/aws/s3.js';
+
+describe('cacheControlFor', () => {
+  it('is no-cache for index.html, immutable for a fingerprinted asset', () => {
+    assert.equal(cacheControlFor('index.html'), 'public, max-age=0, must-revalidate');
+    assert.equal(cacheControlFor('assets/app.4f2a.js'), 'public, max-age=31536000, immutable');
+  });
+});
+
+describe('contentTypeFor', () => {
+  it('derives MIME from extension, defaults to octet-stream', () => {
+    assert.equal(contentTypeFor('index.html'), 'text/html');
+    assert.equal(contentTypeFor('assets/app.js'), 'text/javascript');
+    assert.equal(contentTypeFor('assets/app.css'), 'text/css');
+    assert.equal(contentTypeFor('assets/logo.svg'), 'image/svg+xml');
+    assert.equal(contentTypeFor('assets/blob.bin'), 'application/octet-stream');
+  });
+});
+
+describe('staleKeys', () => {
+  it('returns existing keys absent from the new set', () => {
+    assert.deepEqual(staleKeys(['a', 'old.js', 'b'], ['a', 'b']), ['old.js']);
+    assert.deepEqual(staleKeys([], ['a']), []);
+    assert.deepEqual(staleKeys(['a'], ['a']), []);
+  });
+});
+
+describe('syncDir', () => {
+  it('uploads every file under dir with the right key', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+    writeFileSync(join(dir, 'assets', 'app.4f2a.js'), 'console.log(1)');
+
+    const puts: string[] = [];
+    const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      const name = cmd.constructor.name;
+      if (name === 'PutObjectCommand') puts.push(cmd.input.Key as string);
+      // ListObjectsV2Command and DeleteObjectsCommand both resolve to {} here —
+      // the stub has no existing bucket keys to return, so staleKeys always
+      // computes an empty delete set. Stale-delete correctness is covered
+      // separately by the pure staleKeys test above.
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+
+    const res = await syncDir(clients, { dir, bucket: 'b' });
+    assert.deepEqual(puts.sort(), ['assets/app.4f2a.js', 'index.html']);
+    assert.equal(res.uploaded, 2);
+    assert.equal(res.deleted, 0); // stub returns no existing keys — see comment above
+  });
+});

@@ -1,0 +1,129 @@
+/**
+ * File: src/aws/s3.ts
+ * Purpose: Typed S3 sync for the static frontends — walk a local dist dir and
+ *   upload each file with the right Cache-Control (immutable fingerprinted
+ *   assets; no-cache index.html) + Content-Type, then delete bucket keys no
+ *   longer present (the `aws s3 sync --delete` equivalent). Pure helpers
+ *   (cache/content-type/stale-set) are split out for unit tests; the SDK I/O
+ *   is the thin shell.
+ * Consumers: tests/s3.test.ts. Future: commands/deploy-frontend.ts (not yet created).
+ * Feature: UnitSync deploy control tower — frontend S3 deploy.
+ */
+import { readFile } from 'node:fs/promises';
+import { relative, join, sep, posix, extname } from 'node:path';
+import { readdirSync, statSync } from 'node:fs';
+import {
+  PutObjectCommand,
+  DeleteObjectsCommand,
+  HeadBucketCommand,
+  ListObjectsV2Command,
+} from '@aws-sdk/client-s3';
+import type { AwsClients } from './clients.js';
+
+const IMMUTABLE = 'public, max-age=31536000, immutable';
+const NO_CACHE = 'public, max-age=0, must-revalidate';
+
+/** index.html must revalidate every load; fingerprinted assets are immutable. */
+export function cacheControlFor(key: string): string {
+  return key === 'index.html' ? NO_CACHE : IMMUTABLE;
+}
+
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain',
+  '.map': 'application/json',
+};
+
+/** MIME from extension; unknown → octet-stream (browsers won't guess-execute). */
+export function contentTypeFor(key: string): string {
+  return CONTENT_TYPES[extname(key).toLowerCase()] ?? 'application/octet-stream';
+}
+
+/** Keys present in the bucket but absent from the new dist → to delete. */
+export function staleKeys(existing: readonly string[], next: readonly string[]): string[] {
+  const keep = new Set(next);
+  return existing.filter((k) => !keep.has(k));
+}
+
+/** Recursively list files under dir as POSIX-style S3 keys (relative to dir). */
+function walkKeys(dir: string, base = dir): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) out.push(...walkKeys(full, base));
+    else out.push(relative(base, full).split(sep).join(posix.sep));
+  }
+  return out;
+}
+
+/** Preflight: confirm the bucket is reachable AND writable-account before sync. */
+export async function headBucket(clients: AwsClients, bucket: string): Promise<void> {
+  try {
+    await clients.s3.send(new HeadBucketCommand({ Bucket: bucket }));
+  } catch (e) {
+    throw new Error(
+      `Cannot access S3 bucket '${bucket}': ${(e as Error).message}\n` +
+        `If this is AccessDenied, the app-deploy role is missing s3 perms — apply ` +
+        `enable_frontend_deploy in the infra repo.`,
+      { cause: e },
+    );
+  }
+}
+
+/** Upload every file in dir, then delete bucket keys no longer present. */
+export async function syncDir(
+  clients: AwsClients,
+  args: { readonly dir: string; readonly bucket: string },
+): Promise<{ uploaded: number; deleted: number }> {
+  const keys = walkKeys(args.dir);
+  for (const key of keys) {
+    const body = await readFile(join(args.dir, key));
+    await clients.s3.send(
+      new PutObjectCommand({
+        Bucket: args.bucket,
+        Key: key,
+        Body: body,
+        CacheControl: cacheControlFor(key),
+        ContentType: contentTypeFor(key),
+      }),
+    );
+  }
+
+  // ponytail: single ListObjectsV2 call, no pagination — static frontend
+  // dists run to a few hundred files, well under the 1000-key page cap.
+  // Upgrade to paginateListObjectsV2 if a dist ever exceeds that.
+  const existing: string[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const input: { Bucket: string; ContinuationToken?: string } = { Bucket: args.bucket };
+    if (continuationToken) input.ContinuationToken = continuationToken;
+    const page = await clients.s3.send(new ListObjectsV2Command(input));
+    for (const obj of page.Contents ?? []) if (obj.Key) existing.push(obj.Key);
+    continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (continuationToken);
+  const toDelete = staleKeys(existing, keys);
+  // DeleteObjects caps at 1000 keys/request — chunk defensively.
+  for (let i = 0; i < toDelete.length; i += 1000) {
+    const chunk = toDelete.slice(i, i + 1000);
+    await clients.s3.send(
+      new DeleteObjectsCommand({
+        Bucket: args.bucket,
+        Delete: { Objects: chunk.map((Key) => ({ Key })), Quiet: true },
+      }),
+    );
+  }
+  return { uploaded: keys.length, deleted: toDelete.length };
+}
