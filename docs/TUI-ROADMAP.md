@@ -29,30 +29,37 @@ Selecting **Status** in the interactive menu opens a live Ink dashboard:
 7-second polling, change-flash highlighting, a rolling event log narrating
 observed transitions, and a deploy-aware auto-expanded layout with a
 register→roll→verify→smoke→prune stage tracker whenever a rollout is in
-progress. Esc/q returns to the menu. Read-only; `deploy.ts` untouched;
-stage tracker driven purely by inference from polled AWS state.
+progress. Esc returns to the menu (aligned with Phase 2's deploy view — see
+below). Read-only; `deploy.ts` untouched; stage tracker driven purely by
+inference from polled AWS state.
 
-## Phase 2 — Concurrent deploy progress bars  ⏳ not started
+## Phase 2 — Concurrent deploy progress bars  ✅ shipped
 
-Replace `uct deploy`'s sequential clack spinner lines with a persistent Ink
-progress view: every stage of the deploy sequence (preflight → build →
-migrate gate → register → roll → verify → smoke → prune) visible at once
-with live per-stage state, the circuit-breaker/rollback path rendered
-prominently when it fires.
+Spec: `docs/superpowers/specs/2026-07-05-live-deploy-view-design.md`
 
-Decisions already locked during Phase 1 brainstorming:
+Selecting **deploy** or **migrate** in the interactive menu opens a
+persistent Ink view: every stage of the deploy sequence (preflight → build →
+migrate gate → register → roll → verify → smoke → prune) visible with live
+per-stage state and a scrolling roll-log pane, the circuit-breaker/rollback
+path rendered prominently when it fires. Esc returns to the menu without
+stopping the deploy (it keeps running on ECS; watch it via `status`/`logs`).
+Command mode (`--ci`/non-TTY) is byte-for-byte unchanged clack output.
 
-- **This is the phase that instruments `deploy.ts`** — `deployBackend` emits
-  per-stage transition events to a local file (a per-stage sibling of the
-  existing `~/.uct/audit.log`, exact path/format to be designed then).
-  Deploy Safety Reviewer lane is in scope by definition here.
-- **The Phase 1 dashboard upgrades for free:** its stage tracker component
-  takes stage state as an input. When the event file exists (deploy running
-  on this machine), the dashboard consumes it for precise stage display;
-  AWS-state inference remains the fallback for rollouts triggered elsewhere
-  (CI, another operator).
-- Build/docker output handling (buildx is chatty) needs a design decision:
-  capture-and-collapse vs. streaming into a scrollable Ink pane.
+Landed as designed, with one refinement: rather than a separate per-stage
+event file, `deployBackend`/`migrateOnly`/`build` emit typed stage events
+directly to an injected `DeployReporter` seam (`ui/deploy-view/reporter.ts`)
+— `clackReporter` reproduces today's clack calls verbatim (the default, and
+what `--ci`/non-TTY use); `inkDeployReporter` feeds a pure reducer
+(`ui/deploy-view/deploy-state.ts`) that drives the Ink panel
+(`ui/deploy-view/DeployView.tsx`). This keeps the deploy LOGIC untouched
+(only the report-progress call sites changed) while avoiding a file-based
+IPC layer between the deploy process and its own UI.
+
+The shared `HelpBar` (`ui/help-bar.tsx`) introduced here is also adopted by
+the Phase 1 dashboard, and the dashboard's key legend was aligned to match
+(Esc only, no more Esc/q) — both screens now render identical control
+wording from the same single source of truth. Phase 3 will adopt HelpBar
+too when its list-picker ships.
 
 ## Phase 3 — Arrow-key list navigation  ⏳ not started
 

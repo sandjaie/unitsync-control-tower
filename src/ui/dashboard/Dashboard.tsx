@@ -4,8 +4,8 @@
  *   snapshot-diff's pure logic. Polls fetchStatusSnapshot every 7s, flashes
  *   changed fields ~1.5s, keeps a rolling 8-entry event log, and expands a
  *   register→roll→verify→smoke→prune stage tracker while a rollout is
- *   converging. Esc/q resolves runDashboard (back to the menu); Ctrl+C
- *   exits uct. A failed poll keeps the last snapshot and retries — never
+ *   converging. Esc resolves runDashboard (back to the menu); Ctrl+C is the
+ *   OS interrupt. A failed poll keeps the last snapshot and retries — never
  *   crashes. Render-only by design: no test imports this file (UCT-12).
  * Consumers: index.ts (interactive Status).
  * Feature: UnitSync deploy control tower — live status dashboard (TUI Phase 1).
@@ -39,6 +39,7 @@ import {
   type StagePhase,
   type StageTrackerState,
 } from './snapshot-diff.js';
+import { HelpBar, HINT } from '../help-bar.js';
 
 const POLL_MS = 7000;
 const FLASH_MS = 1500;
@@ -53,8 +54,6 @@ const PANEL_WIDTH = 96;
 const ACCENT = 'green';
 const DEPLOYING = 'yellow';
 const ALARM = 'red';
-
-type ExitReason = 'menu' | 'quit';
 
 /** Map the pure PanelTone (snapshot-diff) to this theme's Ink colors. */
 const TONE_COLOR: Record<PanelTone, string> = {
@@ -118,7 +117,7 @@ function EventLine({ event }: { event: DashboardEvent }) {
 interface DashboardProps {
   readonly clients: AwsClients;
   readonly env: EnvConfig;
-  readonly onExit: (reason: ExitReason) => void;
+  readonly onExit: () => void;
 }
 
 function Dashboard({ clients, env, onExit }: DashboardProps) {
@@ -135,9 +134,8 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
   const lastFetch = useRef(0);
   const flashTimer = useRef<NodeJS.Timeout | null>(null);
 
-  useInput((input, key) => {
-    if (key.escape || input === 'q') onExit('menu');
-    else if (key.ctrl && input === 'c') onExit('quit');
+  useInput((_input, key) => {
+    if (key.escape) onExit();
   });
 
   useEffect(() => {
@@ -352,30 +350,22 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
         </Box>
       )}
 
-      <Box marginTop={1}>
-        <Text dimColor>Esc/q menu · Ctrl+C exit</Text>
-      </Box>
+      <HelpBar hints={[HINT.back]} />
     </Box>
   );
 }
 
 /** Mount the dashboard; resolve when the operator returns to the menu.
- * Ctrl+C exits the whole process (matching clack's cancel behavior). */
+ * Ctrl+C is the OS interrupt (default Ink behavior). */
 export async function runDashboard(clients: AwsClients, env: EnvConfig): Promise<void> {
-  // Cast keeps the union: tsc can't see the closure assignment below and
-  // would otherwise narrow `reason` to 'menu', making the 'quit' check TS2367.
-  let reason = 'menu' as ExitReason;
   const app = render(
     <Dashboard
       clients={clients}
       env={env}
-      onExit={(r) => {
-        reason = r;
+      onExit={() => {
         app.unmount();
       }}
     />,
-    { exitOnCtrlC: false },
   );
   await app.waitUntilExit();
-  if (reason === 'quit') process.exit(0);
 }

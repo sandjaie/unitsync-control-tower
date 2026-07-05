@@ -63,9 +63,15 @@ src/
     ├── wizard.ts         @clack/prompts flows (action menu, target selection, confirm)
     ├── theme.ts          banner, glyphs, emerald accent — the "wow"
     ├── format.ts         shared display formatters (shortArn)
-    └── dashboard/
-        ├── snapshot-diff.ts  pure diff/events/stage-inference for the live dashboard (all tested)
-        └── Dashboard.tsx     Ink render layer + runDashboard (interactive Status)
+    ├── help-bar.tsx      shared context-aware navigation help bar (every Ink screen)
+    ├── dashboard/
+    │   ├── snapshot-diff.ts  pure diff/events/stage-inference for the live dashboard (all tested)
+    │   └── Dashboard.tsx     Ink render layer + runDashboard (interactive Status)
+    └── deploy-view/
+        ├── reporter.ts       DeployReporter seam — clackReporter (--ci/non-TTY, byte-identical) vs. inkDeployReporter
+        ├── deploy-state.ts   pure reducer: DeployEvent -> DeployViewState (tested, no rendering)
+        ├── DeployView.tsx    Ink render layer — stage tracker, roll-log pane, HelpBar, Esc to back out
+        └── run.ts            mounts DeployView, wires inkDeployReporter, resolves DeployViewOutcome on finish/Esc
 ```
 
 **Golden rule:** AWS resource names live ONLY in `config/environments.ts`. They come from the infra repo's `dump-staging-outputs.sh --flat`. When infra renames a resource, that file is the one place to change.

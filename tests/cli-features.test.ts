@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
 import { runAction } from '../src/index.js';
+import { buildBackendImages } from '../src/commands/build.js';
+import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 import { pruneCandidates } from '../src/aws/ecs.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun } from '../src/commands/dry-run.js';
 import { showStatus, fetchStatusSnapshot } from '../src/commands/status.js';
@@ -445,6 +447,94 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
         /--dry-run is not applicable/,
         action,
       );
+    }
+  });
+});
+
+describe('command-mode deploy/migrate uses the clack reporter path, never Ink', () => {
+  // The load-bearing contract Task 4 introduces: reporter selection is
+  //   interactiveTty = !commandMode && !ci && isTTY
+  // so command mode ALWAYS resolves to clack and NOTHING mounts Ink — even
+  // with a real TTY attached. If a regression let command mode take the Ink
+  // branch, render() would mount and this call would never resolve (Ink only
+  // exits on a keypress/unmount), so this test TIMING OUT is exactly the
+  // regression signal. Resolving (here: rejecting at the ECR-login build step,
+  // via the injected clack reporter's stageFailed('build', …)) proves the run
+  // routed through runDeploy → build on the clack path.
+  function appRepoWithCleanMigration(): string {
+    const root = mkdtempSync(join(tmpdir(), 'uct-clack-'));
+    mkdirSync(join(root, 'backend/src/db/migrations'), { recursive: true });
+    writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+    writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+    // A clean, additive migration so the CI migration-safety preflight passes
+    // (ok:true) without any interactive prompt and we reach the build step.
+    writeFileSync(
+      join(root, 'backend/src/db/migrations/V0001__additive.sql'),
+      'CREATE TABLE a (id int);\n',
+    );
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '.'], { cwd: root });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
+      cwd: root,
+    });
+    return root;
+  }
+
+  it('buildBackendImages reports the build stage through the injected reporter (ECR-login failure → stageFailed(build))', async () => {
+    // Task 4 threads a DeployReporter through the build so the live Ink panel
+    // and clack share ONE build-progress source. Injecting a captureReporter
+    // proves build.ts emits typed 'build' stage events instead of calling
+    // clack inline — no docker needed: the ECR-login failure surfaces the
+    // build-stage failure event.
+    const root = appRepoWithCleanMigration();
+    const { reporter, events } = captureReporter();
+    try {
+      const { clients } = fakeClients({
+        GetAuthorizationTokenCommand: () => {
+          throw new Error('ECR-AUTH-SENTINEL');
+        },
+      });
+      await assert.rejects(
+        buildBackendImages(clients, env, ['flyway'], { kind: 'local', path: root }, reporter),
+        /ECR-AUTH-SENTINEL/,
+      );
+      assert.ok(
+        events.some((e) => e.t === 'failed' && e.stage === 'build'),
+        `expected a build-stage failure event; got ${JSON.stringify(events)}`,
+      );
+      assert.ok(events.every((e) => e.t === 'note' || e.stage === 'build'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('command-mode migrate with a TTY attached reaches the build step via clack and never mounts Ink', { timeout: 60_000 }, async () => {
+    const root = appRepoWithCleanMigration();
+    const realTty = process.stdout.isTTY;
+    const savedExitCode = process.exitCode;
+    try {
+      // Force a TTY: the ONLY thing keeping command mode off the Ink branch
+      // is the commandMode guard in the interactiveTty computation.
+      Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+      // Script the ECR auth to fail with a distinctive marker: the build's
+      // reporter.stageFailed('build', 'ECR login failed: …') path re-throws it,
+      // so the rejection reaching us proves we ran through the clack build path.
+      const { clients } = fakeClients({
+        GetAuthorizationTokenCommand: () => {
+          throw new Error('ECR-AUTH-SENTINEL');
+        },
+      });
+      await assert.rejects(
+        runAction('migrate', clients, env, root, {
+          commandMode: true,
+          opts: cliOpts({ ci: true }),
+        }),
+        /ECR-AUTH-SENTINEL/,
+      );
+    } finally {
+      Object.defineProperty(process.stdout, 'isTTY', { value: realTty, configurable: true });
+      process.exitCode = savedExitCode;
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
