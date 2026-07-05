@@ -2,7 +2,7 @@
 /**
  * File: scripts/pre-commit/check-header-consumers.mjs
  * Purpose: Enforce that source-file `Consumers:` headers tell the truth
- *   (UCT-10). For every src/**\/*.ts file it computes the ACTUAL importers
+ *   (UCT-10). For every src/**\/*.{ts,tsx} file it computes the ACTUAL importers
  *   from relative import statements, then requires:
  *     1. every actual importer appears (as a src-relative path) in the
  *        Consumers text, and
@@ -26,11 +26,12 @@ function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) return walk(full);
-    return entry.isFile() && entry.name.endsWith('.ts') ? [full] : [];
+    return entry.isFile() && /\.tsx?$/.test(entry.name) ? [full] : [];
   });
 }
 
 const files = walk(SRC);
+const fileKeys = new Set(files.map((f) => relative(SRC, f).split(sep).join('/')));
 
 // importee (src-relative, posix) -> Set of importer src-relative paths.
 // Limitation: only static relative `from '…'` imports count; dynamic import()
@@ -41,9 +42,9 @@ const IMPORT_RE = /from\s+['"](\.{1,2}\/[^'"]+)['"]/g;
 for (const file of files) {
   const text = readFileSync(file, 'utf8');
   for (const match of text.matchAll(IMPORT_RE)) {
-    const spec = match[1].replace(/\.js$/, '.ts');
-    const target = resolve(dirname(file), spec);
-    const key = relative(SRC, target).split(sep).join('/');
+    const base = match[1].replace(/\.js$/, '');
+    const baseKey = relative(SRC, resolve(dirname(file), base)).split(sep).join('/');
+    const key = fileKeys.has(`${baseKey}.tsx`) ? `${baseKey}.tsx` : `${baseKey}.ts`;
     if (!importers.has(key)) importers.set(key, new Set());
     importers.get(key).add(relative(SRC, file).split(sep).join('/'));
   }
@@ -57,7 +58,7 @@ function consumersText(text) {
   return match ? match[1].replace(/^ \*/gm, ' ').replace(/\s+/g, ' ').trim() : null;
 }
 
-const PATHISH = /[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.ts\b/g;
+const PATHISH = /[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.tsx?\b/g;
 
 let failed = false;
 const complaints = [];

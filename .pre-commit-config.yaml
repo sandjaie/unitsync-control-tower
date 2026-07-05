@@ -28,13 +28,13 @@ repos:
         name: enforce source file headers
         entry: node scripts/pre-commit/check-source-headers.mjs
         language: system
-        files: ^src/.*\.ts$
+        files: ^src/.*\.tsx?$
 
       - id: header-consumers-truth
         name: enforce Consumers header truth
         entry: node scripts/pre-commit/check-header-consumers.mjs
         language: system
-        files: ^src/.*\.ts$
+        files: ^src/.*\.tsx?$
         pass_filenames: false
 
       - id: package-lock-sanity

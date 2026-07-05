@@ -8,7 +8,7 @@ import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
 import { runAction } from '../src/index.js';
 import { pruneCandidates } from '../src/aws/ecs.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun } from '../src/commands/dry-run.js';
-import { showStatus } from '../src/commands/status.js';
+import { showStatus, fetchStatusSnapshot } from '../src/commands/status.js';
 import { runDoctor } from '../src/commands/doctor.js';
 import type { smoke } from '../src/aws/health.js';
 import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
@@ -260,6 +260,35 @@ describe('--json output', () => {
     assert.equal(parsed.image, null);
   });
 
+  it('fetchStatusSnapshot returns the same typed data showStatus renders, plus fetchedAt', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            taskDefinition: `${FAMILY}:42`,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: {
+        DBInstances: [{ DBInstanceStatus: 'available', Endpoint: { Address: 'db.internal' } }],
+      },
+    });
+    const snap = await fetchStatusSnapshot(clients, env, { smokeFn: smokeGreen });
+    assert.equal(snap.service.rollout, 'COMPLETED');
+    assert.equal(snap.service.running, 2);
+    assert.equal(snap.rds.status, 'available');
+    assert.equal(snap.health.ok, true);
+    assert.equal(snap.image, null); // no task-def/ECR handlers -> best-effort null
+    assert.match(snap.fetchedAt, /^\d{4}-\d{2}-\d{2}T/);
+  });
+
   it('doctor --json emits ok + per-check results', async () => {
     const token = Buffer.from('AWS:pw', 'utf8').toString('base64');
     const { clients } = fakeClients({
@@ -417,6 +446,54 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
         action,
       );
     }
+  });
+});
+
+describe("runAction 'status' dispatch keeps the command-mode one-shot contract", () => {
+  // The commandMode guard is the locked 'command-mode unchanged' contract:
+  // if it regressed, `uct status --json` would mount the Ink dashboard and
+  // never resolve. runDashboard only resolves on a keypress, so this test
+  // TIMING OUT (never resolving) is exactly the regression signal; resolving
+  // with one JSON line proves the dispatch routed to showStatus (UCT-12:
+  // nothing renders).
+  it("'status --json' in command mode prints one-shot JSON and resolves", { timeout: 60_000 }, async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            taskDefinition: `${FAMILY}:42`,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: {
+        DBInstances: [{ DBInstanceStatus: 'available', Endpoint: { Address: 'db.internal' } }],
+      },
+    });
+    const out = await captureStdout(() =>
+      runAction('status', clients, env, undefined, {
+        commandMode: true,
+        opts: cliOpts({ json: true }),
+        statusDeps: { smokeFn: smokeGreen }, // hermetic: no real HTTPS probes
+      }),
+    );
+    // Exactly one newline-terminated JSON object on stdout — the CI contract.
+    assert.equal(out.trim().split('\n').length, 1);
+    const parsed = JSON.parse(out) as {
+      env: string;
+      service: { rollout: string; running: number };
+      rds: { status: string };
+    };
+    assert.equal(parsed.env, 'staging');
+    assert.equal(parsed.service.rollout, 'COMPLETED');
+    assert.equal(parsed.service.running, 2);
+    assert.equal(parsed.rds.status, 'available');
   });
 });
 

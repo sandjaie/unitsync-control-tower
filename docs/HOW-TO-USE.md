@@ -20,6 +20,14 @@ Run `uct` with no arguments. It walks you through:
 3. **Targets/plan** — which images to build, or what to deploy
 4. **Confirmation** — a live-environment write always asks before mutating
 
+**Status is a live view.** Selecting it opens a dashboard that refreshes
+every 7 seconds, flashes anything that changed, keeps a short event log of
+what happened (rollout transitions, tasks coming and going, health flips),
+and shows a register → roll → verify → smoke → prune stage tracker while a
+rollout is converging. Press **Esc** or **q** to come back to the menu.
+`uct status` / `uct status --json` from the command line are unchanged:
+one snapshot, then exit.
+
 ## Choosing a source ref
 
 | You want | Pick in the wizard | Or pass |

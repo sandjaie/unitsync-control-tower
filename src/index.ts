@@ -16,6 +16,7 @@ import { resolveEnv } from './config/environments.js';
 import { makeClients, assertAccount } from './aws/clients.js';
 import { banner } from './ui/theme.js';
 import { pickAction, pickBuildTargets, pickDeployPlan, confirmDeploy, pickSourceRef } from './ui/wizard.js';
+import { runDashboard } from './ui/dashboard/Dashboard.js';
 import {
   buildTargetsForSelection,
   frontendDeployBlockedReason,
@@ -97,7 +98,10 @@ export async function runAction(
   clients: ReturnType<typeof makeClients>,
   env: ReturnType<typeof resolveEnv>,
   repo: string | undefined,
-  ctx: { commandMode: boolean; opts: ParsedArgs },
+  // statusDeps: test seam only — lets the dispatch-level status test inject
+  // the same smokeFn stub showStatus/runDoctor already accept, so it never
+  // fires real HTTPS probes from the test runner.
+  ctx: { commandMode: boolean; opts: ParsedArgs; statusDeps?: Parameters<typeof showStatus>[3] },
 ): Promise<void> {
   const assumeYes = ctx.opts.yes || ctx.opts.ci;
   const pruneKeep = ctx.opts.keep ?? DEFAULT_PRUNE_KEEP;
@@ -108,7 +112,10 @@ export async function runAction(
   }
   switch (action) {
     case 'status':
-      await showStatus(clients, env, ctx.opts.json);
+      // Command mode keeps the one-shot/JSON contract; the interactive menu
+      // opens the live dashboard (Esc/q returns here).
+      if (ctx.commandMode) await showStatus(clients, env, ctx.opts.json, ctx.statusDeps ?? {});
+      else await runDashboard(clients, env);
       break;
     case 'logs':
       await showLogs(clients, env, ctx.opts.sinceMinutes ?? 10);
