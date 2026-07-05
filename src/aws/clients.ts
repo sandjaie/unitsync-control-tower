@@ -43,7 +43,19 @@ export function makeClients(env: EnvConfig): AwsClients {
   // profile FAILS here instead of silently falling through to env vars, the
   // container/instance metadata service, or any other ambient identity.
   const credentials = fromIni({ profile: env.profile });
-  const base = { region: env.region, credentials } as const;
+  // Bound every request: AWS SDK v3 has NO default request timeout, so a single
+  // stuck socket (half-open connection, SSO-refresh race, proxy hiccup) makes a
+  // call hang FOREVER with no error and no retry — observed as `uct` sitting on
+  // "Preflight …" indefinitely. connectionTimeout fails a stalled TCP connect
+  // fast; requestTimeout caps a stalled in-flight request; maxAttempts then
+  // retries on a fresh socket. Generous enough not to trip real slow calls
+  // (image pushes go through docker, not the SDK).
+  const base = {
+    region: env.region,
+    credentials,
+    requestHandler: { connectionTimeout: 5_000, requestTimeout: 60_000 },
+    maxAttempts: 3,
+  } as const;
   return {
     ecs: new ECSClient(base),
     ecr: new ECRClient(base),
