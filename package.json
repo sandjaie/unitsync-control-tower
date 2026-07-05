@@ -21,7 +21,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "verify": "npm run lint && npm test && npm run typecheck && npm run test:typecheck && npm run build"
+    "verify:install": "node scripts/verify-install.mjs",
+    "verify": "npm run lint && npm test && npm run typecheck && npm run test:typecheck && npm run build && npm run verify:install"
   },
   "dependencies": {
     "@aws-sdk/client-cloudfront": "3.658.0",
@@ -37,16 +38,16 @@
     "@clack/prompts": "^0.7.0",
     "ink": "^7.1.0",
     "picocolors": "^1.1.0",
-    "react": "^19.2.7"
+    "react": "^19.2.7",
+    "@types/node": "^22.7.4",
+    "@types/react": "^19.2.17",
+    "typescript": "5.9.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^22.7.4",
-    "@types/react": "^19.2.17",
     "eslint": "^10.6.0",
     "globals": "^17.7.0",
     "tsx": "4.22.4",
-    "typescript": "5.9.3",
     "typescript-eslint": "^8.62.1"
   }
 }
