@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { deployBackend, migrateOnly, type DeployDeps } from '../src/commands/deploy.js';
 import type { smoke } from '../src/aws/health.js';
+import { captureReporter, type DeployEvent } from '../src/ui/deploy-view/reporter.js';
 import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
 
 muteStdoutForFile(); // clack spinner ANSI vs runner IPC (UCT-12)
@@ -365,6 +366,77 @@ describe('deployBackend gate table', () => {
     );
     assert.deepEqual(result, { ok: true, deployedTaskDef: NEW, preDeployLive: OLD });
     assert.equal(calls.some((c) => c.name === 'ListTaskDefinitionsCommand'), true);
+  });
+
+  it('emits the stage event sequence a reporter/UI can render (happy path)', async () => {
+    // Same settled+green fixture the success test uses, plus a passing migrate
+    // gate (exit 0) so the migrate stage is exercised end-to-end.
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [liveOn(OLD), settled(NEW), liveOn(NEW)],
+      ...registerHandlers(NEW),
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:task/1' }] },
+      DescribeTasksCommand: {
+        tasks: [{ lastStatus: 'STOPPED', containers: [{ name: 'flyway-migrate', exitCode: 0 }] }],
+      },
+      UpdateServiceCommand: {},
+      ListTaskDefinitionsCommand: { taskDefinitionArns: [NEW, OLD] },
+      ...quietLogs,
+    });
+    const { reporter, events } = captureReporter();
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: true, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeGreen, reporter },
+    );
+    assert.equal(result.ok, true);
+    const seq = events
+      .filter((e): e is Extract<DeployEvent, { t: 'start' | 'done' }> =>
+        e.t === 'start' || e.t === 'done',
+      )
+      .map((e) => `${e.t}:${e.stage}`);
+    // migrate → register → roll → verify → smoke → prune, each started then
+    // done, in order (this fixture prunes after a green smoke, so the prune
+    // stage is exercised too).
+    assert.deepEqual(seq, [
+      'start:migrate', 'done:migrate',
+      'start:register', 'done:register',
+      'start:roll', 'done:roll',
+      'start:verify', 'done:verify',
+      'start:smoke', 'done:smoke',
+      'start:prune', 'done:prune',
+    ]);
+  });
+
+  it('emits stageFailed on the failing stage and a migration-safety note (breaker rollback after migrate)', async () => {
+    // Same breaker-rollback fixture the detection test uses, plus a passing
+    // migrate gate so a migration is applied before the breaker rolls back —
+    // the forward-only Migration Safety notice must be emitted.
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD), // in-flight guard + pre-deploy capture (one snapshot)
+        rollingBoth(NEW, OLD), // watcher sees the new deployment...
+        settled(OLD), // ...then the breaker reverts to OLD
+        liveOn(OLD), // post-roll live check
+      ],
+      ...registerHandlers(NEW),
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:task/1' }] },
+      DescribeTasksCommand: {
+        tasks: [{ lastStatus: 'STOPPED', containers: [{ name: 'flyway-migrate', exitCode: 0 }] }],
+      },
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const { reporter, events } = captureReporter();
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: true, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeGreen, reporter },
+    );
+    assert.equal(result.failedStage, 'circuit-breaker-rollback');
+    assert.ok(events.some((e) => e.t === 'failed' && e.stage === 'verify'));
+    assert.ok(events.some((e) => e.t === 'note' && e.kind === 'migration-safety'));
   });
 });
 
