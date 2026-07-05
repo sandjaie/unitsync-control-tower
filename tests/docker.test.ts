@@ -9,6 +9,8 @@ import {
   buildxArgs,
   deployTag,
   deployTagSha,
+  shaFromDeployTag,
+  shaFromImageRefTag,
   assertAppRepo,
   repoRoot,
 } from '../src/build/docker.js';
@@ -180,5 +182,64 @@ describe('deploy tag scheme (writer and parser stay in sync across ref kinds)', 
     // pushed to ECR before this generalization must keep parsing correctly.
     const oldSchemeTag = 'develop-a1b2c3d-20260101120000-4242-9f8e7d';
     assert.equal(deployTagSha(oldSchemeTag), 'a1b2c3d');
+  });
+});
+
+describe('shaFromDeployTag (recover the live commit sha, incl. bare legacy tags)', () => {
+  const sha = 'abc1234def5678900000000000000000000000ff';
+
+  it('recovers the sha from the current full-suffix scheme (delegates to deployTagSha)', () => {
+    const tag = deployTag({ kind: 'develop' }, sha);
+    assert.equal(shaFromDeployTag(tag), sha.slice(0, 7));
+  });
+
+  it('recovers the sha from a bare develop-<sha> tag (older scheme, no unique suffix)', () => {
+    assert.equal(shaFromDeployTag('develop-45d504b'), '45d504b');
+    assert.equal(shaFromDeployTag('develop-a1b2c3d4e5'), 'a1b2c3d4e5');
+  });
+
+  it('recovers the sha from a bare local-<sha> tag', () => {
+    assert.equal(shaFromDeployTag('local-45d504b'), '45d504b');
+  });
+
+  it('returns null for ambiguous slugged bare forms (release-/ref-)', () => {
+    // The slug/sha boundary is undecidable without guessing; a wrong guess is
+    // worse than scan-all, so these deliberately do NOT recover.
+    assert.equal(shaFromDeployTag('release-v1-4-2-45d504b'), null);
+    assert.equal(shaFromDeployTag('ref-feature-foo-45d504b'), null);
+  });
+
+  it('returns null for non-hex, too-short, and non-deploy tags', () => {
+    assert.equal(shaFromDeployTag('develop-nothex'), null);
+    assert.equal(shaFromDeployTag('develop-abc12'), null); // < 7 hex chars
+    assert.equal(shaFromDeployTag('latest'), null);
+    assert.equal(shaFromDeployTag(`sha256:${'a'.repeat(64)}`), null);
+  });
+});
+
+describe('shaFromImageRefTag (pull the sha out of a full image ref)', () => {
+  const REG = '494506752611.dkr.ecr.ap-south-1.amazonaws.com';
+  const REPO = 'us-shared-ap-south-1-ecr-repository-backend-api-reg-01';
+
+  it('recovers the sha from a tag-referenced image (registry has no port)', () => {
+    assert.equal(shaFromImageRefTag(`${REG}/${REPO}:develop-45d504b`), '45d504b');
+  });
+
+  it('recovers the sha from a full-suffix tag on an image ref', () => {
+    const tag = 'develop-a1b2c3d-20260101120000-4242-9f8e7d';
+    assert.equal(shaFromImageRefTag(`${REG}/${REPO}:${tag}`), 'a1b2c3d');
+  });
+
+  it('ignores a registry :port colon and reads the real trailing tag', () => {
+    assert.equal(shaFromImageRefTag(`localhost:5000/${REPO}:develop-45d504b`), '45d504b');
+  });
+
+  it('returns null for a digest-only ref (no tag to parse)', () => {
+    assert.equal(shaFromImageRefTag(`${REG}/${REPO}@sha256:${'d'.repeat(64)}`), null);
+  });
+
+  it('returns null for an untagged ref and for an unrecoverable tag', () => {
+    assert.equal(shaFromImageRefTag(`${REG}/${REPO}`), null);
+    assert.equal(shaFromImageRefTag(`${REG}/${REPO}:latest`), null);
   });
 });
