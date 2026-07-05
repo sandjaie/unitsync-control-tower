@@ -43,7 +43,7 @@ import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
 import { runDoctor } from './commands/doctor.js';
 import { rollbackBackend, rollbackBackendInteractive } from './commands/rollback.js';
-import { pruneTaskDefinitions } from './commands/prune.js';
+import { pruneTaskDefinitions, pruneTaskDefinitionsInteractive } from './commands/prune.js';
 import { confirmMigrationSafety } from './commands/migration-safety.js';
 import { parseArgs, type ParsedArgs } from './cli/args.js';
 
@@ -135,13 +135,16 @@ export async function runAction(
       else await rollbackBackend(clients, env, assumeYes);
       break;
     }
-    case 'prune':
+    case 'prune': {
       if (ctx.opts.dryRun) {
         await pruneDryRun(clients, env, pruneKeep);
         break;
       }
-      await pruneTaskDefinitions(clients, env, pruneKeep, assumeYes);
+      const interactiveTty = !ctx.commandMode && !ctx.opts.ci && Boolean(process.stdout.isTTY);
+      if (interactiveTty) await pruneTaskDefinitionsInteractive(clients, env, pruneKeep);
+      else await pruneTaskDefinitions(clients, env, pruneKeep, assumeYes);
       break;
+    }
     case 'build': {
       const sourceRef = await resolveActionSourceRef(ctx, repo);
       const targets = ctx.opts.targets ?? (ctx.opts.ci ? ['backend', 'flyway'] : await pickBuildTargets());

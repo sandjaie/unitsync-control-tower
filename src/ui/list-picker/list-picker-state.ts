@@ -6,7 +6,7 @@
  *   render layer and commands (rollback, prune) in Phase 3. Enter/Esc are NOT
  *   events here — they terminate the picker and are handled in run.ts.
  * Consumers: ui/list-picker/ListPicker.tsx, ui/list-picker/run.ts,
- *   commands/rollback.ts, tests.
+ *   commands/rollback.ts, commands/prune.ts, tests.
  * Feature: UnitSync deploy control tower — Phase 3 list navigation.
  */
 
