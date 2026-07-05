@@ -142,6 +142,9 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
 
   it('falls back to scan-all when the tag sha is not a real commit in this checkout', async () => {
     // A recovered-but-unresolvable sha must NOT be trusted as a diff base.
+    // `develop-deadbee` IS a recoverable bare tag (deadbee is 7 hex chars), so
+    // shaFromImageRefTag returns it and the ONLY route to fallback is
+    // tryResolveCommit rejecting it — this pins that git-validation gate.
     const { clients } = fakeClients(awsHandlersForLiveTag('deadbee', 'develop-deadbee'));
     const result = await scanCandidateMigrations(clients, env, { kind: 'local', path: root });
 
@@ -153,6 +156,9 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
       'V0005__renamed.sql',
     ]);
     assert.match(result.basis, /ALL .* migration file\(s\) as fallback/);
+    // NOT the scoped "changed since … tag sha" basis — proves it did not trust
+    // the unresolved sha as a diff base.
+    assert.doesNotMatch(result.basis, /changed since .* tag sha/);
   });
 
   it('falls back to scan-all for an ambiguous slugged tag (release-/ref-)', async () => {

@@ -242,4 +242,11 @@ describe('shaFromImageRefTag (pull the sha out of a full image ref)', () => {
     assert.equal(shaFromImageRefTag(`${REG}/${REPO}`), null);
     assert.equal(shaFromImageRefTag(`${REG}/${REPO}:latest`), null);
   });
+
+  it('returns null for a PORTED untagged ref (the registry:port colon is not a tag)', () => {
+    // Pins the `lastColon <= lastSlash` guard specifically: a `<` here would
+    // slice `5000/repo` as the tag. The portless untagged case above would
+    // still pass with `<`, so this is the assertion that catches that edit.
+    assert.equal(shaFromImageRefTag('localhost:5000/repo'), null);
+  });
 });

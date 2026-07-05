@@ -436,8 +436,11 @@ function compact(statement: string): string {
 /**
  * Render the operator-facing contract-migration warning. Findings are capped
  * at MAX_SHOWN_FINDINGS with a `… and N more` line so the fail-safe scan-all
- * path (which can surface a large historical backlog) stays readable. Exported
- * for tests; the gate decision and the returned findings[] are unaffected.
+ * path (which can surface a large historical backlog) stays readable. The cap
+ * is unconditional — it also fires on a scoped scan with >12 findings — so the
+ * suffix does not assert the scan basis (the `Basis:` line already states it).
+ * Exported for tests; the gate decision and the returned findings[] are
+ * unaffected — the full set remains available via `--json`/the audit record.
  */
 export function formatContractWarning(result: MigrationSafetyResult): string {
   const shown = result.findings.slice(0, MAX_SHOWN_FINDINGS);
@@ -445,10 +448,11 @@ export function formatContractWarning(result: MigrationSafetyResult): string {
   const findings = shown
     .map((finding) => `x ${finding.file}\n  ${finding.rule}: ${finding.snippet}`)
     .join('\n');
-  const more =
-    hidden > 0
-      ? `\n… and ${hidden} more (could not scope to new-since-live; full history scanned)`
-      : '';
+  // The `Basis:` line above already states WHY this many files were scanned
+  // (scoped-since-live vs. scan-all fallback); the suffix only reports how many
+  // findings were withheld from the display, without re-asserting the basis
+  // (the cap is unconditional, so a scoped scan with >12 findings can hit it).
+  const more = hidden > 0 ? `\n… and ${hidden} more (see basis above; full list in --json)` : '';
   return [
     'This violates UnitSync\'s additive-only production migration policy.',
     `Basis: ${result.basis}.`,
