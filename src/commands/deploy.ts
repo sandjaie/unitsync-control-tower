@@ -390,9 +390,16 @@ async function pruneAfterSuccess(
         : '',
     );
   } catch (e) {
+    // Prune failure is NON-FATAL — the deploy already succeeded. Surface the
+    // warning AND still mark prune done so the live view reaches its terminal
+    // success state (the reducer keys success on prune-done); otherwise the
+    // panel would sit amber forever while the result/audit say success
+    // (Codex review). clackReporter emits the warn via p.log.warn, unchanged
+    // from develop; the Ink view now renders warn notes too.
     reporter.note('warn', [
       `Deploy succeeded, but task-definition pruning failed: ${(e as Error).message}`,
     ]);
+    reporter.stageDone('prune', '');
   }
 }
 

@@ -74,17 +74,31 @@ export function DeployView({
         </Box>
       )}
 
-      {/* The migration-safety notice(s) render as their own framed block, and
-          via <Static> so they persist in scrollback after unmount. */}
-      <Static items={state.notes.filter((n) => n.kind === 'migration-safety')}>
-        {(note, i) => (
-          <Box key={i} flexDirection="column" marginTop={1} borderStyle="round" borderColor="yellow" paddingX={1}>
-            <Text color="yellow">⚠ Migration Safety</Text>
-            {note.lines.map((line, j) => (
-              <Text key={j} dimColor>{line}</Text>
-            ))}
-          </Box>
-        )}
+      {/* ALL notes render via <Static> so they persist in scrollback after
+          unmount — the migration-safety notice as its own framed block, and
+          warn/info (e.g. a non-fatal prune failure) as a colored line so an
+          interactive operator never loses a warning the CLI/audit recorded. */}
+      <Static items={[...state.notes]}>
+        {(note, i) =>
+          note.kind === 'migration-safety' ? (
+            <Box key={i} flexDirection="column" marginTop={1} borderStyle="round" borderColor="yellow" paddingX={1}>
+              <Text color="yellow">⚠ Migration Safety</Text>
+              {note.lines.map((line, j) => (
+                <Text key={j} dimColor>{line}</Text>
+              ))}
+            </Box>
+          ) : (
+            <Box key={i} flexDirection="column" marginTop={1}>
+              {note.lines.map((line, j) =>
+                note.kind === 'warn' ? (
+                  <Text key={j} color="yellow">⚠ {line}</Text>
+                ) : (
+                  <Text key={j}>{line}</Text>
+                ),
+              )}
+            </Box>
+          )
+        }
       </Static>
 
       <HelpBar hints={[HINT.back]} />

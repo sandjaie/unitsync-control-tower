@@ -61,10 +61,22 @@ export async function runDeployView(
     { exitOnCtrlC: true },
   );
 
-  const outcome = await Promise.race([
-    deployPromise.then((r) => ({ kind: 'result' as const, r })),
-    waitUntilUnmounted(app).then(() => ({ kind: 'unmounted' as const })),
-  ]);
+  let outcome: { kind: 'result'; r: DeployResult } | { kind: 'unmounted' };
+  try {
+    outcome = await Promise.race([
+      deployPromise.then((r) => ({ kind: 'result' as const, r })),
+      waitUntilUnmounted(app).then(() => ({ kind: 'unmounted' as const })),
+    ]);
+  } catch (e) {
+    // The deploy THREW (build failure, in-flight refusal, register throw after
+    // migration, …) rather than returning a structured DeployResult. The Ink
+    // app is still mounted — tear it down before the error propagates, or it
+    // corrupts the menu (Codex review). Then re-throw so the caller's outer
+    // catch records the audit + surfaces the error, exactly as the clack path.
+    if (!detached) app.unmount();
+    await waitUntilUnmounted(app);
+    throw e;
+  }
 
   if (outcome.kind === 'result') {
     // Deploy finished; leave the final frame briefly, then unmount.

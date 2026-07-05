@@ -129,6 +129,27 @@ describe('reduceDeployEvent', () => {
     assert.deepEqual(s.notes, [{ kind: 'migration-safety', lines: ['forward only'] }]);
   });
 
+  it('a NON-fatal prune failure (warn note + prune done) still reaches terminal success', () => {
+    // Regression (Codex review): prune failing after a successful deploy must
+    // still emit prune-done so the panel reaches its terminal success state —
+    // otherwise it sits amber forever while the result/audit say success. The
+    // warn note is captured so the render layer can surface it.
+    const upToSmoke = ['build', 'migrate', 'register', 'roll', 'verify', 'smoke'] as const;
+    const events: DeployEvent[] = [
+      ...upToSmoke.flatMap((stage): DeployEvent[] => [
+        { t: 'start', stage, label: stage },
+        { t: 'done', stage, summary: stage },
+      ]),
+      { t: 'start', stage: 'prune', label: 'prune' },
+      { t: 'note', kind: 'warn', lines: ['pruning failed: throttled'] },
+      { t: 'done', stage: 'prune', summary: '' }, // non-fatal: prune done even though it failed
+    ];
+    const s = run(events);
+    assert.equal(s.ok, true);
+    assert.equal(deployTone(s), 'good');
+    assert.ok(s.notes.some((n) => n.kind === 'warn' && n.lines[0]?.includes('pruning failed')));
+  });
+
   it('is total — an unknown/out-of-order event is a no-op, never a throw', () => {
     assert.doesNotThrow(() =>
       run([{ t: 'done', stage: 'smoke', summary: 'x' }]), // done before start
