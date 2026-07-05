@@ -93,6 +93,24 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
     };
   }
 
+  // Live image referenced by TAG (…:develop-<sha>) rather than digest — the
+  // real staging shape. No DescribeImages round-trip is needed: the sha is
+  // already in the tag.
+  function awsHandlersForLiveTag(sha: string, tag = `develop-${sha.slice(0, 7)}`) {
+    return {
+      DescribeServicesCommand: {
+        services: [{ taskDefinition: 'arn:aws:ecs:x:1:task-definition/backend-family:7' }],
+      },
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: {
+          containerDefinitions: [
+            { name: 'backend-api', image: `${env.ecr.registry}/${env.ecr.backendRepo}:${tag}` },
+          ],
+        },
+      },
+    };
+  }
+
   it('includes commits since live, working-tree edits, untracked, gitignored, and renamed migrations', async () => {
     const { clients } = fakeClients(awsHandlersForLive(liveSha));
     const result = await scanCandidateMigrations(clients, env, { kind: 'local', path: root });
@@ -105,6 +123,45 @@ describe('scanCandidateMigrations candidate selection (temp git repo)', () => {
       'V0005__renamed.sql',
     ]);
     assert.match(result.basis, /working tree \+ untracked included/);
+  });
+
+  it('scopes to changed-since files when the live image is TAG-referenced (develop-<sha>)', async () => {
+    const { clients } = fakeClients(awsHandlersForLiveTag(liveSha));
+    const result = await scanCandidateMigrations(clients, env, { kind: 'local', path: root });
+
+    const names = result.scannedFiles.map((f) => f.split('/').pop());
+    assert.deepEqual(names, [
+      'V0002__committed.sql',
+      'V0003__untracked.sql',
+      'V0004__ignored.sql',
+      'V0005__renamed.sql',
+    ]);
+    assert.match(result.basis, /tag sha/);
+    assert.match(result.basis, /working tree \+ untracked included/);
+  });
+
+  it('falls back to scan-all when the tag sha is not a real commit in this checkout', async () => {
+    // A recovered-but-unresolvable sha must NOT be trusted as a diff base.
+    const { clients } = fakeClients(awsHandlersForLiveTag('deadbee', 'develop-deadbee'));
+    const result = await scanCandidateMigrations(clients, env, { kind: 'local', path: root });
+
+    const names = result.scannedFiles.map((f) => f.split('/').pop());
+    assert.deepEqual(names, [
+      'V0002__committed.sql',
+      'V0003__untracked.sql',
+      'V0004__ignored.sql',
+      'V0005__renamed.sql',
+    ]);
+    assert.match(result.basis, /ALL .* migration file\(s\) as fallback/);
+  });
+
+  it('falls back to scan-all for an ambiguous slugged tag (release-/ref-)', async () => {
+    const { clients } = fakeClients(
+      awsHandlersForLiveTag(liveSha, `release-v1-4-2-${liveSha.slice(0, 7)}`),
+    );
+    const result = await scanCandidateMigrations(clients, env, { kind: 'local', path: root });
+
+    assert.match(result.basis, /ALL .* migration file\(s\) as fallback/);
   });
 
   it('falls back to scanning ALL migration files when the live basis cannot be derived', async () => {

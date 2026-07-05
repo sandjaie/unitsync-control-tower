@@ -17,7 +17,7 @@ import type { AwsClients } from '../aws/clients.js';
 import { imageTagsForDigest } from '../aws/ecr.js';
 import { liveBackendImage } from '../aws/ecs.js';
 import type { EnvConfig } from '../config/environments.js';
-import { assertAppRepo, deployTagSha } from '../build/docker.js';
+import { assertAppRepo, shaFromDeployTag, shaFromImageRefTag } from '../build/docker.js';
 import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
 
 interface ContractRule {
@@ -220,13 +220,33 @@ async function migrationFilesChangedSinceLive(
 ): Promise<CandidateSelection> {
   try {
     const liveImage = await liveBackendImage(clients, env);
-    const digest = liveImage.match(/@(sha256:[0-9a-f]{64})$/)?.[1];
-    if (!digest) {
-      return { files: [], basis: 'live backend image is not a digest ref', reliable: false };
+
+    // Preferred: the live image is TAG-referenced (…:develop-<sha>) — the sha
+    // is already IN the ref, so recover it directly with no ECR round-trip.
+    const tagSha = shaFromImageRefTag(liveImage);
+    if (tagSha) {
+      const commit = tryResolveCommit(root, tagSha);
+      if (commit) {
+        return diffSinceLive(root, commit, `live backend tag sha ${tagSha}`);
+      }
+      // Recovered a sha but it is not a commit in this checkout — do NOT trust
+      // it as a diff base. Fall through to the digest path / scan-all.
     }
 
+    // Fallback: a DIGEST-referenced image (…@sha256:…) — look the digest's ECR
+    // tags up and recover the sha from a recognized deploy tag among them.
+    const digest = liveImage.match(/@(sha256:[0-9a-f]{64})$/)?.[1];
+    if (!digest) {
+      return {
+        files: [],
+        basis: `live backend image tag is not a recognized deploy tag (${liveImage.split('/').pop()})`,
+        reliable: false,
+      };
+    }
     const tags = await imageTagsForDigest(clients, env, env.ecr.backendRepo, digest);
-    const shortSha = tags.map((tag) => deployTagSha(tag)).find((sha): sha is string => sha !== null);
+    const shortSha = tags
+      .map((tag) => shaFromDeployTag(tag))
+      .find((sha): sha is string => sha !== null);
     if (!shortSha) {
       return {
         files: [],
@@ -234,41 +254,15 @@ async function migrationFilesChangedSinceLive(
         reliable: false,
       };
     }
-
-    const liveCommit = git(root, ['rev-parse', '--verify', `${shortSha}^{commit}`]);
-    // Diff the WORKING TREE against the live commit (no `..HEAD`): the Docker
-    // build bakes the working tree, so uncommitted migration edits MUST be in
-    // the candidate set. Untracked migration files are unioned in separately —
-    // `git diff` cannot see them.
-    // --no-renames: a modified-and-renamed migration would otherwise be
-    // classified R and slip past the AM filter — Flyway would run it as a new
-    // version, unscanned. With renames off it appears as a plain A.
-    const changed = git(root, [
-      'diff',
-      '--name-only',
-      '--no-renames',
-      '--diff-filter=AM',
-      liveCommit,
-      '--',
-      MIGRATION_DIR,
-    ]).split('\n');
-    // No --exclude-standard: even a GITIGNORED migration gets baked into the
-    // image by the Docker build, so it must be scanned. The isMigrationFile
-    // filter keeps editor droppings out of the candidate set.
-    const untracked = git(root, [
-      'ls-files',
-      '--others',
-      '--',
-      MIGRATION_DIR,
-    ]).split('\n');
-    const names = [...new Set([...changed, ...untracked])]
-      .filter((name) => isMigrationFile(name))
-      .sort();
-    return {
-      files: names,
-      basis: `migrations changed since live backend ${shortSha} (working tree + untracked included)`,
-      reliable: true,
-    };
+    const commit = tryResolveCommit(root, shortSha);
+    if (!commit) {
+      return {
+        files: [],
+        basis: `live backend digest sha ${shortSha} is not a commit in this checkout`,
+        reliable: false,
+      };
+    }
+    return diffSinceLive(root, commit, `live backend ${shortSha}`);
   } catch (e) {
     return {
       files: [],
@@ -276,6 +270,50 @@ async function migrationFilesChangedSinceLive(
       reliable: false,
     };
   }
+}
+
+/** Resolve a (short or full) sha to a commit in `root`, or null if it is not a
+ *  real commit here. This is the safety gate: a recovered sha is trusted as a
+ *  diff base only after this succeeds. */
+function tryResolveCommit(root: string, sha: string): string | null {
+  try {
+    return git(root, ['rev-parse', '--verify', `${sha}^{commit}`]);
+  } catch {
+    return null;
+  }
+}
+
+/** The candidate set of migrations the build would bake that `liveCommit` does
+ *  not have: working-tree changes since liveCommit PLUS untracked files. */
+function diffSinceLive(root: string, liveCommit: string, shaLabel: string): CandidateSelection {
+  // Diff the WORKING TREE against the live commit (no `..HEAD`): the Docker
+  // build bakes the working tree, so uncommitted migration edits MUST be in
+  // the candidate set. Untracked migration files are unioned in separately —
+  // `git diff` cannot see them.
+  // --no-renames: a modified-and-renamed migration would otherwise be
+  // classified R and slip past the AM filter — Flyway would run it as a new
+  // version, unscanned. With renames off it appears as a plain A.
+  const changed = git(root, [
+    'diff',
+    '--name-only',
+    '--no-renames',
+    '--diff-filter=AM',
+    liveCommit,
+    '--',
+    MIGRATION_DIR,
+  ]).split('\n');
+  // No --exclude-standard: even a GITIGNORED migration gets baked into the
+  // image by the Docker build, so it must be scanned. The isMigrationFile
+  // filter keeps editor droppings out of the candidate set.
+  const untracked = git(root, ['ls-files', '--others', '--', MIGRATION_DIR]).split('\n');
+  const names = [...new Set([...changed, ...untracked])]
+    .filter((name) => isMigrationFile(name))
+    .sort();
+  return {
+    files: names,
+    basis: `migrations changed since ${shaLabel} (working tree + untracked included)`,
+    reliable: true,
+  };
 }
 
 /**
