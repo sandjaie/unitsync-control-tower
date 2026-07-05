@@ -24,9 +24,19 @@ Run `uct` with no arguments. It walks you through:
 every 7 seconds, flashes anything that changed, keeps a short event log of
 what happened (rollout transitions, tasks coming and going, health flips),
 and shows a register → roll → verify → smoke → prune stage tracker while a
-rollout is converging. Press **Esc** or **q** to come back to the menu.
+rollout is converging. Press **Esc** to come back to the menu.
 `uct status` / `uct status --json` from the command line are unchanged:
 one snapshot, then exit.
+
+**Deploy and migrate are also a live view.** Selecting **deploy** or
+**migrate** in the interactive menu opens a persistent panel showing every
+stage of the sequence (preflight → build → migrate gate → register → roll →
+verify → smoke → prune) with live per-stage state and a scrolling roll-log
+pane. Press **Esc** to return to the menu at any time — the deploy itself
+keeps running on ECS; it does not stop or roll back just because you left
+the panel. Use `uct status` or `uct logs` to keep watching it from outside.
+Command mode (`uct deploy`, `uct migrate`, `--ci`) is unchanged: the same
+clack spinner/log output as before, no Ink panel.
 
 ## Choosing a source ref
 

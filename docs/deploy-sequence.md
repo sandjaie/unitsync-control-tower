@@ -2,6 +2,8 @@
 
 Companion to [`README.md`](./README.md). This is the one path that **mutates live AWS**, so understand it before changing `src/commands/deploy.ts` or `src/aws/ecs.ts`. Every design choice below traces to a specific adversarial-review finding.
 
+The interactive live deploy view (`ui/deploy-view/`) is purely presentational — it renders the same stage transitions via the `DeployReporter` seam; every gate, conditional, digest check, pre-deploy-live capture, and rollback path below is unchanged by it.
+
 ## Preconditions (enforced in code)
 
 - **Account guard** — `assertAccount()` runs in `index.ts main()` before every AWS-backed action. A profile resolving to the wrong account aborts before any mutation. Production is unreachable (`resolveEnv('production')` throws). Help and explicit frontend-only local builds do not require AWS login.
