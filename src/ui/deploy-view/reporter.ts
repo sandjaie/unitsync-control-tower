@@ -14,7 +14,7 @@
 
 import * as p from '@clack/prompts';
 
-export type DeployStage = 'build' | 'migrate' | 'register' | 'roll' | 'verify' | 'smoke' | 'prune';
+export type DeployStage = 'build' | 'sync' | 'invalidate' | 'migrate' | 'register' | 'roll' | 'verify' | 'smoke' | 'prune';
 export type NoteKind = 'migration-safety' | 'info' | 'warn';
 
 export interface DeployReporter {
