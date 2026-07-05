@@ -62,3 +62,15 @@ export function selectedIds(state: PickerState): string[] {
 export function cursorRow(state: PickerState): PickerRow | undefined {
   return state.rows[state.cursor];
 }
+
+/** The ids Enter confirms. In 'single' mode this is the CURSOR row (if it is
+ *  selectable) — the operator confirms what they navigated to, not a stale
+ *  pre-selection; a locked cursor row yields none. In 'multi' mode it is the
+ *  full checked set (`selectedIds`). */
+export function confirmedIds(state: PickerState): string[] {
+  if (state.mode === 'single') {
+    const row = cursorRow(state);
+    return row && row.selectable ? [row.id] : [];
+  }
+  return selectedIds(state);
+}

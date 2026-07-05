@@ -5,6 +5,7 @@ import {
   reducePicker,
   selectedIds,
   cursorRow,
+  confirmedIds,
   type PickerRow,
   type PickerEvent,
 } from '../src/ui/list-picker/list-picker-state.js';
@@ -61,6 +62,27 @@ describe('reducePicker multi-select', () => {
     const pre = rows([['a', true, true], ['b', true, true]]);
     const s = run(pre, 'multi', [{ kind: 'toggle' }]); // toggle row a off
     assert.deepEqual(selectedIds(s), ['b']);
+  });
+});
+
+describe('confirmedIds', () => {
+  it('single mode confirms the CURSOR row, even when a different row is pre-selected', () => {
+    const pre = rows([['a', true, false], ['b', true, true], ['c', true, false]]); // b pre-selected
+    const s = run(pre, 'single', [{ kind: 'moveDown' }, { kind: 'moveDown' }]); // cursor -> c, no toggle
+    assert.deepEqual(confirmedIds(s), ['c']);
+  });
+
+  it('single mode returns [] when the cursor rests on a locked row', () => {
+    const locked = rows([['a', true, false], ['b', false, false], ['c', true, false]]);
+    const s = run(locked, 'single', [{ kind: 'moveDown' }]); // cursor -> locked 'b'
+    assert.deepEqual(confirmedIds(s), []);
+  });
+
+  it('multi mode returns the full selected set (same as selectedIds)', () => {
+    const rs = rows([['a', true, false], ['b', true, false], ['c', true, false]]);
+    const s = run(rs, 'multi', [{ kind: 'toggle' }, { kind: 'moveDown' }, { kind: 'moveDown' }, { kind: 'toggle' }]);
+    assert.deepEqual(confirmedIds(s), selectedIds(s));
+    assert.deepEqual(confirmedIds(s), ['a', 'c']);
   });
 });
 

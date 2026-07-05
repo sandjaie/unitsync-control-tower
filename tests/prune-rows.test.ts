@@ -10,12 +10,21 @@ const plans: FamilyPrunePlan[] = [
 const rows = prunePickerRows(plans, 'b:43'); // b:43 is live
 
 describe('prunePickerRows', () => {
+  it('orders rows per-family, kept then doomed, in the plans order', () => {
+    assert.deepEqual(rows.map((r) => r.id), ['b:43', 'b:42', 'b:41', 'b:40', 'f:9', 'f:8']);
+  });
+
   it('pre-checks the doomed rows and makes them selectable (deselect to rescue)', () => {
     for (const id of ['b:41', 'b:40', 'f:8']) {
       const r = rows.find((x) => x.id === id)!;
       assert.equal(r.selectable, true, id);
       assert.equal(r.selected, true, id);
     }
+  });
+
+  it("tags a doomed row's badge with its family name", () => {
+    const b41 = rows.find((x) => x.id === 'b:41')!;
+    assert.equal(b41.badges.includes('backend'), true);
   });
 
   it('locks the kept rows with a KEPT badge and never selects them', () => {

@@ -32,6 +32,7 @@ describe('rollbackPickerRows', () => {
     const r42 = rows.find((r) => r.id === 'arn:.../fam:42')!;
     assert.equal(r42.label, 'rev 42');
     assert.equal(r42.badges.includes('bbbbbbb'), true);
+    assert.equal(r42.badges.includes('2d 0h'), true); // NOW - registeredAt = exactly 2 days
     const r41 = rows.find((r) => r.id === 'arn:.../fam:41')!;
     assert.equal(r41.badges.includes('—'), true); // missing sha rendered as —
   });
