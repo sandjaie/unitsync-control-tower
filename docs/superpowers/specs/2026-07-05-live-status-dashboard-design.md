@@ -110,6 +110,7 @@ This module carries all the tests (see Testing).
   Ctrl+C exits the process like everywhere else in uct.
 - `src/index.ts` interactive path: `case 'status'` → command mode keeps
   `showStatus(...)`; interactive mode calls `runDashboard(...)`.
+  (Implementation note: runDashboard lives in Dashboard.tsx rather than a separate run.ts — one JSX file.)
 
 clack and Ink never render concurrently: the clack prompt completes before
 the Ink app mounts, and the Ink app fully unmounts before the menu loop
@@ -125,7 +126,7 @@ redraws.
 
 ### Dependencies & build
 
-- New runtime deps: `ink` (v5) + `react` (v18 peer). Repo is already
+- New runtime deps: `ink` (v7) + `react` (v19 peer) — v5/v18 at design time; v7/v19 was current at implementation. Repo is already
   ESM/NodeNext — compatible.
 - `tsconfig.json` gains `"jsx": "react-jsx"` so `Dashboard.tsx` compiles
   through the existing `tsc` build; no bundler, no other toolchain change.

@@ -82,7 +82,7 @@ uct build                # prompt for backend images and/or local frontend artif
 uct build --targets backend,flyway
 uct build --targets frontends
 uct deploy --dry-run     # read-only preview: repo/sha, preflight, service state — mutates nothing
-uct status               # service / tasks / RDS / health snapshot
+uct status               # one-shot snapshot (interactive menu opens the LIVE dashboard instead)
 uct status --json        # same, machine-readable (doctor supports --json too)
 uct logs --since 30      # recent backend CloudWatch logs
 uct doctor               # preflight: creds, ECR, service, ALB health-check path, RDS, secret

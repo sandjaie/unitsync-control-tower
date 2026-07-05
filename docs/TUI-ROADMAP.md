@@ -21,7 +21,7 @@ Standing principles (apply to every phase):
 
 ---
 
-## Phase 1 — Live status dashboard  ✅ designed, in progress
+## Phase 1 — Live status dashboard  ✅ shipped
 
 Spec: `docs/superpowers/specs/2026-07-05-live-status-dashboard-design.md`
 

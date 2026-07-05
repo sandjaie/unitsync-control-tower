@@ -62,7 +62,10 @@ src/
 └── ui/
     ├── wizard.ts         @clack/prompts flows (action menu, target selection, confirm)
     ├── theme.ts          banner, glyphs, emerald accent — the "wow"
-    └── format.ts         shared display formatters (shortArn)
+    ├── format.ts         shared display formatters (shortArn)
+    └── dashboard/
+        ├── snapshot-diff.ts  pure diff/events/stage-inference for the live dashboard (all tested)
+        └── Dashboard.tsx     Ink render layer + runDashboard (interactive Status)
 ```
 
 **Golden rule:** AWS resource names live ONLY in `config/environments.ts`. They come from the infra repo's `dump-staging-outputs.sh --flat`. When infra renames a resource, that file is the one place to change.
