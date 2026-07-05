@@ -480,6 +480,7 @@ describe("runAction 'status' dispatch keeps the command-mode one-shot contract",
       runAction('status', clients, env, undefined, {
         commandMode: true,
         opts: cliOpts({ json: true }),
+        statusDeps: { smokeFn: smokeGreen }, // hermetic: no real HTTPS probes
       }),
     );
     // Exactly one newline-terminated JSON object on stdout — the CI contract.

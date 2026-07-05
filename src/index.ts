@@ -98,7 +98,10 @@ export async function runAction(
   clients: ReturnType<typeof makeClients>,
   env: ReturnType<typeof resolveEnv>,
   repo: string | undefined,
-  ctx: { commandMode: boolean; opts: ParsedArgs },
+  // statusDeps: test seam only — lets the dispatch-level status test inject
+  // the same smokeFn stub showStatus/runDoctor already accept, so it never
+  // fires real HTTPS probes from the test runner.
+  ctx: { commandMode: boolean; opts: ParsedArgs; statusDeps?: Parameters<typeof showStatus>[3] },
 ): Promise<void> {
   const assumeYes = ctx.opts.yes || ctx.opts.ci;
   const pruneKeep = ctx.opts.keep ?? DEFAULT_PRUNE_KEEP;
@@ -111,7 +114,7 @@ export async function runAction(
     case 'status':
       // Command mode keeps the one-shot/JSON contract; the interactive menu
       // opens the live dashboard (Esc/q returns here).
-      if (ctx.commandMode) await showStatus(clients, env, ctx.opts.json);
+      if (ctx.commandMode) await showStatus(clients, env, ctx.opts.json, ctx.statusDeps ?? {});
       else await runDashboard(clients, env);
       break;
     case 'logs':
