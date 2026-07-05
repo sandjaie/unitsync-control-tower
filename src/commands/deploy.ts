@@ -176,8 +176,13 @@ export async function deployBackend(
   if (stabilised) {
     reporter.stageDone('roll', 'Rollout converged');
   } else {
-    // Keep roll "active" until verify decides — do NOT mark roll done here.
-    reporter.stageProgress('roll', 'Rollout did not cleanly converge — checking settled state');
+    // Close out the roll stage before the verify stage starts. This matches
+    // develop, which called roll.stop(...) exactly once on BOTH branches; the
+    // settled-state arbiter below runs on the verify stage. Not closing it
+    // left the clackReporter roll spinner live while verify started a second
+    // one (two concurrent spinners corrupting the terminal), and left the Ink
+    // roll row stuck 'active' after a successful slow converge.
+    reporter.stageDone('roll', 'Rollout did not cleanly converge — checking settled state');
   }
 
   // ── 4. Circuit-breaker rollback detection ───────────────────────────────────
@@ -372,11 +377,17 @@ async function pruneAfterSuccess(
     reporter.stageStart('prune', 'Pruning stale task-definition revisions');
     const results = await pruneDeployTaskDefinitions(clients, env, keep);
     const total = results.reduce((sum, result) => sum + result.deregistered.length, 0);
+    // Command-mode parity (byte-for-byte with develop): the prune summary is a
+    // single p.log.info line ONLY when something was actually pruned, and
+    // NOTHING when total === 0. We signal that "nothing to say" case with an
+    // EMPTY summary; clackReporter stays silent on it, while the Ink reducer
+    // still records prune as done (its terminal-success marker). See
+    // clackReporter's prune handling in ui/deploy-view/reporter.ts.
     reporter.stageDone(
       'prune',
       total > 0
         ? `Pruned ${total} stale task-definition revision(s); kept newest ${keep} per family.`
-        : `No stale revisions to prune; kept newest ${keep} per family.`,
+        : '',
     );
   } catch (e) {
     reporter.note('warn', [

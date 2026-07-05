@@ -440,6 +440,195 @@ describe('deployBackend gate table', () => {
   });
 });
 
+describe('deployBackend failure-stage -> view-stage mapping (event level)', () => {
+  // The reducer's `failed` branch is stage-AGNOSTIC — the ONLY place a
+  // mis-mapping (wrong view stage), a DROPPED stageFailed (panel never turns
+  // red), or a lost migration-safety note can be caught is here, at the
+  // deploy.ts -> DeployEvent boundary. Each case pins: the exact view stage
+  // that turns red, that DeployResult.failedStage is unchanged, and whether the
+  // forward-only migration-safety note fires (only on migrationApplied paths).
+  const failedStages = (events: DeployEvent[]): string[] =>
+    events.filter((e): e is Extract<DeployEvent, { t: 'failed' }> => e.t === 'failed').map((e) => e.stage);
+  const hasSafetyNote = (events: DeployEvent[]): boolean =>
+    events.some((e) => e.t === 'note' && e.kind === 'migration-safety');
+
+  it('migrate gate failure -> stageFailed(migrate); no safety note (migration never applied)', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: liveOn(OLD),
+      ...registerHandlers(NEW),
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:task/1' }] },
+      DescribeTasksCommand: {
+        tasks: [{ lastStatus: 'STOPPED', containers: [{ name: 'flyway-migrate', exitCode: 1 }] }],
+      },
+    });
+    const { reporter, events } = captureReporter();
+    const result = await deployBackend(
+      clients, env,
+      { runMigrate: true, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { reporter },
+    );
+    assert.equal(result.failedStage, 'migrate');
+    assert.deepEqual(failedStages(events), ['migrate']);
+    assert.equal(hasSafetyNote(events), false); // gate failed BEFORE the DB changed
+  });
+
+  it('register failure -> stageFailed(register); after a migration, the safety note fires', async () => {
+    // runMigrate:true registers TWICE — flyway (migrate gate) first, backend
+    // second. Let the flyway register succeed and the BACKEND register throw,
+    // so the failure lands on the register stage AFTER the DB was migrated.
+    const { clients } = fakeClients({
+      DescribeServicesCommand: liveOn(OLD),
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: {
+          family: 'backend-family',
+          containerDefinitions: [
+            { name: 'backend-api', image: 'old-image' },
+            { name: 'flyway-migrate', image: 'old-image' },
+          ],
+        },
+      },
+      RegisterTaskDefinitionCommand: [
+        { taskDefinition: { taskDefinitionArn: 'arn:aws:ecs:ap-south-1:1:task-definition/flyway-family:9' } },
+        () => {
+          throw new Error('AccessDeniedException: RegisterTaskDefinition');
+        },
+      ],
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:task/1' }] },
+      DescribeTasksCommand: {
+        tasks: [{ lastStatus: 'STOPPED', containers: [{ name: 'flyway-migrate', exitCode: 0 }] }],
+      },
+    });
+    const { reporter, events } = captureReporter();
+    await assert.rejects(
+      deployBackend(
+        clients, env,
+        { runMigrate: true, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+        { reporter },
+      ),
+      /RegisterTaskDefinition/,
+    );
+    assert.deepEqual(failedStages(events), ['register']);
+    assert.equal(hasSafetyNote(events), true); // migration already applied -> forward-only notice
+  });
+
+  it('UpdateService failure -> stageFailed(roll), never a breaker rollback', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: liveOn(OLD),
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: () => {
+        throw new Error('AccessDeniedException: not authorized');
+      },
+    });
+    const { reporter, events } = captureReporter();
+    const result = await deployBackend(
+      clients, env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { reporter },
+    );
+    assert.equal(result.failedStage, 'roll');
+    assert.deepEqual(failedStages(events), ['roll']);
+    assert.equal(hasSafetyNote(events), false);
+  });
+
+  it('post-roll-verify read failure -> stageFailed(verify)', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD),
+        settled(NEW),
+        () => {
+          throw new Error('DescribeServices throttled');
+        },
+      ],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const { reporter, events } = captureReporter();
+    const result = await deployBackend(
+      clients, env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeGreen, reporter },
+    );
+    assert.equal(result.failedStage, 'post-roll-verify');
+    assert.deepEqual(failedStages(events), ['verify']);
+  });
+
+  it('rollout-timeout -> stageFailed(verify) (the arbiter is a verify-stage failure in the view)', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [liveOn(OLD), rollingBoth(NEW, OLD)],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const { reporter, events } = captureReporter();
+    const result = await deployBackend(
+      clients, env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: { intervalMs: 1, maxWaitSeconds: 0 }, smokeFn: smokeGreen, reporter },
+    );
+    assert.equal(result.failedStage, 'rollout-timeout');
+    assert.deepEqual(failedStages(events), ['verify']);
+  });
+
+  it('smoke failure with a distinct prior revision -> stageFailed(smoke) + reverts', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [liveOn(OLD), settled(NEW), liveOn(NEW), settled(OLD), liveOn(OLD)],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const { reporter, events } = captureReporter();
+    const result = await deployBackend(
+      clients, env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeRed, reporter },
+    );
+    assert.equal(result.failedStage, 'smoke');
+    // Every stageFailed on this path must be on the smoke stage (the revert
+    // reporting also lives on smoke) — never a stray verify/roll red row.
+    assert.deepEqual([...new Set(failedStages(events))], ['smoke']);
+  });
+
+  it('smoke failure with no distinct prior revision -> stageFailed(smoke)', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [liveOn(OLD), settled(OLD), liveOn(OLD)],
+      ...registerHandlers(OLD), // register returns the SAME revision that is live
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const { reporter, events } = captureReporter();
+    const result = await deployBackend(
+      clients, env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeRed, reporter },
+    );
+    assert.equal(result.failedStage, 'smoke');
+    assert.deepEqual(failedStages(events), ['smoke']);
+  });
+
+  it('circuit-breaker rollback AFTER a migration -> stageFailed(verify) + safety note', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [liveOn(OLD), rollingBoth(NEW, OLD), settled(OLD), liveOn(OLD)],
+      ...registerHandlers(NEW),
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:task/1' }] },
+      DescribeTasksCommand: {
+        tasks: [{ lastStatus: 'STOPPED', containers: [{ name: 'flyway-migrate', exitCode: 0 }] }],
+      },
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const { reporter, events } = captureReporter();
+    const result = await deployBackend(
+      clients, env,
+      { runMigrate: true, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeGreen, reporter },
+    );
+    assert.equal(result.failedStage, 'circuit-breaker-rollback');
+    assert.deepEqual(failedStages(events), ['verify']);
+    assert.equal(hasSafetyNote(events), true);
+  });
+});
+
 describe('migrateOnly', () => {
   it('rejects non-digest refs', async () => {
     const { clients } = fakeClients({});

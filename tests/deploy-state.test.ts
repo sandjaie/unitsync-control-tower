@@ -68,6 +68,62 @@ describe('reduceDeployEvent', () => {
     assert.equal(deployDone(s), true);
   });
 
+  it('a backend-only success (no migrate) still reaches ok=true', () => {
+    // A real `uct deploy --skip-migrate` (runMigrate:false) never emits the
+    // migrate stage; it must NOT leave the panel stuck on "● deploying".
+    const stages = ['build', 'register', 'roll', 'verify', 'smoke', 'prune'] as const;
+    const s = run(stages.flatMap((stage) => [
+      { t: 'start', stage, label: stage },
+      { t: 'done', stage, summary: `${stage} ok` },
+    ]));
+    assert.equal(phaseOf(s, 'migrate'), 'pending'); // never exercised
+    assert.equal(s.ok, true);
+    assert.equal(deployTone(s), 'good');
+    assert.equal(deployDone(s), true);
+  });
+
+  it('a migrate-only success (no register/roll/verify/smoke) still reaches ok=true', () => {
+    // `uct migrate` runs only the gate + prune; the backend stages never fire.
+    const stages = ['build', 'migrate', 'prune'] as const;
+    const s = run(stages.flatMap((stage) => [
+      { t: 'start', stage, label: stage },
+      { t: 'done', stage, summary: `${stage} ok` },
+    ]));
+    for (const stage of ['register', 'roll', 'verify', 'smoke'] as const) {
+      assert.equal(phaseOf(s, stage), 'pending');
+    }
+    assert.equal(s.ok, true);
+    assert.equal(deployTone(s), 'good');
+  });
+
+  it('a slow-converge-but-settled success reaches ok=true even with roll left non-done', () => {
+    // The degraded slow-converge path keeps roll active (never emits done:roll)
+    // until verify decides — the panel must still settle green once prune done.
+    const s = run([
+      { t: 'start', stage: 'build', label: 'build' }, { t: 'done', stage: 'build', summary: 'b' },
+      { t: 'start', stage: 'register', label: 'register' }, { t: 'done', stage: 'register', summary: 'r' },
+      { t: 'start', stage: 'roll', label: 'roll' },
+      { t: 'progress', stage: 'roll', detail: 'checking settled state' },
+      { t: 'start', stage: 'verify', label: 'verify' }, { t: 'done', stage: 'verify', summary: 'v' },
+      { t: 'start', stage: 'smoke', label: 'smoke' }, { t: 'done', stage: 'smoke', summary: 's' },
+      { t: 'start', stage: 'prune', label: 'prune' }, { t: 'done', stage: 'prune', summary: 'p' },
+    ]);
+    assert.equal(s.ok, true);
+    assert.equal(deployTone(s), 'good');
+  });
+
+  it('does not flip ok=true mid-flight before the terminal (prune) stage is done', () => {
+    // Between a done stage and the next start there is a window where every
+    // STARTED stage is done — ok must NOT flash true there (only prune-done is
+    // the terminal marker).
+    const s = run([
+      { t: 'start', stage: 'build', label: 'build' }, { t: 'done', stage: 'build', summary: 'b' },
+      { t: 'start', stage: 'register', label: 'register' }, { t: 'done', stage: 'register', summary: 'r' },
+    ]);
+    assert.equal(s.ok, null);
+    assert.equal(deployTone(s), 'deploying');
+  });
+
   it('captures notes in order (the migration-safety notice must survive)', () => {
     const s = run([{ t: 'note', kind: 'migration-safety', lines: ['forward only'] }]);
     assert.deepEqual(s.notes, [{ kind: 'migration-safety', lines: ['forward only'] }]);
@@ -85,8 +141,21 @@ describe('deployTone', () => {
     assert.equal(deployTone(INITIAL_DEPLOY_STATE), 'deploying');
     const fail = run([{ t: 'failed', stage: 'roll', message: 'x' }]);
     assert.equal(deployTone(fail), 'alarm');
+    // prune-done is the terminal success marker (both real success paths run
+    // pruneAfterSuccess last), so once prune completes with no failure the
+    // panel settles green — this is what fixes the "stuck on ● deploying"
+    // terminal frame on backend-only/migrate-only runs.
     const ok = run([{ t: 'start', stage: 'prune', label: 'p' }, { t: 'done', stage: 'prune', summary: 'p' }]);
-    // ok becomes true only when all real stages resolve; a lone prune-done is still deploying
-    assert.equal(deployTone(ok), 'deploying');
+    assert.equal(deployTone(ok), 'good');
+  });
+
+  it('a failed stage keeps the tone alarm even if a later prune reports done', () => {
+    const s = run([
+      { t: 'failed', stage: 'smoke', message: 'smoke failed' },
+      { t: 'start', stage: 'prune', label: 'p' },
+      { t: 'done', stage: 'prune', summary: 'p' },
+    ]);
+    assert.equal(s.ok, false);
+    assert.equal(deployTone(s), 'alarm');
   });
 });

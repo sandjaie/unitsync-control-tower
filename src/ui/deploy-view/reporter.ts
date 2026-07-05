@@ -64,17 +64,56 @@ const NOTE_TITLE: Record<NoteKind, string> = {
   warn: 'Warning',
 };
 
+/** A clack-like spinner handle — the subset of `p.spinner()` the reporter uses. */
+export interface ClackSpinner {
+  start(message?: string): void;
+  stop(message?: string, code?: number): void;
+  message(message?: string): void;
+}
+
+/**
+ * The exact clack surface clackReporter drives. Defaults to `@clack/prompts`
+ * in production; a test injects a spy to PIN the command-mode output (the
+ * byte-for-byte safety boundary) without depending on TTY-specific ANSI —
+ * `@clack/prompts` is an ESM namespace whose exports can't be monkey-patched.
+ */
+export interface ClackSurface {
+  spinner(): ClackSpinner;
+  note(message: string, title?: string): void;
+  log: {
+    info(message: string): void;
+    warn(message: string): void;
+    error(message: string): void;
+  };
+}
+
+const defaultClack: ClackSurface = {
+  spinner: () => p.spinner(),
+  note: (message, title) => p.note(message, title),
+  log: {
+    info: (message) => p.log.info(message),
+    warn: (message) => p.log.warn(message),
+    error: (message) => p.log.error(message),
+  },
+};
+
 /**
  * Reproduces today's exact clack output: one spinner per stage. Kept as the
  * DEFAULT and the only reporter for --ci/non-TTY, so command-mode behavior
  * is unchanged. `note('migration-safety', …)` renders the same p.note the
- * current deploy.ts prints.
+ * current deploy.ts prints. The clack surface is injectable ONLY so a test can
+ * pin the emitted calls; production always uses the real `@clack/prompts`.
  */
-export function clackReporter(): DeployReporter {
-  const spinners = new Map<DeployStage, ReturnType<typeof p.spinner>>();
+export function clackReporter(clack: ClackSurface = defaultClack): DeployReporter {
+  const spinners = new Map<DeployStage, ClackSpinner>();
   return {
     stageStart(stage, label) {
-      const s = p.spinner();
+      // The prune stage was never a spinner on develop — it printed a single
+      // p.log.info line only when something was pruned (see stageDone below).
+      // Keep it spinner-free so command-mode/--ci/non-TTY output stays
+      // byte-for-byte unchanged.
+      if (stage === 'prune') return;
+      const s = clack.spinner();
       s.start(label);
       spinners.set(stage, s);
     },
@@ -85,6 +124,12 @@ export function clackReporter(): DeployReporter {
       if (lines.length > 0) spinners.get(stage)?.message(lines.join('\n'));
     },
     stageDone(stage, summary) {
+      if (stage === 'prune') {
+        // Develop's pruneAfterSuccess: one p.log.info when total > 0, silent
+        // when total === 0 (signalled here by an empty summary).
+        if (summary) clack.log.info(summary);
+        return;
+      }
       spinners.get(stage)?.stop(summary);
       spinners.delete(stage);
     },
@@ -94,12 +139,12 @@ export function clackReporter(): DeployReporter {
         s.stop(message, 1);
         spinners.delete(stage);
       } else {
-        p.log.error(message);
+        clack.log.error(message);
       }
     },
     note(kind, lines) {
-      if (kind === 'warn') p.log.warn(lines.join('\n'));
-      else p.note(lines.join('\n'), NOTE_TITLE[kind]);
+      if (kind === 'warn') clack.log.warn(lines.join('\n'));
+      else clack.note(lines.join('\n'), NOTE_TITLE[kind]);
     },
   };
 }
