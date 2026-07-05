@@ -12,7 +12,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { render, Box, Text, useInput } from 'ink';
+import { render, Box, Text, useInput, useStdout } from 'ink';
 import type { AwsClients } from '../../aws/clients.js';
 import type { EnvConfig } from '../../config/environments.js';
 import { fetchStatusSnapshot, type StatusSnapshot } from '../../commands/status.js';
@@ -39,6 +39,10 @@ import {
 const POLL_MS = 7000;
 const FLASH_MS = 1500;
 const MAX_EVENTS = 8;
+// Preferred panel width so a wide terminal doesn't stretch the frame edge to
+// edge — clamped to the actual terminal width so a narrow one never overflows
+// the border past the content (a plain fixed width would).
+const PANEL_WIDTH = 96;
 
 // The control tower's identity: emerald accent (matches theme.ts's ▚▚▚
 // banner), amber while deploying, red when something is actually wrong.
@@ -125,6 +129,8 @@ interface DashboardProps {
 }
 
 function Dashboard({ clients, env, onExit }: DashboardProps) {
+  const { stdout } = useStdout();
+  const panelWidth = Math.min(PANEL_WIDTH, stdout?.columns ?? PANEL_WIDTH);
   const [snap, setSnap] = useState<StatusSnapshot | null>(null);
   const [flashes, setFlashes] = useState<ChangedFields>(new Map());
   const [events, setEvents] = useState<DashboardEvent[]>([]);
@@ -207,15 +213,14 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
       flexDirection="column"
       borderStyle="round"
       borderColor={tone}
+      width={panelWidth}
       paddingX={2}
       paddingY={1}
     >
-      {/* Title bar: the ▚▚▚ mark + env, deploy pill, and the live clock right-aligned. */}
+      {/* Title bar: env + deploy pill, and the live clock right-aligned. The
+          ▚▚▚ mark is already shown by the launch banner — not repeated here. */}
       <Box justifyContent="space-between" marginBottom={1}>
         <Text>
-          <Text color={tone} bold>
-            ▚▚▚{' '}
-          </Text>
           <Text bold color="white">
             {env.label} backend
           </Text>
