@@ -71,6 +71,8 @@ is and what happened.
 | q | NOT a per-screen key; quitting `uct` is ONLY the top-level menu's Quit option |
 | Ctrl+C | OS interrupt (ends local process/watch, never the ECS rollout) |
 | Phase 1 consistency | Align the status dashboard to the same keys: Esc = back, drop `q` and the Ctrl+C-"quit" handler (small in-scope fix) |
+| Help bar | Every Ink screen shows a shared bottom help bar declaring its OWN active keys (`[Esc] Back` etc.); only keys that do something on that screen appear; a single shared component is the source of truth so navigation stays consistent across the TUI |
+| Help bar scope | Ink screens only (Status, Deploy, future Phase 3 picker); the clack top-level menu keeps its native `↑↓`/Enter hints. Ctrl+C is NOT shown (OS interrupt, not an app navigation key) |
 
 ## Design
 
@@ -153,7 +155,8 @@ tone are decided HERE and unit-tested. This mirrors Phase 1's
 
 - `src/ui/deploy-view/DeployView.tsx` — the Ink component over
   `DeployViewState`: the stage row, the active sub-pane, the failure block,
-  the framed Migration-Safety notice, the state-reactive border. It renders
+  the framed Migration-Safety notice, the state-reactive border, and the
+  shared `<HelpBar hints={[HINT.back]} />` at the bottom. It renders
   persisted notes via Ink `<Static>` (or a final plain print on unmount) so
   the safety notice survives in scrollback.
 - `src/ui/deploy-view/run.ts` — `runDeployView(deploy: (r: DeployReporter)
@@ -182,12 +185,53 @@ the clack reporter carry the coverage.
   status` from the menu shows the same rollout from their angle.
 - q is not bound on this screen. Ctrl+C behaves as the OS interrupt.
 
+### Shared help bar (navigation consistency)
+
+A small shared subsystem makes controls transparent AND enforces
+consistency — it is the single place the format lives, so no screen can
+drift:
+
+```ts
+// src/ui/help-bar.tsx
+export interface KeyHint { readonly keys: string; readonly label: string }  // e.g. { keys: 'Esc', label: 'Back' }
+export function HelpBar({ hints }: { hints: readonly KeyHint[] }): JSX.Element;
+// renders: [Esc] Back · [↑↓] Move · [Space] Select · [Enter] Confirm   (dim, one line)
+
+// A shared vocabulary of the app's canonical hints so wording never drifts:
+export const HINT: {
+  readonly move: KeyHint;     // { keys: '↑↓', label: 'Move' }
+  readonly select: KeyHint;   // { keys: 'Space', label: 'Select' }
+  readonly open: KeyHint;     // { keys: 'Enter', label: 'Open' }
+  readonly confirm: KeyHint;  // { keys: 'Enter', label: 'Confirm' }
+  readonly back: KeyHint;     // { keys: 'Esc', label: 'Back' }
+};
+```
+
+Each Ink screen renders `<HelpBar hints={[...]} />` at its bottom, passing
+ONLY the keys active on that screen:
+
+- Status dashboard: `[HINT.back]`
+- Deploy view: `[HINT.back]`
+- Phase 3 list-picker (future): `[HINT.move, HINT.select, HINT.confirm, HINT.back]`
+
+Rules baked in: only active keys shown (no greyed-out phantom keys); Ctrl+C
+never appears (OS interrupt, not an app control); the clack top-level menu
+is untouched (its native `↑↓`/Enter hints already communicate this). Because
+every screen sources its hint text from `HINT`, and the format from
+`HelpBar`, adding a screen or changing wording is one edit, and the bar can
+never disagree with the actual keybindings a reviewer reads in that screen's
+`useInput`.
+
+`HelpBar` and `HINT` are pure/presentational (a `HelpBar` line-formatting
+helper can be unit-tested; the JSX itself is manually verified per UCT-12).
+
 ### Phase 1 consistency fix (in scope)
 
 Align `src/ui/dashboard/Dashboard.tsx`: Esc = back to menu; remove the `q`
 binding and the Ctrl+C→`process.exit(0)` "quit" handler so both TUI screens
 obey the single rule (Esc = leave screen; quit only from the top menu).
-Update the footer text and the Phase 1 spec/HOW-TO-USE accordingly.
+Replace its ad-hoc footer with `<HelpBar hints={[HINT.back]} />`. Update the
+Phase 1 spec/HOW-TO-USE accordingly.
 
 ## Error handling
 
@@ -212,6 +256,9 @@ Update the footer text and the Phase 1 spec/HOW-TO-USE accordingly.
   `tests/ecs-deploy.test.ts`, `tests/deploy-format.test.ts`) must stay green;
   `deployBackend` is exercised through the injected reporter (default clack)
   so its logic tests are unchanged in intent.
+- `HelpBar` line-formatting helper: a small unit test asserting the rendered
+  string for a given hint list (`[Esc] Back · [↑↓] Move …`) — the format
+  contract the whole TUI depends on.
 - The Ink render + Esc/detach wiring: manual TTY verification (Phase 1
   precedent), recorded in the PR.
 
@@ -222,6 +269,7 @@ Update the footer text and the Phase 1 spec/HOW-TO-USE accordingly.
   only; no q).
 - `docs/deploy-sequence.md` — note the view is presentational only; the
   failure-stage table is unchanged.
-- `docs/README.md` — module map entries for `src/ui/deploy-view/`.
+- `docs/README.md` — module map entries for `src/ui/deploy-view/` and the
+  shared `src/ui/help-bar.tsx`.
 - `docs/TUI-ROADMAP.md` — mark Phase 2 shipped when it lands; note the
   key-consistency alignment applied to Phase 1.
