@@ -14,6 +14,7 @@
 
 - **Scaffold complete** — `src/` architecture per `docs/README.md` §4. `npm install` clean (0 vulns), `npm run typecheck` clean, `npm run build` emits `dist/`.
 - **Operator/CI CLI complete for staging scope** — `uct deploy` defaults to full build → migration-safety preflight → migrate → roll → smoke → prune, `uct deploy --ci` is noninteractive, `uct migrate` is true migrate-only, `uct build --targets ...` supports backend/flyway/frontends, `uct prune` keeps task-def revision growth bounded.
+- **Frontend deploy works for CAC + Platform (staging)** — interactive `uct` → Deploy → tick CAC / Platform Admin runs build → S3 sync → CloudFront invalidation per app; `--dry-run` previews it and skips any unprovisioned app. docs-site is deferred (no bucket). See GAP-REGISTER for the follow-ups (`--ci` frontend flag, docs-site provisioning, dedicated Ink panel).
 - **Read commands work against LIVE staging:**
   - `npm run dev -- doctor --env staging` → 9/10 checks green (the 10th correctly flags INFRA-GAP-14, circuit breaker disabled).
   - `npm run dev -- status --env staging` → live service/task/RDS/health.
@@ -22,7 +23,7 @@
 
 ## What is PENDING (your work)
 
-1. **Frontend deploy remains infra-gated.** Local builds are wired (`uct build --targets frontends`), deploy is blocked until infra flips `enable_frontend_deploy` and the buckets/CloudFront permissions exist. `config/environments.ts` `frontends.deployEnabled` is the flag.
+1. **Frontend deploy is DONE for CAC + Platform (staging).** The interactive `uct` → Deploy path lets you tick CAC / Platform Admin; each ticked app runs build → sync to its S3 bucket → CloudFront invalidation. `--dry-run` previews the same (build → sync → invalidate per app), skipping any app not provisioned. **docs-site is deferred** — no bucket/distribution exists yet, so `frontends.apps.docs` is absent in `config/environments.ts` and a ticked docs app previews/reports as SKIP. Buckets + distributions live in `frontends.apps` (staging populated for `cac` and `platform`).
 
 2. **Production remains out of scope.** `--env production` throws until Epic 62 Phase E/prod stacks are stood up.
 

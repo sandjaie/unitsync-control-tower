@@ -17,7 +17,10 @@ Run `uct` with no arguments. It walks you through:
 2. **Source ref** (build/deploy/migrate only) — which unitsync-core commit to
    build: current develop, a recent develop commit, a release tag, a branch,
    a typed-in tag/branch/sha, or your local `~/dev/unitsync` working copy as-is
-3. **Targets/plan** — which images to build, or what to deploy
+3. **Targets/plan** — which images to build, or what to deploy. The deploy
+   plan also lets you tick **CAC** and/or **Platform Admin** frontends; each
+   ticked app runs build → sync to its S3 bucket → CloudFront invalidation.
+   (docs-site is not provisioned yet — ticking it is a no-op/SKIP.)
 4. **Confirmation** — a live-environment write always asks before mutating
 
 **Status is a live view.** Selecting it opens a dashboard that refreshes
@@ -101,7 +104,9 @@ uct prune --env staging --keep 20
 
 Add `--dry-run` to `build`/`deploy`/`migrate`/`rollback`/`prune` to preview
 without mutating anything — including the resolved source ref, git sha, and
-what would be built/pushed/deregistered.
+what would be built/pushed/deregistered. A deploy with frontends ticked also
+previews each app as `build → sync s3://<bucket> → invalidate <distributionId>`
+(and SKIPs any app not provisioned, e.g. docs).
 
 ## Where things live
 

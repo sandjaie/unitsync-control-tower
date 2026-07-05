@@ -2,8 +2,8 @@
  * File: src/commands/build.ts
  * Purpose: Build + push selected images to ECR and resolve their immutable
  *   digests. Backend + Flyway are fully wired; frontend targets (cac/platform/
- *   docs) build locally but their DEPLOY is infra-gated (S3/CloudFront) — build
- *   here reports that honestly rather than pretending.
+ *   docs) build locally here — frontend DEPLOY (S3 sync + CloudFront invalidation)
+ *   lives in commands/deploy-frontend.ts.
  * Consumers: index.ts, cli/args.ts and ui/wizard.ts (target types),
  *   commands/dry-run.ts (gitSha) — the build wizard + the deploy path.
  * Feature: UnitSync deploy control tower — build orchestration.
@@ -162,13 +162,12 @@ export async function buildTargetsForSelection(
   return { images, frontends, ...(sha ? { gitSha: sha } : {}), sourceRef };
 }
 
-/** Frontend build is local Vite/Docusaurus; DEPLOY is infra-gated — report it. */
+/** Why a frontend deploy is unavailable for this env (deploy gate off). */
 export function frontendDeployBlockedReason(env: EnvConfig): string {
   return (
-    `Frontend deploy is not available yet for env '${env.key}':\n` +
-    `  • the app-deploy role has no S3/CloudFront permissions (enable_frontend_deploy=false)\n` +
-    `  • the platform + docs buckets are not applied\n` +
-    `  • CloudFront is gated on an AWS support case\n` +
-    `You can BUILD frontends locally, but pushing to S3 + invalidating CloudFront is blocked until infra unblocks it.`
+    `Frontend deploy is disabled for env '${env.key}' (frontends.deployEnabled=false).\n` +
+    `Apply enable_frontend_deploy in the infra repo (grants the app-deploy role\n` +
+    `s3:PutObject/DeleteObject + cloudfront:CreateInvalidation), then set\n` +
+    `deployEnabled: true in src/config/environments.ts. You can still BUILD locally.`
   );
 }

@@ -157,6 +157,64 @@ describe('--dry-run previews issue no mutating calls', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('deployDryRun previews a frontends-only plan (provisioned build/sync/invalidate, docs skipped)', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'uct-fedry-'));
+    try {
+      mkdirSync(join(root, 'backend'), { recursive: true });
+      writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
+      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      execFileSync('git', ['add', '.'], { cwd: root });
+      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
+        cwd: root,
+      });
+
+      const feEnv = {
+        ...testEnv(),
+        frontends: {
+          deployEnabled: true,
+          apps: {
+            cac: {
+              buildDir: 'community-admin',
+              outputDir: 'dist',
+              bucket: 'cac-bucket',
+              distributionId: 'ECACDIST',
+              viteEnv: {},
+            },
+          },
+        },
+      };
+      const { clients, calls } = fakeClients({
+        DescribeServicesCommand: {
+          services: [
+            {
+              taskDefinition: `${FAMILY}:42`,
+              deployments: [
+                { status: 'PRIMARY', rolloutState: 'COMPLETED', taskDefinition: `${FAMILY}:42` },
+              ],
+            },
+          ],
+        },
+      });
+      const out = await captureStdout(() =>
+        deployDryRun(
+          clients,
+          feEnv,
+          { kind: 'local', path: root },
+          { deployBackend: false, runMigrate: false, frontends: ['cac', 'docs'] },
+        ),
+      );
+      // Provisioned app previews the full build → sync → invalidate line.
+      assert.match(out, /would deploy cac: build → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
+      // Unprovisioned docs is reported as SKIP, not silently dropped.
+      assert.match(out, /would SKIP docs \(not provisioned\)/);
+      // Still read-only — no mutating AWS call slips in.
+      assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('--json output', () => {

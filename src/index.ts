@@ -12,7 +12,7 @@ import * as p from '@clack/prompts';
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { resolveEnv } from './config/environments.js';
+import { resolveEnv, type FrontendAppKey } from './config/environments.js';
 import { makeClients, assertAccount } from './aws/clients.js';
 import { banner } from './ui/theme.js';
 import { pickAction, pickBuildTargets, pickDeployPlan, confirmDeploy, pickSourceRef } from './ui/wizard.js';
@@ -23,6 +23,7 @@ import {
   type BuildTargetKey,
 } from './commands/build.js';
 import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP, type DeployResult } from './commands/deploy.js';
+import { deployFrontends, type FrontendDeployResult } from './commands/deploy-frontend.js';
 import { clackReporter, type DeployReporter } from './ui/deploy-view/reporter.js';
 import { runDeployView } from './ui/deploy-view/run.js';
 import { repoRoot } from './build/docker.js';
@@ -37,7 +38,7 @@ import {
   type SourceRef,
   type SourceRefRequest,
 } from './build/source-ref.js';
-import { configureAudit, recordAudit, buildDeployAuditRecord } from './audit.js';
+import { configureAudit, recordAudit, buildDeployAuditRecord, buildFrontendDeployAuditRecord } from './audit.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun, buildDryRun } from './commands/dry-run.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
@@ -179,9 +180,9 @@ export async function runAction(
       const sourceRef = await resolveActionSourceRef(ctx, repo);
       const plan =
         action === 'migrate'
-          ? { deployBackend: false, runMigrate: true }
+          ? { deployBackend: false, runMigrate: true, frontends: [] as FrontendAppKey[] }
           : await resolveDeployPlan(ctx);
-      if (!plan.deployBackend && !plan.runMigrate) {
+      if (!plan.deployBackend && !plan.runMigrate && plan.frontends.length === 0) {
         p.log.info('Nothing selected to deploy.');
         break;
       }
@@ -193,10 +194,18 @@ export async function runAction(
         });
         break;
       }
-      if (!assumeYes && !(await confirmDeploy(env.label, plan, await materializeSourceRef(sourceRef)))) {
+      if (!assumeYes && !(await confirmDeploy(env, plan, await materializeSourceRef(sourceRef)))) {
         p.cancel('Deploy cancelled.');
         break;
       }
+      // Frontends must NOT publish against a backend/schema that failed to roll
+      // out (or is still rolling out on ECS after a detached run). When a
+      // backend/migrate was ticked, capture whether it succeeded here; a
+      // frontends-only run has no backend to gate on.
+      let backendOk = true;
+      // Backend/migrate rollout — skipped entirely for a frontends-only run
+      // (those never build/roll ECS, they route through deployFrontends below).
+      if (plan.deployBackend || plan.runMigrate) {
       if (plan.runMigrate) {
         const safety = await confirmMigrationSafety(clients, env, sourceRef, {
           allowContractMigrations: ctx.opts.allowContractMigrations,
@@ -270,13 +279,50 @@ export async function runAction(
           // The audit record is written inside runDeploy; keep the promise
           // alive so it lands, and swallow its rejection (already recorded).
           void outcome.deploy.catch(() => {});
+          // Detached: the backend may still be rolling out on ECS — NOT safe to
+          // publish frontends against it yet.
+          backendOk = false;
         } else {
+          backendOk = outcome.result.ok;
           renderDeployResult(outcome.result, plan.deployBackend);
         }
       } else {
         const reporter = clackReporter();
         const result = await runDeploy(reporter);
+        backendOk = result.ok;
         renderDeployResult(result, plan.deployBackend);
+      }
+      }
+
+      // Frontends share the one resolved sourceRef. The Ink deploy view (if any)
+      // is scoped to runDeploy above and has unmounted by now, so frontends
+      // always report through the plain clack reporter — never the Ink panel.
+      // Gate: a frontends-only run is always safe; when a backend/migrate was
+      // also ticked, only publish the UI after that rollout actually completed
+      // (not failed, not detached) so we never ship UI against a backend/schema
+      // that wasn't rolled out or is still in flight on ECS.
+      const frontendsSafeToRun = (!plan.deployBackend && !plan.runMigrate) || backendOk;
+      if (plan.frontends.length > 0 && frontendsSafeToRun) {
+        const feResults = await deployFrontends(
+          clients,
+          env,
+          { apps: plan.frontends, sourceRef },
+          { reporter: clackReporter() },
+        );
+        renderFrontendResults(feResults);
+        // UCT-5: the S3/CloudFront mutations must be audited too.
+        recordAudit(
+          buildFrontendDeployAuditRecord({
+            envKey: env.key,
+            results: feResults,
+            sourceRefLabel: sourceRefLabel(sourceRef),
+          }),
+        );
+      } else if (plan.frontends.length > 0) {
+        p.log.warn(
+          'Skipping frontend deploy — backend deploy did not complete successfully (or was detached). Re-run frontends after the backend succeeds.',
+        );
+        if (process.exitCode === undefined) process.exitCode = 1;
       }
       break;
     }
@@ -321,14 +367,28 @@ function parseRefFlag(value: string): SourceRefRequest {
 async function resolveDeployPlan(ctx: {
   commandMode: boolean;
   opts: ParsedArgs;
-}): Promise<{ deployBackend: boolean; runMigrate: boolean }> {
+}): Promise<{ deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] }> {
   if (ctx.opts.migrateOnly && (ctx.opts.backendOnly || ctx.opts.skipMigrate)) {
     throw new Error('Choose either --migrate-only or --backend-only/--skip-migrate, not both.');
   }
-  if (ctx.opts.migrateOnly) return { deployBackend: false, runMigrate: true };
-  if (ctx.opts.backendOnly || ctx.opts.skipMigrate) return { deployBackend: true, runMigrate: false };
-  if (ctx.commandMode) return { deployBackend: true, runMigrate: true };
+  if (ctx.opts.migrateOnly) return { deployBackend: false, runMigrate: true, frontends: [] };
+  if (ctx.opts.backendOnly || ctx.opts.skipMigrate) return { deployBackend: true, runMigrate: false, frontends: [] };
+  if (ctx.commandMode) return { deployBackend: true, runMigrate: true, frontends: [] };
   return pickDeployPlan();
+}
+
+/** Print each frontend deploy outcome: bucket + up/stale counts on success,
+ *  failing stage + reason on failure. */
+function renderFrontendResults(results: FrontendDeployResult[]): void {
+  for (const r of results) {
+    if (r.ok) {
+      p.log.success(
+        `${r.key} → ${r.bucket}  ✓ synced (${r.uploaded ?? 0} up · ${r.deleted ?? 0} stale) · invalidated /index.html`,
+      );
+    } else {
+      p.log.error(`${r.key} failed at ${r.failedStage}: ${r.reason}`);
+    }
+  }
 }
 
 function renderDeployResult(

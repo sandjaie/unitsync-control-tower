@@ -50,6 +50,16 @@ describe('makeClients profile pinning (fromIni fails closed)', () => {
   });
 });
 
+describe('makeClients exposes profile-pinned s3 + cloudfront clients', () => {
+  it('includes s3 and cloudfront clients with a working send()', () => {
+    const clients = makeClients(env);
+    assert.ok(clients.s3, 's3 client present');
+    assert.ok(clients.cloudfront, 'cloudfront client present');
+    assert.equal(typeof clients.s3.send, 'function');
+    assert.equal(typeof clients.cloudfront.send, 'function');
+  });
+});
+
 describe('assertAccount (the wrong-account guard)', () => {
   it('passes when the resolved account matches the environment', async () => {
     const { clients } = fakeClients({

@@ -69,7 +69,7 @@ export function testEnv(): EnvConfig {
     secrets: { runtime: '/test/runtime' },
     alb: { targetGroupArn: 'arn:aws:elasticloadbalancing:...:targetgroup/test/1' },
     api: { baseHost: 'api.test.example' },
-    frontends: { deployEnabled: false },
+    frontends: { deployEnabled: false, apps: {} },
   };
 }
 

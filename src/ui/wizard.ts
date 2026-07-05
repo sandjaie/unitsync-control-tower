@@ -10,6 +10,8 @@
 import * as p from '@clack/prompts';
 import type { BuildTargetKey } from '../commands/build.js';
 import type { RefCatalog, SourceRefRequest } from '../build/source-ref.js';
+import type { EnvConfig, FrontendAppKey } from '../config/environments.js';
+import { frontendApp } from '../config/environments.js';
 
 export type Action =
   | 'build'
@@ -22,7 +24,7 @@ export type Action =
   | 'doctor'
   | 'quit';
 
-type DeployTarget = 'migrate' | 'backend';
+type DeployTarget = 'migrate' | 'backend' | 'cac' | 'platform' | 'docs';
 
 export interface PromptOption<Value extends string> {
   value: Value;
@@ -53,7 +55,25 @@ const BUILD_TARGET_OPTIONS: PromptOption<BuildTargetKey>[] = [
 const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [
   { value: 'migrate', label: 'Run DB migration (Flyway gate)', hint: 'before rollout' },
   { value: 'backend', label: 'Deploy backend', hint: 'register + roll + smoke' },
+  { value: 'cac', label: 'CAC (frontend)', hint: 'build → S3 → CloudFront' },
+  { value: 'platform', label: 'Platform Admin (frontend)', hint: 'build → S3 → CloudFront' },
+  { value: 'docs', label: 'Docs site (frontend)', hint: 'not provisioned yet' },
 ];
+
+const FRONTEND_KEYS: readonly FrontendAppKey[] = ['cac', 'platform', 'docs'];
+
+/** Pure: map ticked deploy rows to a plan (split out for unit tests). */
+export function toDeployPlan(targets: readonly DeployTarget[]): {
+  deployBackend: boolean;
+  runMigrate: boolean;
+  frontends: FrontendAppKey[];
+} {
+  return {
+    deployBackend: targets.includes('backend'),
+    runMigrate: targets.includes('migrate'),
+    frontends: FRONTEND_KEYS.filter((k) => (targets as readonly string[]).includes(k)),
+  };
+}
 
 /** Cancel-aware unwrap: exits cleanly on Ctrl-C. */
 function unwrap<T>(value: T | symbol): T {
@@ -86,8 +106,12 @@ export async function pickBuildTargets(): Promise<BuildTargetKey[]> {
   return selected;
 }
 
-/** Deploy target selection: backend and/or the migration gate. */
-export async function pickDeployPlan(): Promise<{ deployBackend: boolean; runMigrate: boolean }> {
+/** Deploy target selection: backend, the migration gate, and/or frontends. */
+export async function pickDeployPlan(): Promise<{
+  deployBackend: boolean;
+  runMigrate: boolean;
+  frontends: FrontendAppKey[];
+}> {
   const targets = unwrap(
     await p.multiselect<PromptOption<DeployTarget>[], DeployTarget>({
       message: 'What do you want to deploy?',
@@ -95,23 +119,29 @@ export async function pickDeployPlan(): Promise<{ deployBackend: boolean; runMig
       required: true,
     }),
   );
-  return { deployBackend: targets.includes('backend'), runMigrate: targets.includes('migrate') };
+  return toDeployPlan(targets);
 }
 
 /** Confirm a write action against a live environment. Shows the resolved app
  * repo path — what gets BUILT is whatever this points at, so the operator must
  * see it before approving. */
 export async function confirmDeploy(
-  envLabel: string,
-  plan: { deployBackend: boolean; runMigrate: boolean },
+  env: EnvConfig,
+  plan: { deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] },
   repoPath: string,
 ): Promise<boolean> {
   const actions = [
     ...(plan.runMigrate ? ['run Flyway migrations'] : []),
     ...(plan.deployBackend ? ['roll the backend service'] : []),
+    ...plan.frontends.map((key) => {
+      const app = frontendApp(env, key);
+      return app
+        ? `deploy ${key} (${app.buildDir} → ${app.bucket} → ${app.distributionId})`
+        : `deploy ${key} (not provisioned)`;
+    }),
   ].join(' and ');
   const go = await p.confirm({
-    message: `Deploy to ${envLabel} (live)? This will build ${repoPath}, ${actions}.`,
+    message: `Deploy to ${env.label} (live)? This will build ${repoPath}, ${actions}.`,
     initialValue: false,
   });
   return unwrap(go);
