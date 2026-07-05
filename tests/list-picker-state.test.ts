@@ -5,7 +5,6 @@ import {
   reducePicker,
   selectedIds,
   cursorRow,
-  confirmedIds,
   type PickerRow,
   type PickerEvent,
 } from '../src/ui/list-picker/list-picker-state.js';
@@ -44,9 +43,17 @@ describe('reducePicker cursor movement', () => {
 describe('reducePicker single-select', () => {
   const rs = rows([['a', true, false], ['b', true, false], ['c', true, false]]);
 
-  it('toggle selects the cursor row and clears any other selection', () => {
-    const s = run(rs, 'single', [{ kind: 'toggle' }, { kind: 'moveDown' }, { kind: 'toggle' }]);
-    assert.deepEqual(selectedIds(s), ['b']); // only the last toggled row
+  it('toggle on the (auto-selected) cursor row deselects it', () => {
+    // initialPickerState with no pre-selection defaults cursor to 0 and syncs 'a' selected.
+    const s = run(rs, 'single', [{ kind: 'toggle' }]);
+    assert.deepEqual(selectedIds(s), []);
+  });
+
+  it('moveDown syncs selection onto the new cursor, so toggling it deselects (radio-consistent)', () => {
+    // cursor starts at 'a' (auto-selected); moveDown follows selection onto 'b' (a cleared);
+    // toggling the now-selected cursor row 'b' flips it off — nothing selected, matching an empty radio.
+    const s = run(rs, 'single', [{ kind: 'moveDown' }, { kind: 'toggle' }]);
+    assert.deepEqual(selectedIds(s), []);
   });
 });
 
@@ -63,26 +70,44 @@ describe('reducePicker multi-select', () => {
     const s = run(pre, 'multi', [{ kind: 'toggle' }]); // toggle row a off
     assert.deepEqual(selectedIds(s), ['b']);
   });
+
+  it('moveUp/moveDown do not change selection', () => {
+    const pre = rows([['a', true, true], ['b', true, false], ['c', true, false]]);
+    const s = run(pre, 'multi', [{ kind: 'moveDown' }, { kind: 'moveDown' }, { kind: 'moveUp' }]);
+    assert.deepEqual(selectedIds(s), ['a']); // unchanged by cursor movement
+  });
 });
 
-describe('confirmedIds', () => {
-  it('single mode confirms the CURSOR row, even when a different row is pre-selected', () => {
+describe('single-select follows the cursor (radio matches Enter target)', () => {
+  it('initialPickerState puts the cursor on the pre-selected row', () => {
     const pre = rows([['a', true, false], ['b', true, true], ['c', true, false]]); // b pre-selected
-    const s = run(pre, 'single', [{ kind: 'moveDown' }, { kind: 'moveDown' }]); // cursor -> c, no toggle
-    assert.deepEqual(confirmedIds(s), ['c']);
+    const s = initialPickerState(pre, 'single');
+    assert.equal(s.cursor, 1);
+    assert.deepEqual(selectedIds(s), ['b']);
   });
 
-  it('single mode returns [] when the cursor rests on a locked row', () => {
-    const locked = rows([['a', true, false], ['b', false, false], ['c', true, false]]);
-    const s = run(locked, 'single', [{ kind: 'moveDown' }]); // cursor -> locked 'b'
-    assert.deepEqual(confirmedIds(s), []);
+  it('after moveDown onto a selectable row, selectedIds is exactly the new cursor row', () => {
+    const pre = rows([['a', true, false], ['b', true, true], ['c', true, false]]); // b pre-selected
+    const s = run(pre, 'single', [{ kind: 'moveDown' }]); // cursor -> c
+    assert.deepEqual(selectedIds(s), [cursorRow(s)?.id]);
+    assert.deepEqual(selectedIds(s), ['c']);
   });
 
-  it('multi mode returns the full selected set (same as selectedIds)', () => {
-    const rs = rows([['a', true, false], ['b', true, false], ['c', true, false]]);
-    const s = run(rs, 'multi', [{ kind: 'toggle' }, { kind: 'moveDown' }, { kind: 'moveDown' }, { kind: 'toggle' }]);
-    assert.deepEqual(confirmedIds(s), selectedIds(s));
-    assert.deepEqual(confirmedIds(s), ['a', 'c']);
+  it('cursor moving onto a locked row clears selection (empty radio, Enter would cancel)', () => {
+    const locked = rows([['a', false, false], ['b', true, true]]); // a locked, b selectable+pre-selected
+    // Start cursor lands on pre-selected 'b' per initialPickerState; moveUp clamps back to 'a' (locked).
+    const initial = initialPickerState(locked, 'single');
+    assert.equal(initial.cursor, 1); // lands on pre-selected 'b'
+    const moved = reducePicker(initial, { kind: 'moveUp' }); // cursor -> locked 'a'
+    assert.equal(cursorRow(moved)?.id, 'a');
+    assert.deepEqual(selectedIds(moved), []); // nothing selected — matches empty radio
+  });
+
+  it('multi mode is unchanged: initialPickerState cursor stays 0 regardless of pre-selection', () => {
+    const pre = rows([['a', true, false], ['b', true, true], ['c', true, false]]);
+    const s = initialPickerState(pre, 'multi');
+    assert.equal(s.cursor, 0);
+    assert.deepEqual(selectedIds(s), ['b']); // pre-selection preserved, untouched
   });
 });
 
@@ -107,5 +132,12 @@ describe('reducePicker locked-row invariant', () => {
     assert.equal(byId.keep, false);
     assert.equal(byId.live, true);
     assert.equal(byId.x, true); // the only selectable row got selected
+  });
+
+  it("a locked row's selected never changes under single-mode cursor-follows moves", () => {
+    const locked = rows([['a', true, false], ['b', false, true], ['c', true, false]]);
+    const s = run(locked, 'single', [{ kind: 'moveDown' }, { kind: 'moveDown' }, { kind: 'moveUp' }]);
+    const byId = Object.fromEntries(s.rows.map((r) => [r.id, r.selected]));
+    assert.equal(byId.b, true); // locked row's selected flag untouched by syncSingleSelection
   });
 });

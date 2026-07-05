@@ -13,7 +13,7 @@ import { HelpBar, HINT } from '../help-bar.js';
 import {
   reducePicker,
   initialPickerState,
-  confirmedIds,
+  selectedIds,
   type PickerRow,
   type PickerMode,
 } from './list-picker-state.js';
@@ -30,7 +30,7 @@ export function ListPicker(props: {
 
   useInput((input, key) => {
     if (key.escape) props.onBack();
-    else if (key.return) props.onConfirm(confirmedIds(state));
+    else if (key.return) props.onConfirm(selectedIds(state));
     else if (key.upArrow) dispatch({ kind: 'moveUp' });
     else if (key.downArrow) dispatch({ kind: 'moveDown' });
     else if (input === ' ') dispatch({ kind: 'toggle' });

@@ -31,16 +31,34 @@ export type PickerEvent =
   | { readonly kind: 'moveDown' }
   | { readonly kind: 'toggle' };
 
+/** Single-select follows the cursor: the cursor row (if selectable) becomes
+ *  the sole selection, so the on-screen radio always marks what Enter will
+ *  confirm. A locked cursor row leaves nothing selected. No-op in multi mode. */
+function syncSingleSelection(rows: PickerRow[], cursor: number, mode: PickerMode): PickerRow[] {
+  if (mode !== 'single') return rows;
+  return rows.map((row, i) => {
+    if (!row.selectable) return row; // locked rows untouched
+    const selected = i === cursor;
+    return row.selected === selected ? row : { ...row, selected };
+  });
+}
+
 export function initialPickerState(rows: PickerRow[], mode: PickerMode): PickerState {
-  return { rows, cursor: 0, mode };
+  const preselected = rows.findIndex((r) => r.selected && r.selectable);
+  const cursor = mode === 'single' && preselected >= 0 ? preselected : 0;
+  return { rows: syncSingleSelection(rows, cursor, mode), cursor, mode };
 }
 
 export function reducePicker(state: PickerState, event: PickerEvent): PickerState {
   switch (event.kind) {
-    case 'moveUp':
-      return { ...state, cursor: Math.max(0, state.cursor - 1) };
-    case 'moveDown':
-      return { ...state, cursor: Math.min(state.rows.length - 1, state.cursor + 1) };
+    case 'moveUp': {
+      const cursor = Math.max(0, state.cursor - 1);
+      return { ...state, cursor, rows: syncSingleSelection(state.rows, cursor, state.mode) };
+    }
+    case 'moveDown': {
+      const cursor = Math.min(state.rows.length - 1, state.cursor + 1);
+      return { ...state, cursor, rows: syncSingleSelection(state.rows, cursor, state.mode) };
+    }
     case 'toggle': {
       const target = state.rows[state.cursor];
       if (!target || !target.selectable) return state; // locked rows never change
@@ -61,16 +79,4 @@ export function selectedIds(state: PickerState): string[] {
 
 export function cursorRow(state: PickerState): PickerRow | undefined {
   return state.rows[state.cursor];
-}
-
-/** The ids Enter confirms. In 'single' mode this is the CURSOR row (if it is
- *  selectable) — the operator confirms what they navigated to, not a stale
- *  pre-selection; a locked cursor row yields none. In 'multi' mode it is the
- *  full checked set (`selectedIds`). */
-export function confirmedIds(state: PickerState): string[] {
-  if (state.mode === 'single') {
-    const row = cursorRow(state);
-    return row && row.selectable ? [row.id] : [];
-  }
-  return selectedIds(state);
 }
