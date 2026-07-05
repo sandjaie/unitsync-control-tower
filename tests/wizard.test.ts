@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildSourceRefOptions } from '../src/ui/wizard.js';
+import { buildSourceRefOptions, toDeployPlan } from '../src/ui/wizard.js';
 import type { RefCatalog } from '../src/build/source-ref.js';
 
 /**
@@ -88,5 +88,20 @@ describe('buildSourceRefOptions', () => {
     const { options } = buildSourceRefOptions(catalog, null, '/local/path');
     const releaseOptions = options.filter((o) => o.label.startsWith('v1.4'));
     assert.equal(releaseOptions.every((o) => o.hint === 'release'), true);
+  });
+});
+
+describe('toDeployPlan', () => {
+  it('maps ticked rows to backend/migrate/frontends', () => {
+    assert.deepEqual(toDeployPlan(['migrate', 'cac', 'platform']), {
+      runMigrate: true,
+      deployBackend: false,
+      frontends: ['cac', 'platform'],
+    });
+    assert.deepEqual(toDeployPlan(['backend']), {
+      runMigrate: false,
+      deployBackend: true,
+      frontends: [],
+    });
   });
 });
