@@ -39,10 +39,18 @@ is and what happened.
 
 ## Non-goals
 
-- **Command-mode / `--ci` / non-TTY behavior is UNCHANGED, byte-for-byte.**
-  `uct deploy --ci`, piped/redirected output, and any non-TTY context use a
-  plain reporter that emits today's exact clack spinner/log/note lines.
-  Scripts and the future CI wrapper are sacred.
+- **Command-mode / `--ci` / non-TTY behavior is preserved.** `uct deploy
+  --ci`, piped/redirected output, and any non-TTY context use a plain
+  reporter (`clackReporter`) that emits today's clack spinner/log/note
+  lines. Scripts and the future CI wrapper are sacred: no gate, no
+  `DeployResult`, and no safety-notice text changes. ONE intentional,
+  reviewed exception to strict byte-for-byte: the `verify` stage — silent on
+  develop, a gap between roll and smoke — now emits a progress line
+  (`Verifying rollout settled` / `Settled on …`) like every other stage, so
+  the sequence is complete in `--ci` logs too. Failure text is identical
+  (rendered via the stage's spinner-stop instead of `p.log.error`); no
+  information is lost. This is an additive improvement, not a contract
+  break, and is called out in the PR.
 - No change to `deployBackend`/`migrateOnly` deploy LOGIC: every gate
   (in-flight guard, Flyway hard gate, digest checks, pre-deploy-live
   capture, breaker-rollback detection, rollout-timeout arbiter, smoke revert
