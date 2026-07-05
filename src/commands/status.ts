@@ -19,7 +19,7 @@ import { deployTagSha } from '../build/docker.js';
 import { smoke } from '../aws/health.js';
 import type { ProbeResult } from '../aws/health.js';
 import { glyph, c, httpGlyph } from '../ui/theme.js';
-import { shortArn } from '../ui/format.js';
+import { shortArn, countsConverged, breakerLabel, rdsAvailable, taskHealthy } from '../ui/format.js';
 
 /** The live backend image's pushed tag + the sha extracted from it, when
  * derivable. The tag itself already visually encodes which ref kind built
@@ -89,17 +89,19 @@ export async function showStatus(
   }
 
   const counts = `${svc.running}/${svc.desired}`;
-  const countGlyph = svc.running === svc.desired ? glyph.ok : glyph.warn;
+  // Predicates/words shared with the dashboard via ui/format.ts — the two
+  // views must agree on WHAT is converged/healthy, coloring stays per-view.
+  const countGlyph = countsConverged(svc) ? glyph.ok : glyph.warn;
 
   const lines = [
     `${c.label('service')}   ${svc.status}   ${countGlyph} ${counts} running   ${c.label('rollout')} ${svc.rollout}`,
     `${c.label('taskDef')}   ${shortArn(svc.taskDef)}`,
     ...(image ? [`${c.label('image')}     ${image.tag}   (sha ${image.sha})`] : []),
-    `${c.label('breaker')}   ${svc.circuitBreakerEnabled ? c.ok('enabled') : c.warn('disabled (INFRA-GAP-14)')}`,
-    `${c.label('rds')}       ${rds.status === 'available' ? glyph.ok : glyph.warn} ${rds.status}`,
+    `${c.label('breaker')}   ${svc.circuitBreakerEnabled ? c.ok(breakerLabel(true)) : c.warn(breakerLabel(false))}`,
+    `${c.label('rds')}       ${rdsAvailable(rds.status) ? glyph.ok : glyph.warn} ${rds.status}`,
     ...tasks.map(
       (t) =>
-        `${c.label('task')}      ${t.health === 'HEALTHY' ? glyph.ok : glyph.warn} ${t.lastStatus}/${t.health}   ${t.startedAt ?? ''}`,
+        `${c.label('task')}      ${taskHealthy(t.health) ? glyph.ok : glyph.warn} ${t.lastStatus}/${t.health}   ${t.startedAt ?? ''}`,
     ),
     ...health.results.map((r) => `${c.label('http')}      ${r.path} ${httpGlyph(r.status)}`),
   ];

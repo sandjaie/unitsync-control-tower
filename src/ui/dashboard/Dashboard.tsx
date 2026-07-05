@@ -16,7 +16,14 @@ import { render, Box, Text, useInput } from 'ink';
 import type { AwsClients } from '../../aws/clients.js';
 import type { EnvConfig } from '../../config/environments.js';
 import { fetchStatusSnapshot, type StatusSnapshot } from '../../commands/status.js';
-import { shortArn } from '../format.js';
+import {
+  shortArn,
+  countsConverged,
+  breakerLabel,
+  rdsAvailable,
+  taskHealthy,
+  httpStatusText,
+} from '../format.js';
 import {
   diffSnapshots,
   deriveEvents,
@@ -150,7 +157,8 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
   const agoS = Math.max(0, Math.round((now - lastFetch.current) / 1000));
   const nextS = Math.max(0, Math.ceil((lastFetch.current + POLL_MS - now) / 1000));
   const deploying = isRolloutActive(snap);
-  const countGlyph = svc.running >= svc.desired ? '✓' : '◐';
+  // Predicates/words shared with showStatus via ui/format.ts (no drift).
+  const countGlyph = countsConverged(svc) ? '✓' : '◐';
 
   return (
     <Box flexDirection="column" paddingX={1} paddingY={1}>
@@ -206,20 +214,20 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
         <Text>
           <Text color="blueBright">breaker</Text>{'   '}
           <Flash id="breaker" flashes={flashes}>
-            {svc.circuitBreakerEnabled ? 'enabled' : 'disabled (INFRA-GAP-14)'}
+            {breakerLabel(svc.circuitBreakerEnabled)}
           </Flash>
         </Text>
         <Text>
           <Text color="blueBright">rds</Text>{'       '}
           <Flash id="rds" flashes={flashes}>
-            {snap.rds.status === 'available' ? '✓' : '◐'} {snap.rds.status}
+            {rdsAvailable(snap.rds.status) ? '✓' : '◐'} {snap.rds.status}
           </Flash>
         </Text>
         {snap.tasks.map((task) => (
           <Text key={task.taskArn}>
             <Text color="blueBright">task</Text>{'      '}
             <Flash id={`task:${task.taskArn}`} flashes={flashes}>
-              {task.health === 'HEALTHY' ? '✓' : '◐'} {task.lastStatus}/{task.health} {task.startedAt ?? ''}
+              {taskHealthy(task.health) ? '✓' : '◐'} {task.lastStatus}/{task.health} {task.startedAt ?? ''}
             </Flash>
           </Text>
         ))}
@@ -227,7 +235,7 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
           <Text key={result.path}>
             <Text color="blueBright">http</Text>{'      '}
             <Flash id={`http:${result.path}`} flashes={flashes}>
-              /{result.path} {result.ok ? `✓ ${result.status}` : `✗ ${result.status || 'unreachable'}`}
+              /{result.path} {httpStatusText(result)}
             </Flash>
           </Text>
         ))}

@@ -11,7 +11,7 @@
  */
 
 import type { StatusSnapshot } from '../../commands/status.js';
-import { shortArn } from '../format.js';
+import { shortArn, countsConverged } from '../format.js';
 
 export type FlashKind = 'good' | 'bad' | 'identity';
 
@@ -28,8 +28,7 @@ export function diffSnapshots(prev: StatusSnapshot, next: StatusSnapshot): Chang
     changed.set('service.status', next.service.status === 'ACTIVE' ? 'good' : 'bad');
   }
   if (counts(prev) !== counts(next)) {
-    const converged = next.service.running >= next.service.desired;
-    changed.set('service.counts', converged ? 'good' : 'bad');
+    changed.set('service.counts', countsConverged(next.service) ? 'good' : 'bad');
   }
   if (prev.service.rollout !== next.service.rollout) {
     changed.set(
@@ -94,7 +93,7 @@ export function deriveEvents(prev: StatusSnapshot, next: StatusSnapshot): Dashbo
   if (counts(prev) !== counts(next)) {
     push(
       `running ${counts(prev)} → ${counts(next)}`,
-      next.service.running >= next.service.desired ? 'good' : 'info',
+      countsConverged(next.service) ? 'good' : 'info',
     );
   }
 
@@ -186,9 +185,10 @@ export function nextTracker(
   }
   if (next.service.rollout === 'FAILED') roll = 'failed';
 
-  const smoke: StagePhase = next.health.ok
-    ? roll === 'pending' ? t.smoke : 'done'
-    : roll === 'done' ? 'failed' : t.smoke === 'done' ? 'failed' : 'pending';
+  // Smoke reflects the probes ONLY once the roll is done: while a roll is
+  // active (or after FAILED) the probes still hit the OLD tasks, so a green
+  // result proves nothing about the new revision — smoke stays pending.
+  const smoke: StagePhase = roll === 'done' ? (next.health.ok ? 'done' : 'failed') : t.smoke;
 
   return { register, roll, verify, smoke, prune: 'unknown' };
 }

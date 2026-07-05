@@ -152,6 +152,9 @@ describe('nextTracker (read-only rollout stage inference)', () => {
     assert.equal(t.register, 'done');
     assert.equal(t.roll, 'active');
     assert.equal(t.verify, 'pending');
+    // Mid-roll the probes still hit the OLD tasks (rolling's health is
+    // green) — that must NOT mark smoke done for the new revision.
+    assert.equal(t.smoke, 'pending');
     assert.equal(t.prune, 'unknown');
   });
 
@@ -172,9 +175,13 @@ describe('nextTracker (read-only rollout stage inference)', () => {
     assert.equal(nextTracker(mid, rolling, completedRed).smoke, 'failed');
   });
 
-  it('marks roll failed on rollout FAILED', () => {
+  it('marks roll failed on rollout FAILED, leaving smoke pending despite green probes', () => {
     const mid = nextTracker(INITIAL_TRACKER, settled, rolling);
-    assert.equal(nextTracker(mid, rolling, svc({ rollout: 'FAILED', taskDef: `${TD}:43` })).roll, 'failed');
+    const failed = nextTracker(mid, rolling, svc({ rollout: 'FAILED', taskDef: `${TD}:43` }));
+    assert.equal(failed.roll, 'failed');
+    // The FAILED snapshot's probes are green, but they hit the OLD tasks —
+    // the new revision never took traffic, so its smoke never ran.
+    assert.equal(failed.smoke, 'pending');
   });
 
   it('resets and restarts when a NEW rollout begins after a completed one', () => {
@@ -183,6 +190,7 @@ describe('nextTracker (read-only rollout stage inference)', () => {
     const again = nextTracker(done, svc({ taskDef: `${TD}:43` }), svc({ rollout: 'IN_PROGRESS', taskDef: `${TD}:44` }));
     assert.equal(again.roll, 'active');
     assert.equal(again.verify, 'pending');
+    assert.equal(again.smoke, 'pending'); // previous rollout's smoke result must not leak in
   });
 });
 

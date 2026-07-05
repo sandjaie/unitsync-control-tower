@@ -449,6 +449,53 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
   });
 });
 
+describe("runAction 'status' dispatch keeps the command-mode one-shot contract", () => {
+  // The commandMode guard is the locked 'command-mode unchanged' contract:
+  // if it regressed, `uct status --json` would mount the Ink dashboard and
+  // never resolve. runDashboard only resolves on a keypress, so this test
+  // TIMING OUT (never resolving) is exactly the regression signal; resolving
+  // with one JSON line proves the dispatch routed to showStatus (UCT-12:
+  // nothing renders).
+  it("'status --json' in command mode prints one-shot JSON and resolves", { timeout: 60_000 }, async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [
+          {
+            status: 'ACTIVE',
+            taskDefinition: `${FAMILY}:42`,
+            desiredCount: 2,
+            runningCount: 2,
+            pendingCount: 0,
+            deployments: [{ status: 'PRIMARY', rolloutState: 'COMPLETED' }],
+            deploymentConfiguration: { deploymentCircuitBreaker: { enable: true } },
+          },
+        ],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: {
+        DBInstances: [{ DBInstanceStatus: 'available', Endpoint: { Address: 'db.internal' } }],
+      },
+    });
+    const out = await captureStdout(() =>
+      runAction('status', clients, env, undefined, {
+        commandMode: true,
+        opts: cliOpts({ json: true }),
+      }),
+    );
+    // Exactly one newline-terminated JSON object on stdout — the CI contract.
+    assert.equal(out.trim().split('\n').length, 1);
+    const parsed = JSON.parse(out) as {
+      env: string;
+      service: { rollout: string; running: number };
+      rds: { status: string };
+    };
+    assert.equal(parsed.env, 'staging');
+    assert.equal(parsed.service.rollout, 'COMPLETED');
+    assert.equal(parsed.service.running, 2);
+    assert.equal(parsed.rds.status, 'available');
+  });
+});
+
 describe('dry-run edge branches', () => {
   it('rollbackDryRun reports when there is NO previous revision, read-only', async () => {
     const { clients, calls } = fakeClients({
