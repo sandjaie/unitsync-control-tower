@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { fetchStatusSnapshot, showStatus } from '../src/commands/status.js';
+import { fetchStatusSnapshot, showStatus, frontendRowCells } from '../src/commands/status.js';
 import { resolveEnv, type EnvConfig } from '../src/config/environments.js';
+import type { FrontendStatus } from '../src/commands/status.js';
 
 // Minimal AWS stub: backend fetchers resolve to benign shapes so the snapshot
 // builds; we only assert on `frontends`. cloudfront/s3 vary per test.
@@ -97,5 +98,44 @@ describe('frontendStatuses (via fetchStatusSnapshot)', () => {
     const parsed = JSON.parse(chunks.join('')) as { frontends: { key: string; version: string }[] };
     assert.ok(Array.isArray(parsed.frontends), 'json must include frontends[]');
     assert.equal(parsed.frontends.find((f) => f.key === 'cac')!.version, '0.15.0+develop.f28e0a7');
+  });
+});
+
+describe('frontendRowCells', () => {
+  const NOW = new Date('2026-07-06T12:00:00.000Z').getTime();
+  const fs = (over: Partial<FrontendStatus>): FrontendStatus => ({
+    key: 'cac',
+    version: null,
+    lastModified: null,
+    cloudfront: { status: undefined, enabled: undefined },
+    ...over,
+  });
+
+  it('pads the key, falls back version→unknown, age→—, cf→CF —', () => {
+    const cells = frontendRowCells(fs({}), NOW);
+    assert.equal(cells.key, 'cac      '); // padEnd(9)
+    assert.equal(cells.version, 'unknown');
+    assert.equal(cells.age, '—');
+    assert.equal(cells.cf, 'CF —');
+    assert.equal(cells.error, null);
+  });
+
+  it('formats a stamped, recently-deployed, Deployed app', () => {
+    const cells = frontendRowCells(
+      fs({
+        version: '0.15.0+develop.f28e0a7',
+        lastModified: '2026-07-06T10:00:00.000Z', // 2h before NOW
+        cloudfront: { status: 'Deployed', enabled: true },
+      }),
+      NOW,
+    );
+    assert.equal(cells.version, '0.15.0+develop.f28e0a7');
+    assert.match(cells.age, /^2h .* ago$/);
+    assert.equal(cells.cf, 'CF Deployed');
+  });
+
+  it('surfaces the error string in the error cell', () => {
+    const cells = frontendRowCells(fs({ error: 'AccessDenied' }), NOW);
+    assert.equal(cells.error, 'AccessDenied');
   });
 });

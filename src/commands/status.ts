@@ -3,7 +3,9 @@
  * Purpose: Print a rich read-only status snapshot of the backend service —
  *   counts, rollout state, running tasks, RDS, secret reachability, the
  *   live image's pushed ECR tag/sha (best-effort), and the HTTP health
- *   probes. Absorbs aws-ops.sh `status`/`health`.
+ *   probes — plus, per provisioned frontend app, the deployed identity stamp
+ *   (index.html `uct-version` metadata), its last-modified age, and the
+ *   CloudFront propagation state. Absorbs aws-ops.sh `status`/`health`.
  * Consumers: index.ts (interactive menu + `status` command),
  *   ui/dashboard/snapshot-diff.ts, ui/dashboard/Dashboard.tsx.
  * Feature: UnitSync deploy control tower — status command.
@@ -100,7 +102,7 @@ async function frontendStatuses(clients: AwsClients, env: EnvConfig): Promise<Fr
         version: null,
         lastModified: null,
         cloudfront: { status: undefined, enabled: undefined },
-        error: (e as Error).message,
+        error: e instanceof Error ? e.message : String(e),
       });
     }
   }
@@ -121,6 +123,24 @@ export async function fetchStatusSnapshot(
     frontendStatuses(clients, env),
   ]);
   return { service, tasks, rds, health, image, frontends, fetchedAt: new Date().toISOString() };
+}
+
+/** The plain display cells for one FRONTENDS row — the words the terminal and
+ * dashboard both show (coloring stays per-view). `error` non-null signals the
+ * failure case; the caller colours it. Pure + exported so a unit test pins the
+ * version→'unknown', lastModified→age|'—', and status→'CF …'|'CF —' fallbacks
+ * without mocking clack. */
+export function frontendRowCells(
+  f: FrontendStatus,
+  nowMs: number,
+): { key: string; version: string; age: string; cf: string; error: string | null } {
+  return {
+    key: f.key.padEnd(9),
+    version: f.version ?? 'unknown',
+    age: f.lastModified ? `${relativeAge(f.lastModified, nowMs)} ago` : '—',
+    cf: f.cloudfront.status ? `CF ${f.cloudfront.status}` : 'CF —',
+    error: f.error ?? null,
+  };
 }
 
 /** Render the full status snapshot to the terminal (or as JSON for the CI
@@ -149,12 +169,9 @@ export async function showStatus(
 
   const now = Date.now();
   const feRows = frontends.map((f) => {
-    const key = f.key.padEnd(9);
-    if (f.error) return `${c.label(`  ${key}`)} ${glyph.warn} ${f.error}`;
-    const ver = f.version ?? 'unknown';
-    const age = f.lastModified ? `${relativeAge(f.lastModified, now)} ago` : '—';
-    const cf = f.cloudfront.status ? `CF ${f.cloudfront.status}` : 'CF —';
-    return `  ${key} ${ver}   ${age}   ${cf}`;
+    const cells = frontendRowCells(f, now);
+    if (cells.error) return `${c.label(`  ${cells.key}`)} ${glyph.warn} ${cells.error}`;
+    return `  ${cells.key} ${cells.version}   ${cells.age}   ${cells.cf}`;
   });
 
   const lines = [
