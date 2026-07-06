@@ -16,7 +16,8 @@ import { shortArn, countsConverged, rdsAvailable, taskHealthy } from '../format.
 export type FlashKind = 'good' | 'bad' | 'identity';
 
 /** Keyed by field: 'service.status' | 'service.counts' | 'service.rollout' |
- * 'service.taskDef' | 'image' | 'breaker' | 'rds' | `task:${arn}` | `http:${path}`. */
+ * 'service.taskDef' | 'image' | 'breaker' | 'rds' | `task:${arn}` |
+ * `http:${path}` | `frontend:${key}`. */
 export type ChangedFields = Map<string, FlashKind>;
 
 const counts = (s: StatusSnapshot) => `${s.service.running}/${s.service.desired}`;
@@ -64,6 +65,14 @@ export function diffSnapshots(prev: StatusSnapshot, next: StatusSnapshot): Chang
     if (before && (before.ok !== result.ok || before.status !== result.status)) {
       changed.set(`http:${result.path}`, result.ok ? 'good' : 'bad');
     }
+  }
+
+  // Frontend identity is informational — a version change flashes 'identity'
+  // (never good/bad; a deploy is neither a health improvement nor a failure).
+  const prevFe = new Map(prev.frontends.map((f) => [f.key, f]));
+  for (const f of next.frontends) {
+    const before = prevFe.get(f.key);
+    if (before && before.version !== f.version) changed.set(`frontend:${f.key}`, 'identity');
   }
   return changed;
 }

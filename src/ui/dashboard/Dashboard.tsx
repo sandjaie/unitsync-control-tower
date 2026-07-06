@@ -337,6 +337,31 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
         </Text>
       </Box>
 
+      {/* FRONTENDS — per provisioned Vite app: deploy stamp, index.html age, CF
+          state. Informational: does NOT drive panelTone/border color. */}
+      {snap.frontends.length > 0 && (
+        <Box flexDirection="column" marginTop={1}>
+          <Section title="FRONTENDS" />
+          {snap.frontends.map((f) => (
+            <Text key={f.key}>
+              {'  '}
+              <Text bold>{f.key.padEnd(9)}</Text>{' '}
+              {f.error ? (
+                <Text color={ALARM}>⚠ {f.error}</Text>
+              ) : (
+                <>
+                  <Flash id={`frontend:${f.key}`} flashes={flashes}>
+                    <Text>{f.version ?? 'unknown'}</Text>
+                  </Flash>
+                  {f.lastModified && <Text dimColor>   {relativeAge(f.lastModified, now)} ago</Text>}
+                  <Text dimColor>   CF {f.cloudfront.status ?? '—'}</Text>
+                </>
+              )}
+            </Text>
+          ))}
+        </Box>
+      )}
+
       {/* EVENTS — the live narrative, only once there is something to narrate. */}
       {events.length > 0 && (
         <Box flexDirection="column" marginTop={1}>
