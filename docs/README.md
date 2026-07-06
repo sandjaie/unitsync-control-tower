@@ -49,7 +49,7 @@ src/
 │   ├── alb.ts            target-group health-check path read
 │   ├── logs.ts           CloudWatch reads
 │   ├── health.ts         /healthz + /readyz probes
-│   └── status.ts         read-only service/task/RDS/secret status
+│   └── status.ts         read-only service/task/RDS/secret status + per-app frontend deploy identity/CloudFront state
 ├── build/
 │   ├── docker.ts         docker buildx/push (the two opposite contexts, amd64, GIT_SHA)
 │   ├── source-ref.ts     managed read-only clone of unitsync-core + --ref resolution

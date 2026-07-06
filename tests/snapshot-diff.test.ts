@@ -37,6 +37,7 @@ function base(over: Partial<StatusSnapshot> = {}): StatusSnapshot {
       ],
     },
     image: { tag: 'develop-abc1234-20260705120000-1-aaaa', sha: 'abc1234' },
+    frontends: [],
     fetchedAt: '2026-07-05T10:00:00.000Z',
     ...over,
   };
@@ -283,5 +284,26 @@ describe('relativeAge', () => {
     assert.equal(relativeAge(new Date(start).toISOString(), after(3599)), '59m');
     assert.equal(relativeAge(new Date(start).toISOString(), after(3600)), '1h 0m');
     assert.equal(relativeAge(new Date(start).toISOString(), after(86400)), '1d 0h');
+  });
+});
+
+describe('diffSnapshots — frontends', () => {
+  const fe = (key: 'cac' | 'platform', version: string | null) => ({
+    key,
+    version,
+    lastModified: null,
+    cloudfront: { status: 'Deployed' as string | undefined, enabled: true as boolean | undefined, invalidating: false },
+  });
+
+  it('flashes frontend:<key> identity when the version changes', () => {
+    const prev = base({ frontends: [fe('cac', '0.15.0+develop.aaaaaaa')] });
+    const next = base({ frontends: [fe('cac', '0.16.0+develop.bbbbbbb')] });
+    assert.equal(diffSnapshots(prev, next).get('frontend:cac'), 'identity');
+  });
+
+  it('does not flash when the version is unchanged', () => {
+    const prev = base({ frontends: [fe('cac', '0.15.0+develop.aaaaaaa')] });
+    const next = base({ frontends: [fe('cac', '0.15.0+develop.aaaaaaa')] });
+    assert.equal(diffSnapshots(prev, next).has('frontend:cac'), false);
   });
 });

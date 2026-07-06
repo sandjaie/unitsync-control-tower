@@ -3,7 +3,7 @@
  * Purpose: The interactive @clack/prompts flows — the top-level action menu and
  *   the build/deploy target selection. Keeps all the prompt UX in one place so
  *   commands stay pure (they receive resolved choices, not prompts).
- * Consumers: index.ts (interactive mode).
+ * Consumers: index.ts (interactive mode), commands/status.ts (FRONTEND_KEYS).
  * Feature: UnitSync deploy control tower — interactive wizard.
  */
 
@@ -60,7 +60,7 @@ const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [
   { value: 'docs', label: 'Docs site (frontend)', hint: 'not provisioned yet' },
 ];
 
-const FRONTEND_KEYS: readonly FrontendAppKey[] = ['cac', 'platform', 'docs'];
+export const FRONTEND_KEYS: readonly FrontendAppKey[] = ['cac', 'platform', 'docs'];
 
 /** Pure: map ticked deploy rows to a plan (split out for unit tests). */
 export function toDeployPlan(targets: readonly DeployTarget[]): {
