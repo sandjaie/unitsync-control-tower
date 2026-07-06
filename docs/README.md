@@ -51,7 +51,7 @@ src/
 │   ├── health.ts         /healthz + /readyz probes
 │   └── status.ts         read-only service/task/RDS/secret status + per-app frontend deploy identity/CloudFront state
 ├── build/
-│   ├── docker.ts         docker buildx/push (the two opposite contexts, amd64, GIT_SHA)
+│   ├── docker.ts         docker buildx/push (the two opposite contexts, amd64, GIT_SHA + UNITSYNC_* identity build-args on backend)
 │   ├── source-ref.ts     managed read-only clone of unitsync-core + --ref resolution
 │   ├── frontends.ts      CAC/platform/docs build → S3 sync → CloudFront invalidate (docs build-only, not provisioned)
 │   ├── deployment-env.ts UNITSYNC_* build/identity env from a SourceRef (feeds the #963 footer + the S3 stamp)
