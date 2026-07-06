@@ -80,11 +80,17 @@ describe('buildxArgs (Fargate-critical build flags)', () => {
     const flyway = buildxArgs(targets.flyway, 'r', '/tmp/m.json', sha, identity);
 
     // Backend carries the full deployment identity (GIT_SHA legacy + the three
-    // UNITSYNC_* the app's version.ts reads, env-first).
-    assert.equal(backend.includes(`GIT_SHA=${sha}`), true);
-    assert.equal(backend.includes(`UNITSYNC_VERSION=${identity.UNITSYNC_VERSION}`), true);
-    assert.equal(backend.includes(`UNITSYNC_SOURCE_REF=${identity.UNITSYNC_SOURCE_REF}`), true);
-    assert.equal(backend.includes(`UNITSYNC_COMMIT_SHA=${identity.UNITSYNC_COMMIT_SHA}`), true);
+    // UNITSYNC_* the app's version.ts reads, env-first). Assert each value is
+    // immediately preceded by its `--build-arg` flag — a bare `KEY=value` with
+    // no flag would pass a plain `includes` but `docker buildx` would reject it.
+    const precededByBuildArg = (args: string[], value: string) => {
+      const i = args.indexOf(value);
+      return i > 0 && args[i - 1] === '--build-arg';
+    };
+    assert.equal(precededByBuildArg(backend, `GIT_SHA=${sha}`), true);
+    assert.equal(precededByBuildArg(backend, `UNITSYNC_VERSION=${identity.UNITSYNC_VERSION}`), true);
+    assert.equal(precededByBuildArg(backend, `UNITSYNC_SOURCE_REF=${identity.UNITSYNC_SOURCE_REF}`), true);
+    assert.equal(precededByBuildArg(backend, `UNITSYNC_COMMIT_SHA=${identity.UNITSYNC_COMMIT_SHA}`), true);
 
     // Flyway declares no identity ARGs — it must get none of them.
     assert.equal(flyway.some((a) => a.startsWith('GIT_SHA=')), false);

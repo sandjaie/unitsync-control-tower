@@ -1,14 +1,16 @@
 /**
  * File: src/build/deployment-env.ts
  * Purpose: Derive the three UNITSYNC_* build env vars (SOURCE_REF, COMMIT_SHA,
- *   VERSION) from a resolved SourceRef, so BOTH the Vite build (which bakes the
- *   #963 footer identity) and the S3 index.html stamp see the SAME inputs. In a
- *   detached-HEAD worktree `git rev-parse --abbrev-ref HEAD` reads 'HEAD' → #963
- *   would render 'detached'; feeding the real ref name here keeps the footer
- *   correct. Always returns ALL THREE keys for every kind — a partial set would
- *   let #963 git-fill the missing field at an ambiguous cwd.
+ *   VERSION) from a resolved SourceRef, so every image/bundle built from a ref
+ *   sees the SAME inputs: the Vite build (which bakes the #963 footer identity),
+ *   the S3 index.html stamp, AND the backend Docker image (build-args read by
+ *   backend/src/version.ts on /internal/version). In a detached-HEAD worktree
+ *   `git rev-parse --abbrev-ref HEAD` reads 'HEAD' → #963 would render
+ *   'detached'; feeding the real ref name here keeps the footer/identity correct.
+ *   Always returns ALL THREE keys for every kind — a partial set would let the
+ *   consumer git-fill the missing field at an ambiguous cwd.
  * Consumers: commands/deploy-frontend.ts, commands/build.ts, build/docker.ts, build/frontend-identity.ts, tests.
- * Feature: UnitSync deploy control tower — frontend deploy identity.
+ * Feature: UnitSync deploy control tower — deploy identity (frontend + backend).
  */
 import { execFileSync } from 'node:child_process';
 import type { SourceRef } from './source-ref.js';

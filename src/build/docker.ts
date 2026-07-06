@@ -3,8 +3,10 @@
  * Purpose: Build + push the backend and Flyway images to ECR. Encodes the two
  *   images' OPPOSITE build contexts (backend = repo root, flyway = backend/),
  *   the mandatory --platform linux/amd64 (Fargate defaults x86_64; an arm64
- *   image = exec format error at task start), and the GIT_SHA build-arg.
- *   Captures the pushed immutable digest from buildx metadata for deploy.
+ *   image = exec format error at task start), and the backend deployment-identity
+ *   build-args (GIT_SHA legacy + UNITSYNC_VERSION/SOURCE_REF/COMMIT_SHA, read by
+ *   backend/src/version.ts on /internal/version). Captures the pushed immutable
+ *   digest from buildx metadata for deploy.
  * Consumers: commands/build.ts, commands/migration-safety.ts,
  *   commands/dry-run.ts, commands/status.ts, index.ts, aws/ecs.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
