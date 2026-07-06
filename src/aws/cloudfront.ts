@@ -33,6 +33,18 @@ export async function assertDistribution(clients: AwsClients, distributionId: st
   }
 }
 
+/** The distribution's propagation state for the status FRONTENDS section.
+ * `enabled` is `DistributionConfig.Enabled` — `Distribution.Enabled` does NOT
+ * exist in the SDK type. Reuses the same GetDistribution call assertDistribution
+ * makes; both fields degrade to undefined if the SDK omits them. */
+export async function distributionStatus(
+  clients: AwsClients,
+  id: string,
+): Promise<{ status: string | undefined; enabled: boolean | undefined }> {
+  const out = await clients.cloudfront.send(new GetDistributionCommand({ Id: id }));
+  return { status: out.Distribution?.Status, enabled: out.Distribution?.DistributionConfig?.Enabled };
+}
+
 /** Invalidate exactly /index.html; returns the invalidation id for the audit log. */
 export async function invalidateIndex(
   clients: AwsClients,
