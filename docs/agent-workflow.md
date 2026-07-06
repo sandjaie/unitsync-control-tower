@@ -229,8 +229,13 @@ Hotfix PRs to `main` require explicit user approval and must be back-merged or c
 
 ### Release Tagging (UCT-7)
 
-- On every promotion to `main`, tag the merge commit `v<version>` (e.g. `v0.1.1`) and bump `package.json` `version` on `develop` afterwards.
-- Consumers (the future app-repo GitHub Actions wrapper) pin a build with `npm install github:sandjaie/unitsync-control-tower#v<version>` — the `prepare` script builds `dist/` on install, and `uct --version` reports what is running.
+- On every promotion to `main`, tag the merge commit `v<version>` (e.g. `v0.1.1`). The version field only changes as part of cutting an actual release (bumped on the release branch before promotion) — never as a routine post-release bump on `develop` (see the `release-this` skill's Common Mistakes).
+- Every release builds `npm run build` + `npm pack` and attaches the resulting `.tgz` to the GitHub Release as an asset. Consumers (including the future app-repo GitHub Actions wrapper) pin a build with:
+  ```bash
+  gh release download v<version> --repo sandjaie/unitsync-control-tower -p '*.tgz'
+  npm install -g ./unitsync-control-tower-*.tgz
+  ```
+  Do NOT use `npm install -g github:sandjaie/unitsync-control-tower#v<version>` — confirmed (2026-07-06) that this re-resolves the full ~300-file dependency tree from scratch on every install and reliably hits a race in npm's own git-dependency extraction for a tree this size (non-deterministic `ENOENT`/"corrupted tarball" failures, or `prepare` failing outright since `node_modules` isn't populated yet when it runs). A packed `.tgz` installs from one pre-resolved archive — same mechanism as a registry install — and does not have this problem. `uct --version` reports what is running either way.
 - CI credential seam: `uct` resolves AWS credentials ONLY via `fromIni` on the env's named profile. A CI wrapper with OIDC credentials must materialize that profile in shared config before invoking `uct` (e.g. `aws configure set profile.unitsync-staging-admin.credential_process ...` or writing the profile file) — do NOT weaken `makeClients` to accept ambient env credentials.
 
 ## Agent Handoff
