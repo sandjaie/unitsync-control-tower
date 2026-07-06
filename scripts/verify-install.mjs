@@ -12,8 +12,12 @@
  *   before a sibling package's extraction into it starts). A packed tarball
  *   installs like a normal registry package — one pre-resolved archive, no
  *   git-dependency machinery — and does not hit this. This script proves
- *   that path stays healthy: pack the current tree, install the tarball
- *   into a scratch global prefix, and assert the built CLI actually runs.
+ *   that path stays healthy: pack the current tree, assert the tarball
+ *   contains ONLY the built output (a reverted/missing `"files"` field in
+ *   package.json would otherwise leak this PRIVATE repo's tests/docs/config
+ *   into every release artifact — confirmed reachable by reviewer testing),
+ *   install the tarball into a scratch global prefix, and assert the built
+ *   CLI actually runs.
  * Consumers: package.json (`verify:install`), .github/workflows/ci.yml,
  *   the release-this skill (post-tag install check).
  * Feature: UnitSync control tower — release install guardrail.
@@ -35,6 +39,14 @@ function run(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { stdio: 'inherit', ...opts });
 }
 
+// Every file this repo's package.json "files" allowlist should let into the
+// tarball, plus npm's own always-included files. Anything else packed is a
+// leak: a reverted/missing "files" field falls back to npm's .gitignore-based
+// default, which would ship the ENTIRE tree — including tests/, docs/, and
+// anything gitignored-but-locally-present like .claude/settings.local.json —
+// into every release artifact of this PRIVATE repo.
+const ALLOWED_PACKED_PATTERNS = [/^dist\//, /^package\.json$/, /^README\.md$/, /^LICENSE(\..*)?$/];
+
 try {
   console.log(`Packing the current tree into ${packDir}...`);
   execFileSync('mkdir', ['-p', packDir, prefix, cache]);
@@ -43,8 +55,22 @@ try {
     ['pack', '--pack-destination', packDir, '--json'],
     { cwd: root, encoding: 'utf8' },
   );
-  const [{ filename }] = JSON.parse(packOutput);
+  const [{ filename, files }] = JSON.parse(packOutput);
   const tarball = join(packDir, filename);
+
+  console.log('Checking the tarball only contains the built output (no source/tests/config leaked)...');
+  const unexpected = files
+    .map((f) => f.path)
+    .filter((path) => !ALLOWED_PACKED_PATTERNS.some((re) => re.test(path)));
+  if (unexpected.length > 0) {
+    throw new Error(
+      `Tarball packs ${unexpected.length} file(s) outside the expected dist/` +
+        `+package.json+README allowlist — the "files" field in package.json ` +
+        `may be missing/reverted, which would leak repo contents into every ` +
+        `release: ${unexpected.slice(0, 10).join(', ')}${unexpected.length > 10 ? ', ...' : ''}`,
+    );
+  }
+  console.log(`OK — tarball packs exactly ${files.length} allowed file(s).`);
 
   console.log(`Installing the packed tarball globally into a scratch prefix (the real consumer path)...`);
   run('npm', ['install', '-g', tarball, `--prefix=${prefix}`, `--cache=${cache}`]);

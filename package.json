@@ -16,7 +16,7 @@
   },
   "scripts": {
     "dev": "tsx src/index.ts",
-    "prepare": "test -f tsconfig.json && npm run build || echo 'no tsconfig.json (installed from a packed tarball, dist/ already built) — skipping'",
+    "prepare": "npm run build",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:typecheck": "tsc -p tsconfig.test.json --noEmit",
     "build": "tsc -p tsconfig.json",
