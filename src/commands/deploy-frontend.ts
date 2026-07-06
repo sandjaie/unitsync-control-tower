@@ -73,6 +73,10 @@ export async function deployFrontends(
       await headBucket(clients, app.bucket);
       reporter.stageProgress('build', `Preflight ${key}: checking CloudFront ${app.distributionId}`);
       await assertDistribution(clients, app.distributionId);
+      // Close the preflight spinner before build reuses the 'build' stage —
+      // otherwise its handle is orphaned and keeps ticking under the build
+      // output (a stale "Preflight …" line bleeding into the build phase).
+      reporter.stageDone('build', `Preflight ${key}: ok`);
     } catch (e) {
       reporter.stageFailed('build', (e as Error).message);
       results.push({ key, ok: false, failedStage: 'preflight', reason: (e as Error).message });

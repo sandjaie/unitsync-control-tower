@@ -14,7 +14,7 @@ Conditional — required whenever the diff touches any of:
 
 - `src/aws/` (SDK wrappers, account guard, clients)
 - `src/build/` (docker build/push, frontends)
-- `src/commands/deploy.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`
+- `src/commands/deploy.ts`, `deploy-frontend.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`
 - `src/config/environments.ts`
 - `scripts/` or `.pre-commit-config.yaml`
 - `docs/deploy-sequence.md`
