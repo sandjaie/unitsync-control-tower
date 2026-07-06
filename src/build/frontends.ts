@@ -112,19 +112,25 @@ export function frontendLabel(target: FrontendBuildTarget): string {
   return TARGETS[target].label;
 }
 
-/** Run each selected frontend's local build script and return output dirs. */
+/** Run each selected frontend's local build script and return output dirs.
+ * `extraEnv` (the UNITSYNC_* deploy-identity vars) is merged over process.env
+ * for the build so #963's vite.config bakes the correct footer — without it a
+ * detached-HEAD `--ref` worktree renders the footer source as 'detached'
+ * instead of the selected ref. process.env itself is never mutated. */
 export async function buildFrontendTargets(
   root: string,
   targets: readonly FrontendBuildTarget[],
+  extraEnv: Readonly<Record<string, string>> = {},
 ): Promise<FrontendBuildResult[]> {
   const built: FrontendBuildResult[] = [];
+  const buildEnv = { ...process.env, ...extraEnv };
   for (const target of targets) {
     const cfg = TARGETS[target];
     // Install deps first — uct builds inside a fresh worktree of the picked ref
     // with no node_modules, so the build script would hit `vite: command not
     // found` (exit 127) without this.
     await runNpm(['--prefix', cfg.buildDir, ...installArgsFor(resolve(root, cfg.buildDir))], root);
-    await runNpm(cfg.args, root);
+    await runNpm(cfg.args, root, buildEnv);
     built.push({ target, outputDir: resolve(root, cfg.outputDir) });
   }
   return built;

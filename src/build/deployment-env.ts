@@ -7,7 +7,7 @@
  *   would render 'detached'; feeding the real ref name here keeps the footer
  *   correct. Always returns ALL THREE keys for every kind — a partial set would
  *   let #963 git-fill the missing field at an ambiguous cwd.
- * Consumers: commands/deploy-frontend.ts, build/frontend-identity.ts, tests.
+ * Consumers: commands/deploy-frontend.ts, commands/build.ts, build/frontend-identity.ts, tests.
  * Feature: UnitSync deploy control tower — frontend deploy identity.
  */
 import { execFileSync } from 'node:child_process';
@@ -18,6 +18,11 @@ export interface BuildIdentityEnv {
   readonly UNITSYNC_SOURCE_REF: string;
   readonly UNITSYNC_COMMIT_SHA: string;
   readonly UNITSYNC_VERSION: string;
+  // Index signature so this is directly assignable to Readonly<Record<string,
+  // string>> (the extraEnv param of buildFrontendApp/buildFrontendTargets)
+  // without a spread at every call site. The three named keys above are the
+  // only ones ever present.
+  readonly [key: string]: string;
 }
 
 /** Trimmed stdout of `git <args>` in cwd, or '' on any failure (no git, not a

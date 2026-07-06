@@ -91,11 +91,10 @@ export async function deployFrontends(
     try {
       const root = await materializeSourceRef(input.sourceRef);
       // One derivation feeds both the vite footer and the S3 stamp; the serial
-      // loop means no cross-app env bleed. Spread into a plain record for the
-      // build env param.
+      // loop means no cross-app env bleed.
       const buildEnv = sourceRefToBuildEnv(input.sourceRef, root);
       reporter.stageStart('build', `Building ${key}`);
-      outDir = await buildFrontendApp(root, app, { ...buildEnv });
+      outDir = await buildFrontendApp(root, app, buildEnv);
       reporter.stageDone('build', `Built ${key}`);
       // Best-effort: a pre-#963 worktree yields null → deploy proceeds unstamped.
       stamp = await frontendStampBody(buildEnv, root);
