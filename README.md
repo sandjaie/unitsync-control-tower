@@ -28,15 +28,30 @@ npm run dev             # interactive, runs src/ directly via tsx — no build s
 npm run build && npm link    # then `uct` works anywhere
 ```
 
-**Pinned release** (install a specific tagged version without cloning):
+**Pinned release** (install a specific tagged version without cloning): every
+release attaches a pre-built `.tgz` to its GitHub Release (this repo is
+private, so `gh` uses your existing repo access — no npm account needed):
 
 ```bash
-npm install -g github:sandjaie/unitsync-control-tower#v0.1.1
+gh release download vX.Y.Z --repo sandjaie/unitsync-control-tower -p '*.tgz'
+npm install -g ./unitsync-control-tower-*.tgz
 uct --version            # confirms what actually installed
+rm ./unitsync-control-tower-*.tgz
 ```
 
-The `prepare` script builds `dist/` automatically on install either way — you
-never need to run `npm run build` yourself for a `github:` install.
+Substitute the actual release tag you want (check `gh release list --repo
+sandjaie/unitsync-control-tower` for the latest). **v0.2.0 and v0.2.1 predate
+this `.tgz`-asset process and have no tarball attached** — pick v0.2.2 or
+later.
+
+Do **not** use `npm install -g github:sandjaie/unitsync-control-tower#vX.Y.Z`
+— that install path re-resolves and re-extracts this package's full ~300-file
+dependency tree from scratch, in parallel, on every install, which reliably
+hits a race in npm's own git-dependency handling for trees this size (fails
+with things like `sh: tsc: command not found` or `ENOENT: Cannot cd into
+.../node_modules/@smithy/...`, non-deterministically). The packed `.tgz`
+approach installs from one pre-resolved archive — the same mechanism as a
+normal npm registry install — and does not have this problem.
 
 Requires an AWS SSO session for the target profile:
 
@@ -58,11 +73,13 @@ before and after upgrading to confirm the new one took.
   npm install
   npm run build          # only needed if you use the linked `uct`, not `npm run dev`
   ```
-- **Pinned release** (`github:...#vX.Y.Z` install): reinstall pointing at the
-  new tag once it's released:
+- **Pinned release** (`.tgz` release-asset install): download and reinstall
+  from the new tag's release once it's out:
   ```bash
-  npm install -g github:sandjaie/unitsync-control-tower#v0.2.0
+  gh release download vX.Y.Z --repo sandjaie/unitsync-control-tower -p '*.tgz' --clobber
+  npm install -g ./unitsync-control-tower-*.tgz
   uct --version
+  rm ./unitsync-control-tower-*.tgz
   ```
 
 Releases are tagged `vX.Y.Z` on `main` on every promotion (see
