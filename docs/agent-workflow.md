@@ -97,6 +97,7 @@ Do not run AWS-mutating commands as a sanity check. Read-only commands such as `
 
 - Push the branch to `origin`.
 - Open the PR against `develop`.
+- **Target 300-400 lines of diff per PR** (added+removed, excluding generated/lockfile churn and pure doc/spec files). This is a planning-time constraint, not a PR-time surprise: when writing an implementation plan or breaking a feature into tasks, size each task/PR to this budget up front rather than building the whole feature and discovering it's oversized at review time. A feature that needs more than one PR's worth of change should ship as a sequence of reviewable PRs (e.g. one per plan task, or grouped by natural seams — a new pure module + its tests, then its adoption in each call site) rather than one large PR. Exceptions: a single indivisible refactor/rename that would be worse split, or generated/vendored file churn — call these out explicitly in the PR body rather than silently exceeding the budget.
 - Keep the PR draft until local sanity gates and required reviewer-agent passes are complete.
 - Keep the PR description current after material changes.
 - Rebase on `origin/develop` before final review when practical:
