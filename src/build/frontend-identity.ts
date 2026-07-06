@@ -30,7 +30,13 @@ export async function frontendStampBody(env: BuildIdentityEnv, worktreeRoot: str
     const scriptUrl = pathToFileURL(join(worktreeRoot, 'scripts', 'deployment-identity.mjs')).href;
     const { slugify, versionFrom } = (await import(scriptUrl)) as IdentityModule;
     const version = versionFrom(env.UNITSYNC_VERSION);
-    const slug = slugify(env.UNITSYNC_SOURCE_REF);
+    // Mirror #963's branch normalization BEFORE slugify (deploymentIdentity:
+    // `!rawBranch || rawBranch === 'HEAD' ? 'detached' : rawBranch`) so an empty
+    // or literal-'HEAD' ref (e.g. `--ref HEAD`, a detached worktree) slugs to
+    // 'detached' on both sides instead of the stamp producing 'head'/''.
+    const ref = env.UNITSYNC_SOURCE_REF;
+    const branch = !ref || ref === 'HEAD' ? 'detached' : ref;
+    const slug = slugify(branch);
     // Mirror #963's empty-SHA sentinel EXACTLY (deploymentIdentity: `rawSha ?
     // rawSha.slice(0,7) : 'unknown'`) so the stamp equals the footer on the
     // local non-git path (empty SHA) — otherwise the stamp would be `….` (bare

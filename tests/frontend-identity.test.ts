@@ -80,6 +80,23 @@ test('stamp == #963 deploymentId body (pins the assembly, not just the primitive
   }
 });
 
+test('HEAD/empty ref → "detached" slug (matches #963 branch normalization)', async () => {
+  // #963's deploymentIdentity maps a 'HEAD'/empty branch to 'detached' BEFORE
+  // slugify. frontendStampBody must too, or a `--ref HEAD` custom build would
+  // stamp 'head' while the footer shows 'detached'.
+  const root = worktreeWithScript();
+  const fromHead = await frontendStampBody(
+    { UNITSYNC_VERSION: 'v1.0.0', UNITSYNC_SOURCE_REF: 'HEAD', UNITSYNC_COMMIT_SHA: 'abc1234def' },
+    root,
+  );
+  assert.equal(fromHead, '1.0.0+detached.abc1234');
+  const fromEmpty = await frontendStampBody(
+    { UNITSYNC_VERSION: 'v1.0.0', UNITSYNC_SOURCE_REF: '', UNITSYNC_COMMIT_SHA: 'abc1234def' },
+    root,
+  );
+  assert.equal(fromEmpty, '1.0.0+detached.abc1234');
+});
+
 test('pre-#963 worktree (no script) → null', async () => {
   const root = mkdtempSync(join(tmpdir(), 'uct-nostamp-'));
   const stamp = await frontendStampBody(
