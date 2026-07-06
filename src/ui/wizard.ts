@@ -47,9 +47,9 @@ const ACTION_OPTIONS: PromptOption<Action>[] = [
 const BUILD_TARGET_OPTIONS: PromptOption<BuildTargetKey>[] = [
   { value: 'backend', label: 'Backend', hint: 'ECS app image' },
   { value: 'flyway', label: 'Flyway migrator', hint: 'DB migration image' },
-  { value: 'cac', label: 'CAC (frontend)', hint: 'build only - deploy infra-gated' },
-  { value: 'platform', label: 'Platform Admin (frontend)', hint: 'build only - deploy infra-gated' },
-  { value: 'docs', label: 'Docs site (frontend)', hint: 'build only - deploy infra-gated' },
+  { value: 'cac', label: 'CAC (frontend)', hint: 'local artifact build' },
+  { value: 'platform', label: 'Platform Admin (frontend)', hint: 'local artifact build' },
+  { value: 'docs', label: 'Docs site (frontend)', hint: 'local artifact build' },
 ];
 
 const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [

@@ -67,8 +67,11 @@ export async function deployFrontends(
     // ── preflight (before any upload) ──
     reporter.stageStart('build', `Preflight ${key}`);
     try {
+      reporter.stageProgress('build', `Preflight ${key}: verifying AWS account ${env.accountId}`);
       await assertAccount(clients, env);
+      reporter.stageProgress('build', `Preflight ${key}: checking bucket ${app.bucket}`);
       await headBucket(clients, app.bucket);
+      reporter.stageProgress('build', `Preflight ${key}: checking CloudFront ${app.distributionId}`);
       await assertDistribution(clients, app.distributionId);
     } catch (e) {
       reporter.stageFailed('build', (e as Error).message);
