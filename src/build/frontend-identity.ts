@@ -31,7 +31,11 @@ export async function frontendStampBody(env: BuildIdentityEnv, worktreeRoot: str
     const { slugify, versionFrom } = (await import(scriptUrl)) as IdentityModule;
     const version = versionFrom(env.UNITSYNC_VERSION);
     const slug = slugify(env.UNITSYNC_SOURCE_REF);
-    const sha = env.UNITSYNC_COMMIT_SHA.slice(0, 7);
+    // Mirror #963's empty-SHA sentinel EXACTLY (deploymentIdentity: `rawSha ?
+    // rawSha.slice(0,7) : 'unknown'`) so the stamp equals the footer on the
+    // local non-git path (empty SHA) — otherwise the stamp would be `….` (bare
+    // dot) while the footer is `….unknown`, breaking the stamp==footer invariant.
+    const sha = env.UNITSYNC_COMMIT_SHA ? env.UNITSYNC_COMMIT_SHA.slice(0, 7) : 'unknown';
     return `${version}+${slug}.${sha}`;
   } catch {
     return null;

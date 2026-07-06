@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { frontendStampBody } from '../src/build/frontend-identity.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/deployment-identity.mjs', import.meta.url));
@@ -38,6 +38,46 @@ test('empty version → "dev", slashed ref slugified', async () => {
     worktreeWithScript(),
   );
   assert.equal(stamp, 'dev+release-1-4-0.0000000');
+});
+
+test('empty SHA → "unknown" sentinel (matches #963, stamp==footer on local non-git)', async () => {
+  // #963's deploymentIdentity uses `rawSha ? rawSha.slice(0,7) : 'unknown'`.
+  // frontendStampBody must mirror that so the stamp equals the footer when a
+  // local non-git deploy yields an empty UNITSYNC_COMMIT_SHA.
+  const stamp = await frontendStampBody(
+    { UNITSYNC_VERSION: '', UNITSYNC_SOURCE_REF: 'local', UNITSYNC_COMMIT_SHA: '' },
+    worktreeWithScript(),
+  );
+  assert.equal(stamp, 'dev+local.unknown');
+});
+
+test('stamp == #963 deploymentId body (pins the assembly, not just the primitives)', async () => {
+  // The other tests assert against slugify/versionFrom + hard-coded strings, so
+  // they would NOT catch a change to #963's deploymentId ASSEMBLY (separator,
+  // field order, SHA length) that left the primitives intact. This calls the
+  // fixture's real deploymentIdentity() — the function #963's vite build invokes
+  // — with the same env and asserts our stamp equals its body (minus surface@).
+  const root = worktreeWithScript();
+  const env = { UNITSYNC_VERSION: 'v1.4.0', UNITSYNC_SOURCE_REF: 'feature/billing-rbac', UNITSYNC_COMMIT_SHA: 'abc1234def5678' };
+  const { deploymentIdentity } = (await import(
+    pathToFileURL(join(root, 'scripts', 'deployment-identity.mjs')).href
+  )) as { deploymentIdentity: (surface: string, cwd?: string) => { deploymentId: string } };
+
+  const saved = { ...process.env };
+  try {
+    process.env.UNITSYNC_VERSION = env.UNITSYNC_VERSION;
+    process.env.UNITSYNC_SOURCE_REF = env.UNITSYNC_SOURCE_REF;
+    process.env.UNITSYNC_COMMIT_SHA = env.UNITSYNC_COMMIT_SHA;
+    delete process.env.GIT_SHA;
+    const footerBody = deploymentIdentity('cac').deploymentId.split('@')[1];
+    const stamp = await frontendStampBody(env, root);
+    assert.equal(stamp, footerBody);
+  } finally {
+    for (const k of ['UNITSYNC_VERSION', 'UNITSYNC_SOURCE_REF', 'UNITSYNC_COMMIT_SHA', 'GIT_SHA'] as const) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
 });
 
 test('pre-#963 worktree (no script) → null', async () => {

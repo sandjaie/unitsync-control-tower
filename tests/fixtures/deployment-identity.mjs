@@ -1,3 +1,9 @@
+// TEST FIXTURE — verbatim copy of sandjaie/UnitSync scripts/deployment-identity.mjs
+// (introduced by UnitSync PR #963). Lets the identity-format tests run without a
+// full build worktree. The RUNTIME never uses this copy — frontendStampBody
+// imports the REAL script from the materialized worktree, so production cannot
+// drift. If #963's slugify/versionFrom format changes, refresh this copy (the
+// tests validate the stamp against it). See docs/GAP-REGISTER.md UCT-20.
 /**
  * File: scripts/deployment-identity.mjs
  * Purpose: Single source of truth for UnitSync's build-time deployment identity.
