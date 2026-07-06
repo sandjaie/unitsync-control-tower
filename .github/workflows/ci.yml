@@ -1,7 +1,9 @@
 # CI quality gate: the same npm-only checks agents run locally (lint, both
-# test suites, typecheck, build) plus a server-side secret scan. Deliberately
-# NO AWS credentials and no Docker — mirrors the pre-commit doctrine that
-# automated gates never touch cloud resources.
+# test suites, typecheck, build, and an install-path smoke test — see
+# scripts/verify-install.mjs, all invoked via `npm run verify`) plus a
+# server-side secret scan. Deliberately NO AWS credentials and no Docker —
+# mirrors the pre-commit doctrine that automated gates never touch cloud
+# resources.
 name: ci
 
 on:
