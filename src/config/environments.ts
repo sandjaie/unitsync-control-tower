@@ -127,6 +127,12 @@ const STAGING: EnvConfig = {
     // Only the runtime secret is read (doctor reachability). Other infra
     // outputs (database-url secret, SSM prefix, ALB DNS) are re-added from
     // dump-staging-outputs.sh when a command actually needs them.
+    // INFRA-OWNED KEYS in this runtime secret (uct never writes secret values —
+    // it inherits the infra task-def's secrets[] via the preserve-shape logic in
+    // aws/ecs.ts): INTERNAL_OPS_TOKEN (openssl rand -hex 32) gates the backend's
+    // /internal/version identity endpoint — unset ⇒ the endpoint 404s (safe).
+    // Add it in the infra repo's Secrets Manager + the backend task-def; uct
+    // carries it forward automatically on every deploy.
     runtime: '/us/stg/backend/runtime',
   },
   alb: {

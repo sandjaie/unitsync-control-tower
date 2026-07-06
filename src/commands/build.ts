@@ -87,6 +87,11 @@ export async function buildBackendImages(
   const sha = gitSha(root);
   const taggableRef = taggableRefOf(sourceRef);
   const all = buildTargets(env);
+  // The deployment identity baked into the backend image (env-first, read by
+  // backend/src/version.ts on /internal/version). Computed ONCE — it is the same
+  // for every target in this run — from the same SourceRef the frontend footers
+  // derive from, so backend and frontends never drift.
+  const buildEnv = sourceRefToBuildEnv(sourceRef, root);
 
   reporter.stageStart('build', 'Authenticating docker to ECR');
   try {
@@ -105,7 +110,7 @@ export async function buildBackendImages(
     let tag: string;
     let digest: string;
     try {
-      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef));
+      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef, buildEnv));
     } catch (e) {
       reporter.stageFailed('build', `${key} build failed: ${(e as Error).message}`);
       throw e;

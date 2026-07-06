@@ -17,6 +17,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { EnvConfig } from '../config/environments.js';
 import type { EcrLogin } from '../aws/ecr.js';
+import type { BuildIdentityEnv } from './deployment-env.js';
 
 /** The two backend images this tool builds. */
 export type BackendImage = 'backend' | 'flyway';
@@ -200,14 +201,21 @@ export function shaFromImageRefTag(imageRef: string): string | null {
  * The exact buildx argv for one target. Pure — extracted so tests can assert
  * the invariants that only fail at Fargate task start: --platform linux/amd64
  * (arm64 image = exec format error), --provenance=false (multi-manifest would
- * break digest-addressing), GIT_SHA only for the backend image, and the
- * OPPOSITE build contexts.
+ * break digest-addressing), the deployment-identity build args only for the
+ * backend image, and the OPPOSITE build contexts.
+ *
+ * The backend image bakes GIT_SHA (legacy) plus UNITSYNC_VERSION/SOURCE_REF/
+ * COMMIT_SHA — the env-first contract backend/src/version.ts reads to serve its
+ * `<surface>@<version>+<slug>.<sha>` identity on /internal/version, matching the
+ * frontend footers built from the same SourceRef. The flyway image declares no
+ * identity ARGs, so it gets none (an unused --build-arg would only warn).
  */
 export function buildxArgs(
   target: BuildTarget,
   ref: string,
   metadataFile: string,
   gitSha: string,
+  identity: BuildIdentityEnv,
 ): string[] {
   const context = target.context === 'repo-root' ? '.' : 'backend';
   return [
@@ -218,7 +226,14 @@ export function buildxArgs(
     '-t', ref,
     '--provenance=false', // single-arch manifest so the digest IS the image
     '--metadata-file', metadataFile,
-    ...(target.image === 'backend' ? ['--build-arg', `GIT_SHA=${gitSha}`] : []),
+    ...(target.image === 'backend'
+      ? [
+          '--build-arg', `GIT_SHA=${gitSha}`,
+          '--build-arg', `UNITSYNC_VERSION=${identity.UNITSYNC_VERSION}`,
+          '--build-arg', `UNITSYNC_SOURCE_REF=${identity.UNITSYNC_SOURCE_REF}`,
+          '--build-arg', `UNITSYNC_COMMIT_SHA=${identity.UNITSYNC_COMMIT_SHA}`,
+        ]
+      : []),
     '--push',
     context,
   ];
@@ -235,6 +250,7 @@ export async function buildAndPush(
   root: string,
   gitSha: string,
   taggableRef: TaggableRef,
+  identity: BuildIdentityEnv,
 ): Promise<{ tag: string; digest: string }> {
   const tag = deployTag(taggableRef, gitSha);
   const ref = `${env.ecr.registry}/${target.repo}:${tag}`;
@@ -242,7 +258,7 @@ export async function buildAndPush(
   const metadataFile = join(metaDir, `${target.image}.json`);
 
   try {
-    await run('docker', buildxArgs(target, ref, metadataFile, gitSha), { cwd: root });
+    await run('docker', buildxArgs(target, ref, metadataFile, gitSha, identity), { cwd: root });
     const digest = await readDigest(metadataFile);
     return { tag, digest };
   } finally {

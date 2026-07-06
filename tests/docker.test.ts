@@ -58,10 +58,15 @@ describe('buildTargets (the two OPPOSITE build contexts)', () => {
 describe('buildxArgs (Fargate-critical build flags)', () => {
   const env = testEnv();
   const sha = 'f'.repeat(40);
+  const identity = {
+    UNITSYNC_SOURCE_REF: 'develop',
+    UNITSYNC_COMMIT_SHA: sha,
+    UNITSYNC_VERSION: 'v1.4.0',
+  };
 
   it('always builds linux/amd64 single-arch with a metadata file and push', () => {
     for (const target of Object.values(buildTargets(env))) {
-      const args = buildxArgs(target, 'ref:tag', '/tmp/meta.json', sha);
+      const args = buildxArgs(target, 'ref:tag', '/tmp/meta.json', sha, identity);
       assert.deepEqual(args.slice(0, 4), ['buildx', 'build', '--platform', 'linux/amd64']);
       assert.equal(args.includes('--provenance=false'), true);
       assert.equal(args.includes('--metadata-file'), true);
@@ -69,12 +74,22 @@ describe('buildxArgs (Fargate-critical build flags)', () => {
     }
   });
 
-  it('passes GIT_SHA only to the backend image and maps contexts correctly', () => {
+  it('passes GIT_SHA + UNITSYNC_* identity args only to the backend image, maps contexts correctly', () => {
     const targets = buildTargets(env);
-    const backend = buildxArgs(targets.backend, 'r', '/tmp/m.json', sha);
-    const flyway = buildxArgs(targets.flyway, 'r', '/tmp/m.json', sha);
+    const backend = buildxArgs(targets.backend, 'r', '/tmp/m.json', sha, identity);
+    const flyway = buildxArgs(targets.flyway, 'r', '/tmp/m.json', sha, identity);
+
+    // Backend carries the full deployment identity (GIT_SHA legacy + the three
+    // UNITSYNC_* the app's version.ts reads, env-first).
     assert.equal(backend.includes(`GIT_SHA=${sha}`), true);
+    assert.equal(backend.includes(`UNITSYNC_VERSION=${identity.UNITSYNC_VERSION}`), true);
+    assert.equal(backend.includes(`UNITSYNC_SOURCE_REF=${identity.UNITSYNC_SOURCE_REF}`), true);
+    assert.equal(backend.includes(`UNITSYNC_COMMIT_SHA=${identity.UNITSYNC_COMMIT_SHA}`), true);
+
+    // Flyway declares no identity ARGs — it must get none of them.
     assert.equal(flyway.some((a) => a.startsWith('GIT_SHA=')), false);
+    assert.equal(flyway.some((a) => a.startsWith('UNITSYNC_')), false);
+
     assert.equal(backend.at(-1), '.');
     assert.equal(flyway.at(-1), 'backend');
   });

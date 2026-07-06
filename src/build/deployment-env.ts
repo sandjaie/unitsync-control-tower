@@ -7,7 +7,7 @@
  *   would render 'detached'; feeding the real ref name here keeps the footer
  *   correct. Always returns ALL THREE keys for every kind — a partial set would
  *   let #963 git-fill the missing field at an ambiguous cwd.
- * Consumers: commands/deploy-frontend.ts, commands/build.ts, build/frontend-identity.ts, tests.
+ * Consumers: commands/deploy-frontend.ts, commands/build.ts, build/docker.ts, build/frontend-identity.ts, tests.
  * Feature: UnitSync deploy control tower — frontend deploy identity.
  */
 import { execFileSync } from 'node:child_process';
