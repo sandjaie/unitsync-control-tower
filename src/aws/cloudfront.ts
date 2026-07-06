@@ -4,7 +4,7 @@
  *   sync, only /index.html needs busting (fingerprinted assets are immutable
  *   and SPA 403/404→index.html is a CloudFront Function on the infra side).
  *   assertDistribution is the preflight reachability/permission probe.
- * Consumers: commands/deploy-frontend.ts, tests.
+ * Consumers: commands/deploy-frontend.ts, commands/status.ts, tests.
  * Feature: UnitSync deploy control tower — frontend CloudFront invalidation.
  */
 import { CreateInvalidationCommand, GetDistributionCommand } from '@aws-sdk/client-cloudfront';

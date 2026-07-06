@@ -6,7 +6,7 @@
  *   longer present (the `aws s3 sync --delete` equivalent). Pure helpers
  *   (cache/content-type/stale-set) are split out for unit tests; the SDK I/O
  *   is the thin shell.
- * Consumers: commands/deploy-frontend.ts, tests.
+ * Consumers: commands/deploy-frontend.ts, commands/status.ts, tests.
  * Feature: UnitSync deploy control tower — frontend S3 deploy.
  */
 import { readFile } from 'node:fs/promises';

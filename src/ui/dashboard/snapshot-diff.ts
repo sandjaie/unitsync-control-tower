@@ -6,7 +6,7 @@
  *   (register/roll/verify/smoke/prune) from read-only AWS state. No Ink, no
  *   AWS, no timers: all dashboard decision logic is HERE and unit-tested;
  *   the render layer stays thin (UCT-12 — tests never render ANSI).
- * Consumers: ui/dashboard/Dashboard.tsx, commands/rollback.ts, tests.
+ * Consumers: ui/dashboard/Dashboard.tsx, commands/rollback.ts, commands/status.ts, tests.
  * Feature: UnitSync deploy control tower — live status dashboard (TUI Phase 1).
  */
 

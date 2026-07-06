@@ -11,15 +11,19 @@
 
 import * as p from '@clack/prompts';
 import type { AwsClients } from '../aws/clients.js';
-import type { EnvConfig } from '../config/environments.js';
+import { frontendApp, type EnvConfig, type FrontendAppKey } from '../config/environments.js';
 import { serviceStatus, runningTasks, rdsStatus, type ServiceStatus, type TaskStatus } from '../aws/status.js';
 import { liveBackendImage } from '../aws/ecs.js';
 import { imageTagsForDigest } from '../aws/ecr.js';
+import { headObject } from '../aws/s3.js';
+import { distributionStatus } from '../aws/cloudfront.js';
 import { deployTagSha } from '../build/docker.js';
 import { smoke } from '../aws/health.js';
 import type { ProbeResult } from '../aws/health.js';
 import { glyph, c, httpGlyph } from '../ui/theme.js';
 import { shortArn, countsConverged, breakerLabel, rdsAvailable, taskHealthy } from '../ui/format.js';
+import { relativeAge } from '../ui/dashboard/snapshot-diff.js';
+import { FRONTEND_KEYS } from '../ui/wizard.js';
 
 /** The live backend image's pushed tag + the sha extracted from it, when
  * derivable. The tag itself already visually encodes which ref kind built
@@ -45,6 +49,17 @@ async function liveImageTag(clients: AwsClients, env: EnvConfig): Promise<{ tag:
   }
 }
 
+/** Per-app deployed-frontend state for the status FRONTENDS section. `version`
+ * is the `uct-version` stamp on index.html (null → 'unknown'); `error` is set
+ * when a per-app read failed, so the row shows the failure inline. */
+export interface FrontendStatus {
+  readonly key: FrontendAppKey;
+  readonly version: string | null;
+  readonly lastModified: string | null;
+  readonly cloudfront: { readonly status: string | undefined; readonly enabled: boolean | undefined };
+  readonly error?: string;
+}
+
 /** One consistent snapshot of everything the status views show. Shared by
  * the one-shot command and the live dashboard so the two can never drift. */
 export interface StatusSnapshot {
@@ -53,7 +68,43 @@ export interface StatusSnapshot {
   readonly rds: { readonly status: string; readonly endpoint: string | undefined };
   readonly health: { readonly ok: boolean; readonly results: ProbeResult[] };
   readonly image: { readonly tag: string; readonly sha: string } | null;
+  readonly frontends: FrontendStatus[];
   readonly fetchedAt: string;
+}
+
+/** Per provisioned Vite app: the deployed stamp (index.html 'uct-version'
+ * metadata), its last-modified time, and the CloudFront propagation state.
+ * Best-effort like liveImageTag — gated off entirely when frontend deploy is
+ * disabled, and a per-app read failure is captured in that row's `error`
+ * (never thrown), so status still renders the backend + the other apps. */
+async function frontendStatuses(clients: AwsClients, env: EnvConfig): Promise<FrontendStatus[]> {
+  if (!env.frontends.deployEnabled) return [];
+  const out: FrontendStatus[] = [];
+  for (const key of FRONTEND_KEYS) {
+    const app = frontendApp(env, key);
+    if (!app) continue; // unprovisioned (e.g. docs) — not shown
+    try {
+      const [head, cf] = await Promise.all([
+        headObject(clients, app.bucket, 'index.html'),
+        distributionStatus(clients, app.distributionId),
+      ]);
+      out.push({
+        key,
+        version: head.metadata['uct-version'] ?? null,
+        lastModified: head.lastModified?.toISOString() ?? null,
+        cloudfront: cf,
+      });
+    } catch (e) {
+      out.push({
+        key,
+        version: null,
+        lastModified: null,
+        cloudfront: { status: undefined, enabled: undefined },
+        error: (e as Error).message,
+      });
+    }
+  }
+  return out;
 }
 
 export async function fetchStatusSnapshot(
@@ -61,14 +112,15 @@ export async function fetchStatusSnapshot(
   env: EnvConfig,
   deps: { smokeFn?: typeof smoke } = {},
 ): Promise<StatusSnapshot> {
-  const [service, tasks, rds, health, image] = await Promise.all([
+  const [service, tasks, rds, health, image, frontends] = await Promise.all([
     serviceStatus(clients, env),
     runningTasks(clients, env),
     rdsStatus(clients, env),
     (deps.smokeFn ?? smoke)(env),
     liveImageTag(clients, env),
+    frontendStatuses(clients, env),
   ]);
-  return { service, tasks, rds, health, image, fetchedAt: new Date().toISOString() };
+  return { service, tasks, rds, health, image, frontends, fetchedAt: new Date().toISOString() };
 }
 
 /** Render the full status snapshot to the terminal (or as JSON for the CI
@@ -79,11 +131,13 @@ export async function showStatus(
   json = false,
   deps: { smokeFn?: typeof smoke } = {},
 ): Promise<void> {
-  const { service: svc, tasks, rds, health, image } = await fetchStatusSnapshot(clients, env, deps);
+  // Both this destructure AND the --json object below hand-list fields —
+  // `frontends` MUST appear in both or it silently drops from one surface.
+  const { service: svc, tasks, rds, health, image, frontends } = await fetchStatusSnapshot(clients, env, deps);
 
   if (json) {
     process.stdout.write(
-      `${JSON.stringify({ env: env.key, service: svc, tasks, rds, health, image })}\n`,
+      `${JSON.stringify({ env: env.key, service: svc, tasks, rds, health, image, frontends })}\n`,
     );
     return;
   }
@@ -92,6 +146,16 @@ export async function showStatus(
   // Predicates/words shared with the dashboard via ui/format.ts — the two
   // views must agree on WHAT is converged/healthy, coloring stays per-view.
   const countGlyph = countsConverged(svc) ? glyph.ok : glyph.warn;
+
+  const now = Date.now();
+  const feRows = frontends.map((f) => {
+    const key = f.key.padEnd(9);
+    if (f.error) return `${c.label(`  ${key}`)} ${glyph.warn} ${f.error}`;
+    const ver = f.version ?? 'unknown';
+    const age = f.lastModified ? `${relativeAge(f.lastModified, now)} ago` : '—';
+    const cf = f.cloudfront.status ? `CF ${f.cloudfront.status}` : 'CF —';
+    return `  ${key} ${ver}   ${age}   ${cf}`;
+  });
 
   const lines = [
     `${c.label('service')}   ${svc.status}   ${countGlyph} ${counts} running   ${c.label('rollout')} ${svc.rollout}`,
@@ -104,6 +168,7 @@ export async function showStatus(
         `${c.label('task')}      ${taskHealthy(t.health) ? glyph.ok : glyph.warn} ${t.lastStatus}/${t.health}   ${t.startedAt ?? ''}`,
     ),
     ...health.results.map((r) => `${c.label('http')}      ${r.path} ${httpGlyph(r.status)}`),
+    ...(feRows.length ? [c.label('FRONTENDS'), ...feRows] : []),
   ];
   p.note(lines.join('\n'), `${env.label} backend`);
 }
