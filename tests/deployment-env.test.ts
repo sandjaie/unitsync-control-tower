@@ -63,6 +63,18 @@ test('local git checkout: derives branch/sha/version from ref.path', () => {
   assert.equal(env.UNITSYNC_VERSION, 'v9.9.9');
 });
 
+test('local detached HEAD: SOURCE_REF="local" not "HEAD" (stamp slug matches #963 footer)', () => {
+  // #963 maps a detached checkout's branch ('HEAD') to 'detached'; we normalize
+  // it to 'local'. Either way, slugifying the RAW 'HEAD' → 'head' would diverge
+  // from the footer, so SOURCE_REF must never be the literal 'HEAD'.
+  const root = gitFixture('v1.0.0');
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  execFileSync('git', ['checkout', '-q', head], { cwd: root }); // detach
+  const env = sourceRefToBuildEnv({ kind: 'local', path: root }, root);
+  assert.equal(env.UNITSYNC_SOURCE_REF, 'local');
+  assert.match(env.UNITSYNC_COMMIT_SHA, /^[0-9a-f]{40}$/);
+});
+
 test('local non-git path: SOURCE_REF="local", SHA="", VERSION=""', () => {
   const env = sourceRefToBuildEnv({ kind: 'local', path: '/definitely/not/a/repo' }, '/nope');
   assert.equal(env.UNITSYNC_SOURCE_REF, 'local');

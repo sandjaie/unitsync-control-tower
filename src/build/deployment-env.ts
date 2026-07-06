@@ -51,11 +51,16 @@ export function sourceRefToBuildEnv(ref: SourceRef, worktreeRoot: string): Build
       // Pin VERSION to the tag directly — never fall through to an ambiguous-cwd
       // git describe, so the stamp and footer agree.
       return { UNITSYNC_SOURCE_REF: ref.tag, UNITSYNC_COMMIT_SHA: ref.sha, UNITSYNC_VERSION: ref.tag };
-    case 'local':
+    case 'local': {
+      // A detached checkout yields the literal 'HEAD' from --abbrev-ref, which
+      // #963 maps to 'detached'; treat it (and empty) as 'local' so the stamp's
+      // slug matches the footer instead of slugifying 'HEAD' → 'head'.
+      const branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], ref.path);
       return {
-        UNITSYNC_SOURCE_REF: git(['rev-parse', '--abbrev-ref', 'HEAD'], ref.path) || 'local',
+        UNITSYNC_SOURCE_REF: !branch || branch === 'HEAD' ? 'local' : branch,
         UNITSYNC_COMMIT_SHA: git(['rev-parse', 'HEAD'], ref.path),
         UNITSYNC_VERSION: gitDescribe(ref.path),
       };
+    }
   }
 }

@@ -3,7 +3,7 @@
 // full build worktree. The RUNTIME never uses this copy — frontendStampBody
 // imports the REAL script from the materialized worktree, so production cannot
 // drift. If #963's slugify/versionFrom format changes, refresh this copy (the
-// tests validate the stamp against it). See docs/GAP-REGISTER.md UCT-20.
+// tests validate the stamp against it). See docs/GAP-REGISTER.md UCT-21.
 /**
  * File: scripts/deployment-identity.mjs
  * Purpose: Single source of truth for UnitSync's build-time deployment identity.
