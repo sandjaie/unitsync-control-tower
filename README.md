@@ -33,11 +33,16 @@ release attaches a pre-built `.tgz` to its GitHub Release (this repo is
 private, so `gh` uses your existing repo access — no npm account needed):
 
 ```bash
-gh release download v0.2.1 --repo sandjaie/unitsync-control-tower -p '*.tgz'
+gh release download vX.Y.Z --repo sandjaie/unitsync-control-tower -p '*.tgz'
 npm install -g ./unitsync-control-tower-*.tgz
 uct --version            # confirms what actually installed
 rm ./unitsync-control-tower-*.tgz
 ```
+
+Substitute the actual release tag you want (check `gh release list --repo
+sandjaie/unitsync-control-tower` for the latest). **v0.2.0 and v0.2.1 predate
+this `.tgz`-asset process and have no tarball attached** — pick v0.2.2 or
+later.
 
 Do **not** use `npm install -g github:sandjaie/unitsync-control-tower#vX.Y.Z`
 — that install path re-resolves and re-extracts this package's full ~300-file
@@ -71,7 +76,7 @@ before and after upgrading to confirm the new one took.
 - **Pinned release** (`.tgz` release-asset install): download and reinstall
   from the new tag's release once it's out:
   ```bash
-  gh release download v0.2.1 --repo sandjaie/unitsync-control-tower -p '*.tgz' --clobber
+  gh release download vX.Y.Z --repo sandjaie/unitsync-control-tower -p '*.tgz' --clobber
   npm install -g ./unitsync-control-tower-*.tgz
   uct --version
   rm ./unitsync-control-tower-*.tgz
