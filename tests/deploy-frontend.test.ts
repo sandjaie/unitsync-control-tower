@@ -81,13 +81,20 @@ test('preflight closes its spinner before build reuses the build stage', async (
   const { reporter, events } = captureReporter();
   await deployFrontends(clients, env, { apps: ['cac'], sourceRef }, { reporter });
 
+  const preflightStartIdx = events.findIndex(
+    (e) => e.t === 'start' && e.stage === 'build' && /Preflight/i.test(e.label),
+  );
   const preflightDoneIdx = events.findIndex(
     (e) => e.t === 'done' && e.stage === 'build' && /Preflight/i.test(e.summary),
   );
   const buildStartIdx = events.findIndex(
     (e) => e.t === 'start' && e.stage === 'build' && /Building/i.test(e.label),
   );
-  assert.ok(preflightDoneIdx >= 0, 'preflight must emit a done event to close its spinner');
+  // Pin the full open→close→reopen pairing: preflight opens a spinner, closes
+  // it, and only then does build reuse the stage. Asserting the start too
+  // means dropping preflight's own stageStart can't slip through as "ordered".
+  assert.ok(preflightStartIdx >= 0, 'preflight must open a spinner');
+  assert.ok(preflightDoneIdx > preflightStartIdx, 'preflight must close the spinner it opened');
   assert.ok(
     buildStartIdx > preflightDoneIdx,
     'build stage must start only after preflight closed its spinner',
