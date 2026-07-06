@@ -292,7 +292,7 @@ describe('diffSnapshots — frontends', () => {
     key,
     version,
     lastModified: null,
-    cloudfront: { status: 'Deployed' as string | undefined, enabled: true as boolean | undefined },
+    cloudfront: { status: 'Deployed' as string | undefined, enabled: true as boolean | undefined, invalidating: false },
   });
 
   it('flashes frontend:<key> identity when the version changes', () => {

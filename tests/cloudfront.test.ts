@@ -58,22 +58,43 @@ describe('invalidateIndex', () => {
 });
 
 describe('distributionStatus', () => {
-  it('maps Status and DistributionConfig.Enabled from GetDistribution', async () => {
+  it('maps Status, DistributionConfig.Enabled, and invalidating from GetDistribution', async () => {
     const clients = {
       cloudfront: {
         send: () =>
-          Promise.resolve({ Distribution: { Status: 'Deployed', DistributionConfig: { Enabled: true } } }),
+          Promise.resolve({
+            Distribution: {
+              Status: 'Deployed',
+              DistributionConfig: { Enabled: true },
+              InProgressInvalidationBatches: 0,
+            },
+          }),
       },
     } as never;
     const out = await distributionStatus(clients, 'E1QGCHT7WN13S0');
     assert.equal(out.status, 'Deployed');
     assert.equal(out.enabled, true);
+    assert.equal(out.invalidating, false);
   });
 
-  it('degrades to undefined fields when the SDK omits them', async () => {
+  it('reports invalidating=true when an invalidation batch is still in progress', async () => {
+    const clients = {
+      cloudfront: {
+        send: () =>
+          Promise.resolve({ Distribution: { Status: 'Deployed', InProgressInvalidationBatches: 1 } }),
+      },
+    } as never;
+    const out = await distributionStatus(clients, 'E1QGCHT7WN13S0');
+    // Config is 'Deployed' but the /index.html invalidation is still propagating —
+    // edges may still serve the old version; invalidating must reflect that.
+    assert.equal(out.invalidating, true);
+  });
+
+  it('degrades to undefined/false fields when the SDK omits them', async () => {
     const clients = { cloudfront: { send: () => Promise.resolve({}) } } as never;
     const out = await distributionStatus(clients, 'E1QGCHT7WN13S0');
     assert.equal(out.status, undefined);
     assert.equal(out.enabled, undefined);
+    assert.equal(out.invalidating, false);
   });
 });

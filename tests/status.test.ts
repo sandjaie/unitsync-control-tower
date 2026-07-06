@@ -56,7 +56,7 @@ describe('frontendStatuses (via fetchStatusSnapshot)', () => {
     const cac = snap.frontends.find((f) => f.key === 'cac')!;
     assert.equal(cac.version, '0.15.0+develop.f28e0a7');
     assert.equal(cac.lastModified, when.toISOString());
-    assert.deepEqual(cac.cloudfront, { status: 'Deployed', enabled: true });
+    assert.deepEqual(cac.cloudfront, { status: 'Deployed', enabled: true, invalidating: false });
     assert.equal(cac.error, undefined);
   });
 
@@ -107,7 +107,7 @@ describe('frontendRowCells', () => {
     key: 'cac',
     version: null,
     lastModified: null,
-    cloudfront: { status: undefined, enabled: undefined },
+    cloudfront: { status: undefined, enabled: undefined, invalidating: false },
     ...over,
   });
 
@@ -125,13 +125,23 @@ describe('frontendRowCells', () => {
       fs({
         version: '0.15.0+develop.f28e0a7',
         lastModified: '2026-07-06T10:00:00.000Z', // 2h before NOW
-        cloudfront: { status: 'Deployed', enabled: true },
+        cloudfront: { status: 'Deployed', enabled: true, invalidating: false },
       }),
       NOW,
     );
     assert.equal(cells.version, '0.15.0+develop.f28e0a7');
     assert.match(cells.age, /^2h .* ago$/);
     assert.equal(cells.cf, 'CF Deployed');
+  });
+
+  it('shows "CF invalidating" while an invalidation is propagating, over the config status', () => {
+    // Config says Deployed but the cache bust is still in flight — edges may
+    // serve the old index.html, so the row must warn 'invalidating', not 'Deployed'.
+    const cells = frontendRowCells(
+      fs({ cloudfront: { status: 'Deployed', enabled: true, invalidating: true } }),
+      NOW,
+    );
+    assert.equal(cells.cf, 'CF invalidating');
   });
 
   it('surfaces the error string in the error cell', () => {

@@ -58,7 +58,13 @@ export interface FrontendStatus {
   readonly key: FrontendAppKey;
   readonly version: string | null;
   readonly lastModified: string | null;
-  readonly cloudfront: { readonly status: string | undefined; readonly enabled: boolean | undefined };
+  readonly cloudfront: {
+    readonly status: string | undefined;
+    readonly enabled: boolean | undefined;
+    // True while a cache invalidation is still propagating — edges may still
+    // serve the OLD index.html despite a fresh S3 stamp (see distributionStatus).
+    readonly invalidating: boolean;
+  };
   readonly error?: string;
 }
 
@@ -101,7 +107,7 @@ async function frontendStatuses(clients: AwsClients, env: EnvConfig): Promise<Fr
         key,
         version: null,
         lastModified: null,
-        cloudfront: { status: undefined, enabled: undefined },
+        cloudfront: { status: undefined, enabled: undefined, invalidating: false },
         error: e instanceof Error ? e.message : String(e),
       });
     }
@@ -134,11 +140,18 @@ export function frontendRowCells(
   f: FrontendStatus,
   nowMs: number,
 ): { key: string; version: string; age: string; cf: string; error: string | null } {
+  // While an invalidation is propagating, that's the load-bearing signal (edges
+  // may still serve the old index.html) — surface it ahead of the config status.
+  const cf = f.cloudfront.invalidating
+    ? 'CF invalidating'
+    : f.cloudfront.status
+      ? `CF ${f.cloudfront.status}`
+      : 'CF —';
   return {
     key: f.key.padEnd(9),
     version: f.version ?? 'unknown',
     age: f.lastModified ? `${relativeAge(f.lastModified, nowMs)} ago` : '—',
-    cf: f.cloudfront.status ? `CF ${f.cloudfront.status}` : 'CF —',
+    cf,
     error: f.error ?? null,
   };
 }

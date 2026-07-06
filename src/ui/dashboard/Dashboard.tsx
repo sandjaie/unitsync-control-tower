@@ -15,7 +15,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { render, Box, Text, useInput, useStdout } from 'ink';
 import type { AwsClients } from '../../aws/clients.js';
 import type { EnvConfig } from '../../config/environments.js';
-import { fetchStatusSnapshot, type StatusSnapshot } from '../../commands/status.js';
+import { fetchStatusSnapshot, frontendRowCells, type StatusSnapshot } from '../../commands/status.js';
 import {
   shortArn,
   countsConverged,
@@ -354,7 +354,9 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
                     <Text>{f.version ?? 'unknown'}</Text>
                   </Flash>
                   {f.lastModified && <Text dimColor>   {relativeAge(f.lastModified, now)} ago</Text>}
-                  <Text dimColor>   CF {f.cloudfront.status ?? '—'}</Text>
+                  {/* CF cell via the shared helper so terminal + dashboard agree,
+                      incl. the 'invalidating' signal (cache still propagating). */}
+                  <Text dimColor>   {frontendRowCells(f, now).cf}</Text>
                 </>
               )}
             </Text>
