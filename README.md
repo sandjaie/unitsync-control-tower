@@ -156,8 +156,9 @@ the pushed ECR tags are their record.)
 
 - **Implemented:** build/deploy backend + flyway, migration safety preflight, migrate-only, status, logs, doctor, rollback, prune, CI flags.
 - **Working (live staging):** read paths (`status`, `logs`, `doctor`) and backend build/deploy behavior have been exercised against staging.
-- **Infra-gated:** frontends (cac/platform/docs) build locally but deploy is blocked
-  (S3/CloudFront perms + buckets + CloudFront account gate); production (Phase E).
+- **Frontends (staging):** `cac` and `platform` deploy end-to-end (build → S3 sync →
+  CloudFront `/index.html` invalidation); `docs` builds locally but is not
+  provisioned yet (no bucket/distribution). Production remains unreachable (Phase E).
 
 ## Resource registry
 

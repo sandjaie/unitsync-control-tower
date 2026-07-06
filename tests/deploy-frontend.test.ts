@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deployFrontends } from '../src/commands/deploy-frontend.js';
 import { resolveEnv } from '../src/config/environments.js';
+import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 
 const sourceRef = { kind: 'local', path: '/tmp/does-not-matter' } as const;
 
@@ -42,4 +43,25 @@ test('preflight failure means sync is never attempted', async () => {
   const res = await deployFrontends(clients, env, { apps: ['cac'], sourceRef });
   assert.equal(res[0]!.failedStage, 'preflight');
   assert.equal(s3Sends, 1); // only HeadBucket — syncDir never ran
+});
+
+test('preflight reports per-check progress under one spinner (no static freeze)', async () => {
+  const env = resolveEnv('staging');
+  // Fail at the LAST preflight check (assertDistribution) so all three
+  // progress messages fire first. sts + s3 resolve; cloudfront rejects.
+  const clients = {
+    sts: { send: () => Promise.resolve({ Account: '928747699841' }) },
+    s3: { send: () => Promise.resolve({}) },
+    cloudfront: { send: () => Promise.reject(new Error('AccessDenied GetDistribution')) },
+  } as never;
+  const { reporter, events } = captureReporter();
+  await deployFrontends(clients, env, { apps: ['cac'], sourceRef }, { reporter });
+
+  // One spinner opens (stageStart 'build'), then a progress line per preflight
+  // check — this is what stops the "Preflight cac…" line from freezing.
+  const progress = events.filter((e) => e.t === 'progress' && e.stage === 'build');
+  assert.equal(progress.length, 3);
+  assert.match((progress[0] as { detail: string }).detail, /verifying AWS account/i);
+  assert.match((progress[1] as { detail: string }).detail, /checking bucket/i);
+  assert.match((progress[2] as { detail: string }).detail, /checking CloudFront/i);
 });

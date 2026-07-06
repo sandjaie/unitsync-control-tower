@@ -40,7 +40,7 @@ Use the user's full question as the query, omit secrets from queries, and do not
 - For GitHub PR feedback or failing CI, inspect the actual PR/check/log context first; do not infer failures from filenames or stale local state.
 - For code review requests, run the lane definitions in `.agents/` (see `.agents/README.md`); lead with bugs, regressions, risks, and missing tests, with file/line references where possible.
 - For AWS behavior, prefer typed SDK/API documentation and this repo's AWS wrappers over AWS CLI text parsing.
-- For frontend or browser work, first confirm it belongs in this repo; most frontend deploy work is currently infra-gated or belongs in the app repo.
+- For frontend or browser work, first confirm it belongs in this repo. Frontend deploy is live for CAC + Platform on staging (build → S3 → CloudFront); docs-site and production remain unprovisioned. Frontend app source itself belongs in the app repo.
 
 ## Commands
 
@@ -77,7 +77,7 @@ The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any
 - The staging AWS profile is `unitsync-staging-admin`, account `928747699841`, region `ap-south-1`. The tool's `assertAccount()` guard must stay in front of mutations.
 - Resource names belong only in `src/config/environments.ts`; do not scatter AWS names through commands or docs as new source of truth.
 - Database migrations are forward-only. If Flyway succeeds and app rollout fails, do not suggest a DB rollback; roll forward with a compatible fix.
-- Frontend deploy remains infra-gated. Keep deploy behavior blocked until `frontends.deployEnabled` is true and infra permissions/buckets exist.
+- Frontend deploy is gated per env by `frontends.deployEnabled` and per app by whether it is provisioned in `frontends.apps`. Staging is enabled with CAC + Platform provisioned; docs-site and production are not. Do not deploy an app the config does not provision.
 - If you find a gap and do not fix it in the same change, record it in `docs/GAP-REGISTER.md` with evidence and a corrective seed.
 
 ## Code Conventions
