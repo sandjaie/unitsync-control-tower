@@ -1,10 +1,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { deployFrontends } from '../src/commands/deploy-frontend.js';
 import { resolveEnv } from '../src/config/environments.js';
 import { captureReporter } from '../src/ui/deploy-view/reporter.js';
+import { sourceRefToBuildEnv } from '../src/build/deployment-env.js';
+import { frontendStampBody } from '../src/build/frontend-identity.js';
 
 const sourceRef = { kind: 'local', path: '/tmp/does-not-matter' } as const;
+
+const IDENTITY_FIXTURE = fileURLToPath(new URL('./fixtures/deployment-identity.mjs', import.meta.url));
+
+test('deploy wiring: env → stamp produces the #963-identical index metadata', async () => {
+  // The build stage shells out to npm, so the existing tests short-circuit at
+  // gate/preflight and never exercise it. Verify instead that the two pure
+  // helpers the wiring composes produce exactly the index metadata deployFrontends
+  // will pass to syncDir — using the real #963 format functions.
+  const root = mkdtempSync(join(tmpdir(), 'uct-wire-'));
+  mkdirSync(join(root, 'scripts'));
+  copyFileSync(IDENTITY_FIXTURE, join(root, 'scripts', 'deployment-identity.mjs'));
+
+  const env = sourceRefToBuildEnv({ kind: 'release', tag: 'v1.4.0', sha: 'abc1234def5678', label: 'v1.4.0' }, root);
+  const stamp = await frontendStampBody(env, root);
+  const indexMetadata = stamp ? { 'uct-version': stamp } : undefined;
+  // versionFrom('v1.4.0')='1.4.0', slugify('v1.4.0')='v1-4-0' (verified vs the fixture).
+  assert.deepEqual(indexMetadata, { 'uct-version': '1.4.0+v1-4-0.abc1234' });
+});
 
 test('gate off → every app reported blocked, nothing built', async () => {
   const env = { ...resolveEnv('staging'), frontends: { deployEnabled: false, apps: {} } };

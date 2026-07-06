@@ -17,6 +17,8 @@ import { headBucket, syncDir } from '../aws/s3.js';
 import { assertDistribution, invalidateIndex, callerReference } from '../aws/cloudfront.js';
 import { buildFrontendApp } from '../build/frontends.js';
 import { materializeSourceRef, type SourceRef } from '../build/source-ref.js';
+import { sourceRefToBuildEnv } from '../build/deployment-env.js';
+import { frontendStampBody } from '../build/frontend-identity.js';
 import { silentReporter, type DeployReporter } from '../ui/deploy-view/reporter.js';
 
 export type FrontendFailedStage = 'gate' | 'preflight' | 'build' | 'sync' | 'invalidate';
@@ -85,11 +87,17 @@ export async function deployFrontends(
 
     // ── build ──
     let outDir: string;
+    let stamp: string | null;
     try {
       const root = await materializeSourceRef(input.sourceRef);
+      // One derivation feeds both the vite footer and the S3 stamp; the serial
+      // loop means no cross-app env bleed.
+      const buildEnv = sourceRefToBuildEnv(input.sourceRef, root);
       reporter.stageStart('build', `Building ${key}`);
-      outDir = await buildFrontendApp(root, app);
+      outDir = await buildFrontendApp(root, app, buildEnv);
       reporter.stageDone('build', `Built ${key}`);
+      // Best-effort: a pre-#963 worktree yields null → deploy proceeds unstamped.
+      stamp = await frontendStampBody(buildEnv, root);
     } catch (e) {
       reporter.stageFailed('build', (e as Error).message);
       results.push({ key, ok: false, failedStage: 'build', reason: (e as Error).message });
@@ -100,7 +108,10 @@ export async function deployFrontends(
     let synced: { uploaded: number; deleted: number };
     try {
       reporter.stageStart('sync', `Syncing ${key} → ${app.bucket}`);
-      synced = await syncDir(clients, { dir: outDir, bucket: app.bucket });
+      // Only pass indexMetadata when there's a stamp (exactOptionalPropertyTypes:
+      // an explicit `undefined` isn't assignable to the optional field).
+      const syncOpts = stamp ? { indexMetadata: { 'uct-version': stamp } } : {};
+      synced = await syncDir(clients, { dir: outDir, bucket: app.bucket }, syncOpts);
       reporter.stageDone('sync', `${synced.uploaded} up · ${synced.deleted} stale deleted`);
     } catch (e) {
       reporter.stageFailed('sync', (e as Error).message);

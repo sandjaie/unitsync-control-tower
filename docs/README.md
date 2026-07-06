@@ -53,7 +53,9 @@ src/
 ├── build/
 │   ├── docker.ts         docker buildx/push (the two opposite contexts, amd64, GIT_SHA)
 │   ├── source-ref.ts     managed read-only clone of unitsync-core + --ref resolution
-│   └── frontends.ts      CAC/platform/docs build → S3 sync → CloudFront invalidate (docs build-only, not provisioned)
+│   ├── frontends.ts      CAC/platform/docs build → S3 sync → CloudFront invalidate (docs build-only, not provisioned)
+│   ├── deployment-env.ts UNITSYNC_* build/identity env from a SourceRef (feeds the #963 footer + the S3 stamp)
+│   └── frontend-identity.ts  index.html deploy-stamp body, reusing #963's slugify/versionFrom from the worktree
 ├── commands/             one file per user action — orchestration, no raw SDK
 │   ├── deploy.ts         THE deploy sequence (all the gates above) + migrate-only
 │   ├── dry-run.ts        --dry-run previews (read-only "what would this do")

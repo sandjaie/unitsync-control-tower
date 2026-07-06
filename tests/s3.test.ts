@@ -110,4 +110,38 @@ describe('syncDir', () => {
       },
     );
   });
+
+  it('attaches indexMetadata to index.html only, not other keys', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-meta-'));
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+    writeFileSync(join(dir, 'assets', 'app.4f2a.js'), 'x');
+
+    const puts: Record<string, unknown>[] = [];
+    const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      if (cmd.constructor.name === 'PutObjectCommand') puts.push(cmd.input);
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+
+    await syncDir(clients, { dir, bucket: 'b' }, { indexMetadata: { 'uct-version': '1.4.0+develop.abc1234' } });
+
+    const index = puts.find((p) => p.Key === 'index.html')!;
+    const asset = puts.find((p) => p.Key === 'assets/app.4f2a.js')!;
+    assert.deepEqual(index.Metadata, { 'uct-version': '1.4.0+develop.abc1234' });
+    assert.equal(asset.Metadata, undefined);
+  });
+
+  it('omits Metadata when opts is absent (backward compatible)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-nometa-'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+    const puts: Record<string, unknown>[] = [];
+    const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      if (cmd.constructor.name === 'PutObjectCommand') puts.push(cmd.input);
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+    await syncDir(clients, { dir, bucket: 'b' });
+    assert.equal(puts[0]!.Metadata, undefined);
+  });
 });

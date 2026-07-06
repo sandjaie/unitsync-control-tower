@@ -23,6 +23,7 @@ import {
   type TaggableRef,
 } from '../build/docker.js';
 import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
+import { sourceRefToBuildEnv } from '../build/deployment-env.js';
 import {
   buildFrontendTargets,
   frontendLabel,
@@ -149,7 +150,7 @@ export async function buildTargetsForSelection(
   for (const target of frontendTargets) {
     reporter.stageProgress('build', `Building ${frontendLabel(target)} locally`);
     try {
-      const [built] = await buildFrontendTargets(root, [target]);
+      const [built] = await buildFrontendTargets(root, [target], sourceRefToBuildEnv(sourceRef, root));
       if (built) frontends.push(built);
       reporter.stageDetail('build', [`${frontendLabel(target)} built ✔`]);
     } catch (e) {
