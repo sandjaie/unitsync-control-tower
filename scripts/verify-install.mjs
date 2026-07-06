@@ -13,8 +13,7 @@
  *   `npm install --omit=dev` there (triggers `prepare` under the same
  *   dependency-availability constraints as the real -g git-install rebuild),
  *   then asserts the built CLI actually runs.
- * Consumers: package.json (`verify:install`), .github/workflows/ci.yml,
- *   skills/release-this (post-tag install check).
+ * Consumers: package.json (`verify:install`), .github/workflows/ci.yml.
  * Feature: UnitSync control tower — release install guardrail.
  */
 
