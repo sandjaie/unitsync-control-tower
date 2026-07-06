@@ -65,3 +65,31 @@ test('preflight reports per-check progress under one spinner (no static freeze)'
   assert.match((progress[1] as { detail: string }).detail, /checking bucket/i);
   assert.match((progress[2] as { detail: string }).detail, /checking CloudFront/i);
 });
+
+test('preflight closes its spinner before build reuses the build stage', async () => {
+  const env = resolveEnv('staging');
+  // All three preflight checks pass; the run then fails at build
+  // (materializeSourceRef can't check out the fake /tmp ref). We only care
+  // that preflight emitted a 'done' on the 'build' stage BEFORE build's own
+  // 'start' — proving the preflight spinner is stopped, not orphaned to keep
+  // ticking under the build output.
+  const clients = {
+    sts: { send: () => Promise.resolve({ Account: '928747699841' }) },
+    s3: { send: () => Promise.resolve({}) },
+    cloudfront: { send: () => Promise.resolve({}) },
+  } as never;
+  const { reporter, events } = captureReporter();
+  await deployFrontends(clients, env, { apps: ['cac'], sourceRef }, { reporter });
+
+  const preflightDoneIdx = events.findIndex(
+    (e) => e.t === 'done' && e.stage === 'build' && /Preflight/i.test(e.summary),
+  );
+  const buildStartIdx = events.findIndex(
+    (e) => e.t === 'start' && e.stage === 'build' && /Building/i.test(e.label),
+  );
+  assert.ok(preflightDoneIdx >= 0, 'preflight must emit a done event to close its spinner');
+  assert.ok(
+    buildStartIdx > preflightDoneIdx,
+    'build stage must start only after preflight closed its spinner',
+  );
+});
