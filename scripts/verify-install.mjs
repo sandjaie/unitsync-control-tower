@@ -1,29 +1,34 @@
 #!/usr/bin/env node
 /**
  * File: scripts/verify-install.mjs
- * Purpose: Reproduce the exact install path a real consumer uses —
- *   `npm install -g github:<owner>/<repo>#<ref>` — which npm builds via an
- *   OMIT-DEV rebuild before running `prepare`. `npm ci`/`npm install` in this
- *   repo (and thus CI's normal job) always include devDependencies, so they
- *   never exercise this path; a `prepare` script that only works with
- *   devDependencies present (e.g. the build toolchain in devDependencies)
- *   passes every local/CI check yet breaks for every real consumer.
- *   Copies the git-tracked tree (mirrors what a fresh clone contains — no
- *   node_modules, no dist/) into a scratch dir, runs
- *   `npm install --omit=dev` there (triggers `prepare` under the same
- *   dependency-availability constraints as the real -g git-install rebuild),
- *   then asserts the built CLI actually runs.
- * Consumers: package.json (`verify:install`), .github/workflows/ci.yml.
+ * Purpose: Reproduce the exact way a real consumer installs `uct` — a
+ *   pre-built `.tgz` attached to the GitHub Release (`npm pack`, then
+ *   `npm install -g <tgz>`) — NOT `npm install -g github:owner/repo#tag`.
+ *   The git-dependency install path was confirmed (2026-07-06, see
+ *   docs/GAP-REGISTER.md UCT-7 addendum) to reliably fail: it re-resolves
+ *   and re-extracts the full ~300-file dependency tree from scratch in
+ *   parallel on every install, which races in npm's own tar extraction
+ *   (a scope directory like node_modules/@smithy isn't guaranteed to exist
+ *   before a sibling package's extraction into it starts). A packed tarball
+ *   installs like a normal registry package — one pre-resolved archive, no
+ *   git-dependency machinery — and does not hit this. This script proves
+ *   that path stays healthy: pack the current tree, install the tarball
+ *   into a scratch global prefix, and assert the built CLI actually runs.
+ * Consumers: package.json (`verify:install`), .github/workflows/ci.yml,
+ *   the release-this skill (post-tag install check).
  * Feature: UnitSync control tower — release install guardrail.
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const root = process.cwd();
 const scratch = mkdtempSync(join(tmpdir(), 'uct-verify-install-'));
+const packDir = join(scratch, 'pack');
+const prefix = join(scratch, 'prefix');
+const cache = join(scratch, 'cache');
 
 function run(cmd, args, opts = {}) {
   console.log(`$ ${cmd} ${args.join(' ')}`);
@@ -31,22 +36,33 @@ function run(cmd, args, opts = {}) {
 }
 
 try {
-  console.log(`Copying the git-tracked tree into ${scratch} (no node_modules, no dist/)...`);
-  run('git', ['-C', root, 'checkout-index', '-a', '-f', `--prefix=${scratch}/`]);
+  console.log(`Packing the current tree into ${packDir}...`);
+  execFileSync('mkdir', ['-p', packDir, prefix, cache]);
+  const packOutput = execFileSync(
+    'npm',
+    ['pack', '--pack-destination', packDir, '--json'],
+    { cwd: root, encoding: 'utf8' },
+  );
+  const [{ filename }] = JSON.parse(packOutput);
+  const tarball = join(packDir, filename);
 
-  console.log('Installing with --omit=dev (the exact constraint a global git install applies)...');
-  run('npm', ['install', '--omit=dev'], { cwd: scratch });
+  console.log(`Installing the packed tarball globally into a scratch prefix (the real consumer path)...`);
+  run('npm', ['install', '-g', tarball, `--prefix=${prefix}`, `--cache=${cache}`]);
 
   console.log('Running the built CLI...');
-  const output = execFileSync('node', ['dist/index.js', '--version'], {
-    cwd: scratch,
+  const binDir = join(prefix, 'bin');
+  const bins = readdirSync(binDir);
+  if (!bins.includes('uct')) {
+    throw new Error(`Expected a 'uct' binary in ${binDir}, found: ${bins.join(', ')}`);
+  }
+  const output = execFileSync(join(binDir, 'uct'), ['--version'], {
     encoding: 'utf8',
   }).trim();
 
   if (!/^\d+\.\d+\.\d+/.test(output)) {
     throw new Error(`Expected a semver version on stdout, got: ${JSON.stringify(output)}`);
   }
-  console.log(`OK — built and ran cleanly with devDependencies omitted (reported version ${output}).`);
+  console.log(`OK — packed, installed globally from the tarball, and ran cleanly (reported version ${output}).`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
