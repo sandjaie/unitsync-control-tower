@@ -91,13 +91,20 @@ export function installArgsFor(appDir: string): readonly string[] {
 }
 
 /** Build one frontend app from `root`, VITE_* baked in; return its output dir.
- * Installs deps first (the worktree is a clean checkout with no node_modules). */
-export async function buildFrontendApp(root: string, app: FrontendApp): Promise<string> {
+ * Installs deps first (the worktree is a clean checkout with no node_modules).
+ * `extraEnv` (e.g. the UNITSYNC_* deploy-identity vars) is merged over
+ * process.env for the build so #963's vite.config bakes the correct footer —
+ * process.env itself is never mutated. */
+export async function buildFrontendApp(
+  root: string,
+  app: FrontendApp,
+  extraEnv: Readonly<Record<string, string>> = {},
+): Promise<string> {
   const appDir = resolve(root, app.buildDir);
   // Install into the worktree's app dir before building — a fresh checkout has
   // no node_modules, so `npm run build` would hit `vite: command not found`.
   await runNpm(['--prefix', app.buildDir, ...installArgsFor(appDir)], root);
-  await runNpm(['--prefix', app.buildDir, 'run', 'build'], root, buildEnvFor(app.viteEnv));
+  await runNpm(['--prefix', app.buildDir, 'run', 'build'], root, buildEnvFor(app.viteEnv, { ...process.env, ...extraEnv }));
   return resolve(appDir, app.outputDir);
 }
 

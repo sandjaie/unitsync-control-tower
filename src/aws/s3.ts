@@ -91,10 +91,15 @@ export async function headBucket(clients: AwsClients, bucket: string): Promise<v
 export async function syncDir(
   clients: AwsClients,
   args: { readonly dir: string; readonly bucket: string },
+  opts: { readonly indexMetadata?: Record<string, string> } = {},
 ): Promise<{ uploaded: number; deleted: number }> {
   const keys = walkKeys(args.dir);
   for (const key of keys) {
     const body = await readFile(join(args.dir, key));
+    // Stamp deploy identity onto index.html ONLY (walkKeys yields the top-level
+    // index as exactly 'index.html'). Metadata is per-object-version, so this
+    // re-stamps on every deploy and self-refreshes.
+    const metadata = key === 'index.html' ? opts.indexMetadata : undefined;
     await clients.s3.send(
       new PutObjectCommand({
         Bucket: args.bucket,
@@ -102,6 +107,7 @@ export async function syncDir(
         Body: body,
         CacheControl: cacheControlFor(key),
         ContentType: contentTypeFor(key),
+        ...(metadata ? { Metadata: metadata } : {}),
       }),
     );
   }

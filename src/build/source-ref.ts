@@ -8,7 +8,7 @@
  *   'local') and never require UNITSYNC_READ_TOKEN.
  * Consumers: ui/wizard.ts (pickSourceRef), commands/build.ts,
  *   commands/dry-run.ts, commands/migration-safety.ts,
- *   commands/deploy-frontend.ts, index.ts.
+ *   commands/deploy-frontend.ts, build/deployment-env.ts, index.ts.
  * Feature: UnitSync deploy control tower — source-ref selection.
  */
 
