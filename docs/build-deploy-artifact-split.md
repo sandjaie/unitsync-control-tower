@@ -313,3 +313,5 @@ The clack prompts become ink screens; the existing ink views fold into the same 
 **PR sequencing (two doc's worth of work):**
 1. **PR set 1 — unified ink shell.** menu/source/env/apps/confirm → ink screens; one `useInput` stack; `Esc` = back everywhere; `<LogPane>` for captured build output; fix status "unknown" (surface the stamp). No artifact behavior yet.
 2. **PR set 2 — artifact split (§0–§7).** Built directly as screens in the new shell.
+
+**Visual validation (2026-07-08):** the nav shell and the four artifact screens (deploy artifact picker, empty→Go-to-Build hand-off, rich build result, rollback picker) were mocked in the brainstorming visual companion and approved by the operator. Confirmed: screen-stack with persistent header (env·region·breadcrumb) + footer (key hints); `Esc`/`←` pops the stack (quit only at root menu); build output in a fixed scrollable LogPane; legible artifact rows (`platform · develop (abc123f) · built 2h ago · staging`), never bare hashes. These mockups are the UI contract for PR set 1's screens.
