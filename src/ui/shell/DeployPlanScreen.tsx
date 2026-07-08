@@ -32,8 +32,10 @@ export function DeployPlanScreen({
   const [state, dispatch] = useReducer(reducePicker, initialPickerState(DEPLOY_ROWS, 'multi'));
   useInput((input, key) => {
     if (key.escape) onBack();
-    else if (key.return) onPick(toDeployPlan(selectedIds(state) as DeployTarget[]));
-    else if (key.upArrow) dispatch({ kind: 'moveUp' });
+    else if (key.return) {
+      const ids = selectedIds(state);
+      if (ids.length > 0) onPick(toDeployPlan(ids as DeployTarget[]));
+    } else if (key.upArrow) dispatch({ kind: 'moveUp' });
     else if (key.downArrow) dispatch({ kind: 'moveDown' });
     else if (input === ' ') dispatch({ kind: 'toggle' });
   });

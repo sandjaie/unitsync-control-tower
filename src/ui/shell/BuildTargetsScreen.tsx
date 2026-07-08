@@ -32,8 +32,10 @@ export function BuildTargetsScreen({
   const [state, dispatch] = useReducer(reducePicker, initialPickerState(BUILD_ROWS, 'multi'));
   useInput((input, key) => {
     if (key.escape) onBack();
-    else if (key.return) onPick(selectedIds(state) as BuildTargetKey[]);
-    else if (key.upArrow) dispatch({ kind: 'moveUp' });
+    else if (key.return) {
+      const ids = selectedIds(state);
+      if (ids.length > 0) onPick(ids as BuildTargetKey[]);
+    } else if (key.upArrow) dispatch({ kind: 'moveUp' });
     else if (key.downArrow) dispatch({ kind: 'moveDown' });
     else if (input === ' ') dispatch({ kind: 'toggle' });
   });

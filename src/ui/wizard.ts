@@ -34,7 +34,7 @@ export interface PromptOption<Value extends string> {
   hint?: string;
 }
 
-export const ACTION_OPTIONS: PromptOption<Action>[] = [
+const ACTION_OPTIONS: PromptOption<Action>[] = [
   { value: 'deploy', label: 'Deploy', hint: 'build-gated rollout to ECS' },
   { value: 'migrate', label: 'Migrate', hint: 'run Flyway gate only' },
   { value: 'build', label: 'Build', hint: 'build + push images to ECR' },
