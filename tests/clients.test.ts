@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { assertAccount, makeClients } from '../src/aws/clients.js';
+import { assertAccount, makeClients, isSsoExpired } from '../src/aws/clients.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
 const env = testEnv();
@@ -99,17 +99,88 @@ describe('assertAccount (the wrong-account guard)', () => {
     );
   });
 
-  it('surfaces the underlying credential error with login guidance', async () => {
+  it('an EXPIRED SSO session gets the login prompt and an SSO_EXPIRED code', async () => {
     const { clients } = fakeClients({
       GetCallerIdentityCommand: () => {
-        throw new Error('Profile test-profile could not be found');
+        throw Object.assign(new Error('Token is expired.'), { name: 'TokenProviderError' });
       },
     });
     await assert.rejects(
       assertAccount(clients, env),
-      (e: Error) =>
-        e.message.includes('could not be found') &&
+      (e: Error & { code?: string }) =>
+        e.code === 'SSO_EXPIRED' &&
         e.message.includes(`aws sso login --profile ${env.profile}`),
     );
+  });
+
+  it('recognizes an expired session wrapped as a `cause` (fromIni wraps it)', async () => {
+    const { clients } = fakeClients({
+      GetCallerIdentityCommand: () => {
+        throw new Error('Could not load credentials from any providers', {
+          cause: Object.assign(new Error('sso-session token is expired'), { name: 'TokenProviderError' }),
+        });
+      },
+    });
+    await assert.rejects(
+      assertAccount(clients, env),
+      (e: Error & { code?: string }) => e.code === 'SSO_EXPIRED',
+    );
+  });
+
+  it('a profile-not-found error does NOT show the misleading sso-login line', async () => {
+    const { clients } = fakeClients({
+      GetCallerIdentityCommand: () => {
+        throw Object.assign(new Error("Profile 'x' could not be found"), {
+          name: 'CredentialsProviderError',
+        });
+      },
+    });
+    await assert.rejects(
+      assertAccount(clients, env),
+      (e: Error & { code?: string }) =>
+        e.message.includes('could not be found') &&
+        e.code !== 'SSO_EXPIRED' &&
+        !e.message.includes('aws sso login'),
+    );
+  });
+});
+
+describe('isSsoExpired (classifier)', () => {
+  it('is true for a TokenProviderError (name match is primary)', () => {
+    assert.equal(isSsoExpired(Object.assign(new Error('Token is expired.'), { name: 'TokenProviderError' })), true);
+  });
+
+  it('is true for an expired-token message (regex secondary)', () => {
+    assert.equal(isSsoExpired(new Error('The SSO session associated with this profile has expired')), true);
+    assert.equal(isSsoExpired(new Error('ExpiredToken: the security token included in the request is expired')), true);
+  });
+
+  it('checks the cause chain, not just the top-level error', () => {
+    const wrapped = new Error('Could not load credentials from any providers', {
+      cause: Object.assign(new Error('token is expired'), { name: 'TokenProviderError' }),
+    });
+    assert.equal(isSsoExpired(wrapped), true);
+  });
+
+  it('is false for profile-not-found / network / non-errors', () => {
+    assert.equal(isSsoExpired(Object.assign(new Error("Profile 'x' could not be found"), { name: 'CredentialsProviderError' })), false);
+    assert.equal(isSsoExpired(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' })), false);
+    assert.equal(isSsoExpired(undefined), false);
+    assert.equal(isSsoExpired('not an error'), false);
+  });
+
+  it('walks PAST a non-matching outer frame of a different name to a matching cause', () => {
+    // outer name/message don't match; the walk must continue into cause.
+    const wrapped = new Error('generic wrapper', {
+      cause: Object.assign(new Error('boom'), { name: 'TokenProviderError' }),
+    });
+    Object.assign(wrapped, { name: 'CredentialsProviderError' });
+    assert.equal(isSsoExpired(wrapped), true);
+  });
+
+  it('terminates on a cyclic cause chain instead of hanging', () => {
+    const cyclic = new Error('not sso');
+    (cyclic as Error & { cause?: unknown }).cause = cyclic; // a.cause === a
+    assert.equal(isSsoExpired(cyclic), false); // returns, does not spin
   });
 });

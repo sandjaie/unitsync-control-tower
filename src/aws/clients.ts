@@ -73,6 +73,32 @@ export function makeClients(env: EnvConfig): AwsClients {
   };
 }
 
+/** True when `e` (or anything in its `cause` chain) is an expired/absent SSO
+ * session — the one credential failure that `aws sso login` fixes. Matches the
+ * AWS SDK token-provider signature: `TokenProviderError` by name first (stable
+ * across the SDK), an expired-token message regex second. Verified against
+ * @aws-sdk/token-providers (the expiry throw is 'Token is expired.'); a
+ * profile-not-found/config error is a different name and must NOT match, or the
+ * prompt would misdirect. fromIni wraps the provider error, so we walk `cause`. */
+export function isSsoExpired(e: unknown): boolean {
+  const RE = /token is expired|sso[- ]?session|expiredtoken/i;
+  // Bounded walk with a visited-set: a cyclic `cause` chain (a.cause === a, or
+  // any loop) would otherwise spin forever. AWS SDK errors don't produce cycles,
+  // but never trust an error's shape enough to loop on it unbounded.
+  const seen = new Set<unknown>();
+  for (let cur: unknown = e; cur instanceof Error && !seen.has(cur); cur = cur.cause) {
+    if (cur.name === 'TokenProviderError' || RE.test(cur.message)) return true;
+    seen.add(cur);
+  }
+  return false;
+}
+
+/** Error thrown by assertAccount when the SSO session is expired — tagged so the
+ * interactive layer can offer to run `aws sso login` (and only then). */
+export class SsoExpiredError extends Error {
+  readonly code = 'SSO_EXPIRED' as const;
+}
+
 /**
  * Verify the caller is logged in AND lands on the env's expected account.
  * Throws an actionable error otherwise — the guard every write path runs first.
@@ -83,11 +109,19 @@ export async function assertAccount(clients: AwsClients, env: EnvConfig): Promis
     const id = await clients.sts.send(new GetCallerIdentityCommand({}));
     account = id.Account;
   } catch (e) {
-    // Surface the underlying cause — "profile not found", an expired SSO
-    // session, and an STS outage need different operator responses.
+    // An expired SSO session is the ONE case `aws sso login` fixes — tag it so
+    // the interactive layer can offer to run it, and show the login hint ONLY
+    // then. Every other credential failure (profile-not-found, STS outage)
+    // gets the raw cause WITHOUT the misleading login line.
+    if (isSsoExpired(e)) {
+      throw new SsoExpiredError(
+        `SSO session for profile '${env.profile}' is expired or missing. Run:\n` +
+          `  aws sso login --profile ${env.profile}`,
+        { cause: e },
+      );
+    }
     throw new Error(
-      `Could not resolve credentials for profile '${env.profile}': ${(e as Error).message}\n` +
-        `If the SSO session expired, run:\n  aws sso login --profile ${env.profile}`,
+      `Could not resolve credentials for profile '${env.profile}': ${(e as Error).message}`,
       { cause: e },
     );
   }

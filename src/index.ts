@@ -12,8 +12,9 @@ import * as p from '@clack/prompts';
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { resolveEnv, type FrontendAppKey } from './config/environments.js';
-import { makeClients, assertAccount } from './aws/clients.js';
+import { resolveEnv, type FrontendAppKey, type EnvConfig } from './config/environments.js';
+import { makeClients, assertAccount, SsoExpiredError, type AwsClients } from './aws/clients.js';
+import { spawn } from 'node:child_process';
 import { banner } from './ui/theme.js';
 import { pickAction, pickBuildTargets, pickDeployPlan, confirmDeploy, pickSourceRef } from './ui/wizard.js';
 import { runDashboard } from './ui/dashboard/Dashboard.js';
@@ -48,6 +49,47 @@ import { pruneTaskDefinitions, pruneTaskDefinitionsInteractive } from './command
 import { confirmMigrationSafety } from './commands/migration-safety.js';
 import { parseArgs, type ParsedArgs } from './cli/args.js';
 
+/** Run `aws sso login --profile <profile>` interactively (it opens a browser),
+ * resolving true on a clean exit. `stdio: 'inherit'` so the device-code URL and
+ * prompts reach the operator directly. */
+function runSsoLogin(profile: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn('aws', ['sso', 'login', '--profile', profile], { stdio: 'inherit' });
+    child.on('error', () => resolve(false)); // `aws` not on PATH (e.g. aws-vault/granted wrappers)
+    child.on('close', (code) => resolve(code === 0));
+  });
+}
+
+/**
+ * assertAccount, but when the failure is an expired SSO session AND we're in an
+ * interactive TTY (not --ci, not command mode), offer to run `aws sso login`
+ * and retry EXACTLY once. Confirm-first (never auto-spawn): the login opens a
+ * blocking browser flow and `aws` may be a wrapper — the operator decides. Any
+ * non-SSO failure, non-TTY, --ci, declined, or a failed/second login rethrows
+ * so the top-level handler prints it and exits.
+ */
+async function ensureAccount(
+  clients: AwsClients,
+  env: EnvConfig,
+  interactive: boolean,
+): Promise<void> {
+  try {
+    await assertAccount(clients, env);
+  } catch (e) {
+    if (!(e instanceof SsoExpiredError) || !interactive) throw e;
+    p.log.warn(e.message);
+    const go = await p.confirm({ message: `Run \`aws sso login --profile ${env.profile}\` now?` });
+    if (p.isCancel(go) || !go) throw e;
+    if (!(await runSsoLogin(env.profile))) {
+      throw new Error(
+        `\`aws sso login --profile ${env.profile}\` did not complete — run it manually and retry.`,
+        { cause: e },
+      );
+    }
+    await assertAccount(clients, env); // one retry; a real misconfig throws and stops here
+  }
+}
+
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv);
   if (opts.help || opts.action === 'help') {
@@ -67,7 +109,10 @@ async function main(): Promise<void> {
 
   const clients = makeClients(env);
   if (requiresAccount(action, opts)) {
-    await assertAccount(clients, env); // fail fast on wrong account / no login
+    // Interactive (no command action, not --ci, real TTY) → offer to run
+    // `aws sso login` on an expired session; otherwise fail fast.
+    const interactive = !action && !opts.ci && Boolean(process.stdout.isTTY);
+    await ensureAccount(clients, env, interactive);
   }
 
   // Command mode — run one action and exit.
