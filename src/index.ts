@@ -122,7 +122,15 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Interactive mode.
+  // Interactive mode. The Ink shell has no dry-run screens, and its deploy path
+  // does NOT consult opts.dryRun — so `uct --dry-run` with no subcommand would
+  // silently perform a real deploy. Reject it loudly instead of mutating; the
+  // no-mutation preview lives in command mode (`uct deploy --dry-run`).
+  if (opts.dryRun) {
+    p.log.error('--dry-run is not supported in interactive mode. Run a command instead, e.g. `uct deploy --dry-run`.');
+    process.exitCode = 1;
+    return;
+  }
   process.stdout.write(banner(env.label, env.region));
   await runShell(clients, env, { ...(repo !== undefined ? { repo } : {}), opts });
 }
@@ -491,6 +499,16 @@ const invokedAsEntry =
   process.argv[1] !== undefined &&
   import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
 if (invokedAsEntry) {
+  // Backstop for the interactive Ink shell: its screens fire async work from
+  // effects/handlers that can't be awaited by main(). A guarded site is the
+  // first line of defence (see Shell.tsx), but any future unguarded
+  // `void asyncThing()` would otherwise crash the process on Node ≥22. Report
+  // and exit non-zero instead of dying with a raw stack trace. Registered only
+  // when run as the CLI so importing this module (tests) installs no global.
+  process.on('unhandledRejection', (reason) => {
+    p.log.error(`Unexpected error: ${reason instanceof Error ? reason.message : String(reason)}`);
+    process.exit(1);
+  });
   main().catch((err) => {
     p.log.error(err instanceof Error ? err.message : String(err));
     process.exit(1);

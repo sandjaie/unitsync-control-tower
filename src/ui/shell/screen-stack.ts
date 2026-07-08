@@ -16,9 +16,7 @@ export type Screen =
   | { readonly kind: 'deployPlan' }
   | { readonly kind: 'confirm' }
   | { readonly kind: 'textInput'; readonly prompt: string }
-  | { readonly kind: 'confirmQuit' }
-  | { readonly kind: 'status' }
-  | { readonly kind: 'output' };
+  | { readonly kind: 'confirmQuit' };
 
 export interface ScreenStack {
   readonly frames: readonly Screen[];
@@ -35,8 +33,6 @@ const CRUMB: Record<Screen['kind'], string> = {
   confirm: 'Confirm',
   textInput: 'Custom ref',
   confirmQuit: 'Quit?',
-  status: 'Status',
-  output: 'Output',
 };
 
 export function topScreen(s: ScreenStack): Screen {

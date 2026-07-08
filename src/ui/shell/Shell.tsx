@@ -164,8 +164,6 @@ const HINTS: Record<Screen['kind'], readonly KeyHint[]> = {
   confirm: [HINT.confirm, HINT.back],
   textInput: [HINT.confirm, HINT.back],
   confirmQuit: [HINT.confirm, HINT.back],
-  status: [HINT.back],
-  output: [HINT.back],
 };
 
 function SelectionApp({
@@ -187,14 +185,25 @@ function SelectionApp({
 
   const top = topScreen(stack);
 
+  const goMenu = (): void => dispatch({ kind: 'replace', screen: { kind: 'menu' } });
+
   // Materialize the chosen sourceRef's real repo path for the confirm summary
   // (mirrors wizard.confirmDeploy's `await materializeSourceRef(sourceRef)`).
   React.useEffect(() => {
     if (top.kind !== 'confirm' || !flow.sourceRef) return;
     let cancelled = false;
-    void materializeSourceRef(flow.sourceRef).then((path) => {
-      if (!cancelled) setMaterializedPath(path);
-    });
+    void materializeSourceRef(flow.sourceRef)
+      .then((path) => {
+        if (!cancelled) setMaterializedPath(path);
+      })
+      .catch((err: unknown) => {
+        // materializeSourceRef can reject (e.g. `git worktree add` fails on a
+        // partial/corrupt worktree). Don't let the rejection escape and crash
+        // the process — surface it and return to the menu.
+        if (cancelled) return;
+        p.log.error(`Could not materialize source ref: ${err instanceof Error ? err.message : String(err)}`);
+        goMenu();
+      });
     return () => {
       cancelled = true;
     };
@@ -206,18 +215,26 @@ function SelectionApp({
     if (top.kind !== 'sourceRef' || catalog || usingLocalOverride) return;
     let cancelled = false;
     void (async () => {
-      await ensureManagedClone();
-      const c = await listRefs(managedClonePath());
-      if (cancelled) return;
-      setCatalog(c);
-      setLatestRelease(latestReleaseTag(c.releaseTags));
+      // readAccessToken() throws if UNITSYNC_READ_TOKEN is unset; ensureManagedClone/
+      // listRefs reject on network/git failure. Catch here so the effect's promise
+      // never rejects unhandled (which would crash the process on Node ≥22) — on
+      // failure surface the message and drop back to the menu.
+      try {
+        await ensureManagedClone();
+        const c = await listRefs(managedClonePath());
+        if (cancelled) return;
+        setCatalog(c);
+        setLatestRelease(latestReleaseTag(c.releaseTags));
+      } catch (err) {
+        if (cancelled) return;
+        p.log.error(`Could not load ref catalog: ${err instanceof Error ? err.message : String(err)}`);
+        goMenu();
+      }
     })();
     return () => {
       cancelled = true;
     };
   }, [top.kind, catalog, usingLocalOverride]);
-
-  const goMenu = (): void => dispatch({ kind: 'replace', screen: { kind: 'menu' } });
 
   const onMenuPick = (action: Action): void => {
     if (action === 'status' || action === 'logs' || action === 'doctor' || action === 'rollback' || action === 'prune') {
@@ -244,10 +261,18 @@ function SelectionApp({
    * and advance to buildTargets (build) or env (deploy/migrate) — mirrors
    * index.ts's resolveActionSourceRef's local-override short-circuit. */
   const resolveSourceRefValue = async (request: SourceRefRequest): Promise<void> => {
-    const ref = usingLocalOverride ? { kind: 'local' as const, path: localPath } : await resolveSourceRef(request);
-    setFlow((f) => ({ ...f, sourceRef: ref }));
-    if (flow.next === 'build') dispatch({ kind: 'push', screen: { kind: 'buildTargets' } });
-    else dispatch({ kind: 'push', screen: { kind: 'env' } });
+    // resolveSourceRef throws for a mistyped custom tag/branch/sha (a common
+    // operator slip). Catch it and return to the menu with the message instead
+    // of letting the fire-and-forget rejection crash the process (Node ≥22).
+    try {
+      const ref = usingLocalOverride ? { kind: 'local' as const, path: localPath } : await resolveSourceRef(request);
+      setFlow((f) => ({ ...f, sourceRef: ref }));
+      if (flow.next === 'build') dispatch({ kind: 'push', screen: { kind: 'buildTargets' } });
+      else dispatch({ kind: 'push', screen: { kind: 'env' } });
+    } catch (err) {
+      p.log.error(err instanceof Error ? err.message : String(err));
+      goMenu();
+    }
   };
 
   const pickToRequest = (value: Exclude<SourceRefPickValue, { kind: 'custom' }>): SourceRefRequest =>
