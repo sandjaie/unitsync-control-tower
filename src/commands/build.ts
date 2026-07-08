@@ -110,7 +110,9 @@ export async function buildBackendImages(
     let tag: string;
     let digest: string;
     try {
-      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef, buildEnv));
+      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef, buildEnv, (l) =>
+        reporter.stageLog('build', l),
+      ));
     } catch (e) {
       reporter.stageFailed('build', `${key} build failed: ${(e as Error).message}`);
       throw e;
