@@ -168,4 +168,19 @@ describe('isSsoExpired (classifier)', () => {
     assert.equal(isSsoExpired(undefined), false);
     assert.equal(isSsoExpired('not an error'), false);
   });
+
+  it('walks PAST a non-matching outer frame of a different name to a matching cause', () => {
+    // outer name/message don't match; the walk must continue into cause.
+    const wrapped = new Error('generic wrapper', {
+      cause: Object.assign(new Error('boom'), { name: 'TokenProviderError' }),
+    });
+    Object.assign(wrapped, { name: 'CredentialsProviderError' });
+    assert.equal(isSsoExpired(wrapped), true);
+  });
+
+  it('terminates on a cyclic cause chain instead of hanging', () => {
+    const cyclic = new Error('not sso');
+    (cyclic as Error & { cause?: unknown }).cause = cyclic; // a.cause === a
+    assert.equal(isSsoExpired(cyclic), false); // returns, does not spin
+  });
 });

@@ -82,8 +82,13 @@ export function makeClients(env: EnvConfig): AwsClients {
  * prompt would misdirect. fromIni wraps the provider error, so we walk `cause`. */
 export function isSsoExpired(e: unknown): boolean {
   const RE = /token is expired|sso[- ]?session|expiredtoken/i;
-  for (let cur: unknown = e; cur instanceof Error; cur = cur.cause) {
+  // Bounded walk with a visited-set: a cyclic `cause` chain (a.cause === a, or
+  // any loop) would otherwise spin forever. AWS SDK errors don't produce cycles,
+  // but never trust an error's shape enough to loop on it unbounded.
+  const seen = new Set<unknown>();
+  for (let cur: unknown = e; cur instanceof Error && !seen.has(cur); cur = cur.cause) {
     if (cur.name === 'TokenProviderError' || RE.test(cur.message)) return true;
+    seen.add(cur);
   }
   return false;
 }
