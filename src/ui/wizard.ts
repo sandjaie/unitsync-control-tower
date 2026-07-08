@@ -3,7 +3,9 @@
  * Purpose: The interactive @clack/prompts flows — the top-level action menu and
  *   the build/deploy target selection. Keeps all the prompt UX in one place so
  *   commands stay pure (they receive resolved choices, not prompts).
- * Consumers: index.ts (interactive mode), commands/status.ts (FRONTEND_KEYS).
+ * Consumers: index.ts (interactive mode), commands/status.ts (FRONTEND_KEYS),
+ *   ui/shell/MenuScreen.tsx, ui/shell/SourceRefScreen.tsx,
+ *   ui/shell/DeployPlanScreen.tsx, ui/shell/BuildTargetsScreen.tsx.
  * Feature: UnitSync deploy control tower — interactive wizard.
  */
 
@@ -24,7 +26,7 @@ export type Action =
   | 'doctor'
   | 'quit';
 
-type DeployTarget = 'migrate' | 'backend' | 'cac' | 'platform' | 'docs';
+export type DeployTarget = 'migrate' | 'backend' | 'cac' | 'platform' | 'docs';
 
 export interface PromptOption<Value extends string> {
   value: Value;
@@ -32,7 +34,7 @@ export interface PromptOption<Value extends string> {
   hint?: string;
 }
 
-const ACTION_OPTIONS: PromptOption<Action>[] = [
+export const ACTION_OPTIONS: PromptOption<Action>[] = [
   { value: 'deploy', label: 'Deploy', hint: 'build-gated rollout to ECS' },
   { value: 'migrate', label: 'Migrate', hint: 'run Flyway gate only' },
   { value: 'build', label: 'Build', hint: 'build + push images to ECR' },
@@ -44,7 +46,7 @@ const ACTION_OPTIONS: PromptOption<Action>[] = [
   { value: 'quit', label: 'Quit' },
 ];
 
-const BUILD_TARGET_OPTIONS: PromptOption<BuildTargetKey>[] = [
+export const BUILD_TARGET_OPTIONS: PromptOption<BuildTargetKey>[] = [
   { value: 'backend', label: 'Backend', hint: 'ECS app image' },
   { value: 'flyway', label: 'Flyway migrator', hint: 'DB migration image' },
   { value: 'cac', label: 'CAC (frontend)', hint: 'local artifact build' },
@@ -52,7 +54,7 @@ const BUILD_TARGET_OPTIONS: PromptOption<BuildTargetKey>[] = [
   { value: 'docs', label: 'Docs site (frontend)', hint: 'local artifact build' },
 ];
 
-const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [
+export const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [
   { value: 'migrate', label: 'Run DB migration (Flyway gate)', hint: 'before rollout' },
   { value: 'backend', label: 'Deploy backend', hint: 'register + roll + smoke' },
   { value: 'cac', label: 'CAC (frontend)', hint: 'build → S3 → CloudFront' },
