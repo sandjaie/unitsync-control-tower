@@ -37,6 +37,18 @@ describe('log-buffer', () => {
     assert.deepEqual(visibleLines(v), ['a', 'b', 'c']);
   });
 
+  it('pageUp/pageDown move by a full page (height), not by 1', () => {
+    const texts = Array.from({ length: 20 }, (_, i) => `line-${i}`);
+    let v = feed(makeViewport(3), texts); // offset at bottom = 17
+    v = reduceLog(v, { kind: 'pageUp' }); // 17 - 3 = 14
+    assert.equal(v.offset, 14);
+    assert.deepEqual(visibleLines(v), ['line-14', 'line-15', 'line-16']);
+
+    v = reduceLog(v, { kind: 'pageDown' }); // 14 + 3 = 17 (back to bottom)
+    assert.equal(v.offset, 17);
+    assert.equal(atBottom(v), true);
+  });
+
   it('caps the buffer at LOG_MAX, dropping oldest', () => {
     const texts = Array.from({ length: LOG_MAX + 50 }, (_, i) => `line-${i}`);
     const v = feed(makeViewport(3), texts);

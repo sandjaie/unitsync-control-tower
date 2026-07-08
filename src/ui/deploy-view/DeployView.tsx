@@ -13,6 +13,7 @@
 import React from 'react';
 import { Box, Text, useInput, Static } from 'ink';
 import { HelpBar, HINT } from '../help-bar.js';
+import { LogPane } from '../shell/LogPane.js';
 import { deployTone, type DeployViewState, type StagePhase } from './deploy-state.js';
 
 const TONE_COLOR = { good: 'green', deploying: 'yellow', alarm: 'red' } as const;
@@ -67,6 +68,8 @@ export function DeployView({
           ))}
         </Box>
       )}
+
+      {state.logLines.length > 0 && <LogPane lines={state.logLines} height={8} live={state.ok === null} />}
 
       {state.failure && (
         <Box flexDirection="column" marginTop={1}>
