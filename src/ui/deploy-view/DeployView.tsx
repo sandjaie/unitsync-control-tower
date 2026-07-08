@@ -4,19 +4,22 @@
  *   deploy-state's pure reducer — the stage row, the active roll/build
  *   sub-pane, the failure block, the framed Migration-Safety notice, a
  *   state-reactive border, and the shared HelpBar. Esc returns to the menu
- *   (detaches a live deploy; it runs on). Also feeds state.logLines into a
- *   log-buffer LogViewport (useReducer) and wires ↑↓/PgUp/PgDn to it, so
- *   LogPane's scroll is real. Render-only by design: no test imports this
- *   file (UCT-12).
+ *   (detaches a live deploy; it runs on). Renders state.logLines — the single,
+ *   already-capped source of truth from deploy-state.ts — directly through a
+ *   local log-buffer ScrollState (useReducer) and wires ↑↓/PgUp/PgDn to it.
+ *   No mirrored second buffer: a length-keyed diff-feed against a front-capped
+ *   array can freeze forever past the cap (see UCT-14), so DeployView never
+ *   owns line history, only a scroll offset over the caller-owned lines.
+ *   Render-only by design: no test imports this file (UCT-12).
  * Consumers: ui/deploy-view/run.ts.
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).
  */
 
-import React, { useEffect, useReducer, useRef } from 'react';
+import React, { useReducer } from 'react';
 import { Box, Text, useInput, Static } from 'ink';
 import { HelpBar, HINT } from '../help-bar.js';
 import { LogPane } from '../shell/LogPane.js';
-import { makeViewport, reduceLog } from '../shell/log-buffer.js';
+import { makeScroll, reduceScroll, visibleWindow } from '../shell/log-buffer.js';
 import { deployTone, type DeployViewState, type StagePhase } from './deploy-state.js';
 
 const LOG_HEIGHT = 8;
@@ -38,26 +41,24 @@ export function DeployView({
   envLabel: string;
   onBack: () => void;
 }): React.ReactElement {
-  // The viewport's own `.lines` mirrors state.logLines: reduceLog({kind:'line'})
-  // already models "append + follow the tail unless the user has scrolled up",
-  // so we just feed it every NEW line as state.logLines grows, via a ref
-  // tracking how many lines we've already consumed (state.logLines only ever
-  // grows or is capped from the front — see LOG_LINES_MAX in deploy-state.ts).
-  const [viewport, dispatchLog] = useReducer(reduceLog, makeViewport(LOG_HEIGHT));
-  const fedCount = useRef(0);
-  useEffect(() => {
-    const newLines = state.logLines.slice(fedCount.current);
-    for (const line of newLines) dispatchLog({ kind: 'line', text: line });
-    fedCount.current = state.logLines.length;
-  }, [state.logLines]);
+  // Scroll offset only — line history lives solely in state.logLines (the
+  // already-capped tail from deploy-state.ts). The viewport is rebuilt from
+  // it fresh every render via visibleWindow, so there's no second buffer to
+  // desync or freeze past LOG_LINES_MAX.
+  const [scroll, dispatchScroll] = useReducer(
+    (s: ReturnType<typeof makeScroll>, e: Parameters<typeof reduceScroll>[1]) =>
+      reduceScroll(s, e, state.logLines.length, LOG_HEIGHT),
+    makeScroll(),
+  );
 
   useInput((_input, key) => {
     if (key.escape) onBack();
-    else if (key.upArrow) dispatchLog({ kind: 'scrollUp' });
-    else if (key.downArrow) dispatchLog({ kind: 'scrollDown' });
-    else if (key.pageUp) dispatchLog({ kind: 'pageUp' });
-    else if (key.pageDown) dispatchLog({ kind: 'pageDown' });
+    else if (key.upArrow) dispatchScroll({ kind: 'scrollUp' });
+    else if (key.downArrow) dispatchScroll({ kind: 'scrollDown' });
+    else if (key.pageUp) dispatchScroll({ kind: 'pageUp' });
+    else if (key.pageDown) dispatchScroll({ kind: 'pageDown' });
   });
+  const viewport = visibleWindow(state.logLines, scroll, LOG_HEIGHT);
   const tone = TONE_COLOR[deployTone(state)];
   const activeStage = state.stages.find((s) => s.stage === state.activeStage);
 
