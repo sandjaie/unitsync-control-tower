@@ -1,6 +1,6 @@
 {
   "name": "unitsync-control-tower",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "UnitSync Control Tower (uct) — an interactive CLI for building, deploying, and operating the UnitSync backend on AWS (ECS Fargate + ECR + RDS + CloudWatch).",
   "type": "module",
   "private": true,
