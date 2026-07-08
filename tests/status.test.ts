@@ -111,10 +111,10 @@ describe('frontendRowCells', () => {
     ...over,
   });
 
-  it('pads the key, falls back version→unknown, age→—, cf→CF —', () => {
+  it('pads the key, falls back version→not yet stamped, age→—, cf→CF —', () => {
     const cells = frontendRowCells(fs({}), NOW);
     assert.equal(cells.key, 'cac      '); // padEnd(9)
-    assert.equal(cells.version, 'unknown');
+    assert.equal(cells.version, 'not yet stamped');
     assert.equal(cells.age, '—');
     assert.equal(cells.cf, 'CF —');
     assert.equal(cells.error, null);

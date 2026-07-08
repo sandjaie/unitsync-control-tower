@@ -351,7 +351,7 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
               ) : (
                 <>
                   <Flash id={`frontend:${f.key}`} flashes={flashes}>
-                    <Text>{f.version ?? 'unknown'}</Text>
+                    <Text>{f.version ?? 'not yet stamped'}</Text>
                   </Flash>
                   {f.lastModified && <Text dimColor>   {relativeAge(f.lastModified, now)} ago</Text>}
                   {/* CF cell via the shared helper so terminal + dashboard agree,
