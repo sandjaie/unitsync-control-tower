@@ -157,7 +157,12 @@ export async function buildTargetsForSelection(
   for (const target of frontendTargets) {
     reporter.stageProgress('build', `Building ${frontendLabel(target)} locally`);
     try {
-      const [built] = await buildFrontendTargets(root, [target], sourceRefToBuildEnv(sourceRef, root));
+      const [built] = await buildFrontendTargets(
+        root,
+        [target],
+        sourceRefToBuildEnv(sourceRef, root),
+        (l) => reporter.stageLog('build', l),
+      );
       if (built) frontends.push(built);
       reporter.stageDetail('build', [`${frontendLabel(target)} built ✔`]);
     } catch (e) {
