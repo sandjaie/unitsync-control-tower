@@ -4,7 +4,7 @@
  *   sync, only /index.html needs busting (fingerprinted assets are immutable
  *   and SPA 403/404→index.html is a CloudFront Function on the infra side).
  *   assertDistribution is the preflight reachability/permission probe.
- * Consumers: commands/deploy-frontend.ts, tests.
+ * Consumers: commands/deploy-frontend.ts, commands/status.ts, tests.
  * Feature: UnitSync deploy control tower — frontend CloudFront invalidation.
  */
 import { CreateInvalidationCommand, GetDistributionCommand } from '@aws-sdk/client-cloudfront';
@@ -31,6 +31,30 @@ export async function assertDistribution(clients: AwsClients, distributionId: st
       { cause: e },
     );
   }
+}
+
+/** The distribution's propagation state for the status FRONTENDS section, from
+ * a single GetDistribution (reused from assertDistribution's call):
+ *   - `status`: DISTRIBUTION-CONFIG propagation ('Deployed'/'InProgress') —
+ *     NOT invalidation progress. `Distribution.Enabled` does NOT exist in the
+ *     SDK type; `enabled` reads `DistributionConfig.Enabled`.
+ *   - `invalidating`: true when `InProgressInvalidationBatches > 0`, i.e. a
+ *     cache invalidation (e.g. the deploy's /index.html bust) is still
+ *     propagating to edges. This — not `status` — is what tells you whether
+ *     edges may still be serving the OLD index.html despite a fresh S3 stamp,
+ *     so the status row must surface it for the "which version is live?"
+ *     signal to be honest (per Codex review on PR #30).
+ * All fields degrade to undefined/false if the SDK omits them. */
+export async function distributionStatus(
+  clients: AwsClients,
+  id: string,
+): Promise<{ status: string | undefined; enabled: boolean | undefined; invalidating: boolean }> {
+  const out = await clients.cloudfront.send(new GetDistributionCommand({ Id: id }));
+  return {
+    status: out.Distribution?.Status,
+    enabled: out.Distribution?.DistributionConfig?.Enabled,
+    invalidating: (out.Distribution?.InProgressInvalidationBatches ?? 0) > 0,
+  };
 }
 
 /** Invalidate exactly /index.html; returns the invalidation id for the audit log. */

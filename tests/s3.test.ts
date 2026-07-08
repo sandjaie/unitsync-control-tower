@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { join } from 'node:path';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { cacheControlFor, contentTypeFor, staleKeys, syncDir, headBucket } from '../src/aws/s3.js';
+import { cacheControlFor, contentTypeFor, staleKeys, syncDir, headBucket, headObject } from '../src/aws/s3.js';
 
 describe('cacheControlFor', () => {
   it('is no-cache for index.html, immutable for a fingerprinted asset', () => {
@@ -109,5 +109,60 @@ describe('syncDir', () => {
         return true;
       },
     );
+  });
+
+  it('attaches indexMetadata to index.html only, not other keys', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-meta-'));
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+    writeFileSync(join(dir, 'assets', 'app.4f2a.js'), 'x');
+
+    const puts: Record<string, unknown>[] = [];
+    const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      if (cmd.constructor.name === 'PutObjectCommand') puts.push(cmd.input);
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+
+    await syncDir(clients, { dir, bucket: 'b' }, { indexMetadata: { 'uct-version': '1.4.0+develop.abc1234' } });
+
+    const index = puts.find((p) => p.Key === 'index.html')!;
+    const asset = puts.find((p) => p.Key === 'assets/app.4f2a.js')!;
+    assert.deepEqual(index.Metadata, { 'uct-version': '1.4.0+develop.abc1234' });
+    assert.equal(asset.Metadata, undefined);
+  });
+
+  it('omits Metadata when opts is absent (backward compatible)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-nometa-'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+    const puts: Record<string, unknown>[] = [];
+    const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      if (cmd.constructor.name === 'PutObjectCommand') puts.push(cmd.input);
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+    await syncDir(clients, { dir, bucket: 'b' });
+    assert.equal(puts[0]!.Metadata, undefined);
+  });
+});
+
+describe('headObject', () => {
+  it('parses Metadata and LastModified from the SDK response', async () => {
+    const when = new Date('2026-07-06T09:00:00.000Z');
+    const clients = {
+      s3: {
+        send: () => Promise.resolve({ Metadata: { 'uct-version': '0.15.0+develop.f28e0a7' }, LastModified: when }),
+      },
+    } as never;
+    const out = await headObject(clients, 'some-bucket', 'index.html');
+    assert.deepEqual(out.metadata, { 'uct-version': '0.15.0+develop.f28e0a7' });
+    assert.equal(out.lastModified, when);
+  });
+
+  it('defaults metadata to {} when the object has none', async () => {
+    const clients = { s3: { send: () => Promise.resolve({}) } } as never;
+    const out = await headObject(clients, 'some-bucket', 'index.html');
+    assert.deepEqual(out.metadata, {});
+    assert.equal(out.lastModified, undefined);
   });
 });

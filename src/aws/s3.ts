@@ -6,7 +6,7 @@
  *   longer present (the `aws s3 sync --delete` equivalent). Pure helpers
  *   (cache/content-type/stale-set) are split out for unit tests; the SDK I/O
  *   is the thin shell.
- * Consumers: commands/deploy-frontend.ts, tests.
+ * Consumers: commands/deploy-frontend.ts, commands/status.ts, tests.
  * Feature: UnitSync deploy control tower — frontend S3 deploy.
  */
 import { readFile } from 'node:fs/promises';
@@ -16,6 +16,7 @@ import {
   PutObjectCommand,
   DeleteObjectsCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 import type { AwsClients } from './clients.js';
@@ -87,14 +88,31 @@ export async function headBucket(clients: AwsClients, bucket: string): Promise<v
   }
 }
 
+/** Read an object's user metadata + last-modified without downloading its body.
+ * Status uses this on `index.html` to read the deploy stamp (Metadata keys come
+ * back lowercased and un-prefixed, e.g. 'uct-version') and its mtime. */
+export async function headObject(
+  clients: AwsClients,
+  bucket: string,
+  key: string,
+): Promise<{ metadata: Record<string, string>; lastModified: Date | undefined }> {
+  const out = await clients.s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+  return { metadata: out.Metadata ?? {}, lastModified: out.LastModified };
+}
+
 /** Upload every file in dir, then delete bucket keys no longer present. */
 export async function syncDir(
   clients: AwsClients,
   args: { readonly dir: string; readonly bucket: string },
+  opts: { readonly indexMetadata?: Record<string, string> } = {},
 ): Promise<{ uploaded: number; deleted: number }> {
   const keys = walkKeys(args.dir);
   for (const key of keys) {
     const body = await readFile(join(args.dir, key));
+    // Stamp deploy identity onto index.html ONLY (walkKeys yields the top-level
+    // index as exactly 'index.html'). Metadata is per-object-version, so this
+    // re-stamps on every deploy and self-refreshes.
+    const metadata = key === 'index.html' ? opts.indexMetadata : undefined;
     await clients.s3.send(
       new PutObjectCommand({
         Bucket: args.bucket,
@@ -102,6 +120,7 @@ export async function syncDir(
         Body: body,
         CacheControl: cacheControlFor(key),
         ContentType: contentTypeFor(key),
+        ...(metadata ? { Metadata: metadata } : {}),
       }),
     );
   }

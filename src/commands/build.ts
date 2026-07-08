@@ -23,6 +23,7 @@ import {
   type TaggableRef,
 } from '../build/docker.js';
 import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
+import { sourceRefToBuildEnv } from '../build/deployment-env.js';
 import {
   buildFrontendTargets,
   frontendLabel,
@@ -86,6 +87,11 @@ export async function buildBackendImages(
   const sha = gitSha(root);
   const taggableRef = taggableRefOf(sourceRef);
   const all = buildTargets(env);
+  // The deployment identity baked into the backend image (env-first, read by
+  // backend/src/version.ts on /internal/version). Computed ONCE — it is the same
+  // for every target in this run — from the same SourceRef the frontend footers
+  // derive from, so backend and frontends never drift.
+  const buildEnv = sourceRefToBuildEnv(sourceRef, root);
 
   reporter.stageStart('build', 'Authenticating docker to ECR');
   try {
@@ -104,7 +110,7 @@ export async function buildBackendImages(
     let tag: string;
     let digest: string;
     try {
-      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef));
+      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef, buildEnv));
     } catch (e) {
       reporter.stageFailed('build', `${key} build failed: ${(e as Error).message}`);
       throw e;
@@ -149,7 +155,7 @@ export async function buildTargetsForSelection(
   for (const target of frontendTargets) {
     reporter.stageProgress('build', `Building ${frontendLabel(target)} locally`);
     try {
-      const [built] = await buildFrontendTargets(root, [target]);
+      const [built] = await buildFrontendTargets(root, [target], sourceRefToBuildEnv(sourceRef, root));
       if (built) frontends.push(built);
       reporter.stageDetail('build', [`${frontendLabel(target)} built ✔`]);
     } catch (e) {

@@ -15,7 +15,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { render, Box, Text, useInput, useStdout } from 'ink';
 import type { AwsClients } from '../../aws/clients.js';
 import type { EnvConfig } from '../../config/environments.js';
-import { fetchStatusSnapshot, type StatusSnapshot } from '../../commands/status.js';
+import { fetchStatusSnapshot, frontendRowCells, type StatusSnapshot } from '../../commands/status.js';
 import {
   shortArn,
   countsConverged,
@@ -336,6 +336,33 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
           ))}
         </Text>
       </Box>
+
+      {/* FRONTENDS — per provisioned Vite app: deploy stamp, index.html age, CF
+          state. Informational: does NOT drive panelTone/border color. */}
+      {snap.frontends.length > 0 && (
+        <Box flexDirection="column" marginTop={1}>
+          <Section title="FRONTENDS" />
+          {snap.frontends.map((f) => (
+            <Text key={f.key}>
+              {'  '}
+              <Text bold>{f.key.padEnd(9)}</Text>{' '}
+              {f.error ? (
+                <Text color={ALARM}>⚠ {f.error}</Text>
+              ) : (
+                <>
+                  <Flash id={`frontend:${f.key}`} flashes={flashes}>
+                    <Text>{f.version ?? 'unknown'}</Text>
+                  </Flash>
+                  {f.lastModified && <Text dimColor>   {relativeAge(f.lastModified, now)} ago</Text>}
+                  {/* CF cell via the shared helper so terminal + dashboard agree,
+                      incl. the 'invalidating' signal (cache still propagating). */}
+                  <Text dimColor>   {frontendRowCells(f, now).cf}</Text>
+                </>
+              )}
+            </Text>
+          ))}
+        </Box>
+      )}
 
       {/* EVENTS — the live narrative, only once there is something to narrate. */}
       {events.length > 0 && (

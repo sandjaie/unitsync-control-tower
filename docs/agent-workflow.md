@@ -177,7 +177,7 @@ Merge condition: no unresolved rot that increases maintenance risk without a rec
 
 ### Deploy Safety Reviewer (conditional)
 
-Required only when the diff touches deploy-critical paths: `src/aws/`, `src/build/`, `src/commands/deploy.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`, `src/config/environments.ts`, `scripts/`, `.pre-commit-config.yaml`, or `docs/deploy-sequence.md`.
+Required only when the diff touches deploy-critical paths: `src/aws/`, `src/build/`, `src/commands/deploy.ts`, `deploy-frontend.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`, `src/config/environments.ts`, `scripts/`, `.pre-commit-config.yaml`, or `docs/deploy-sequence.md`.
 
 Focus:
 

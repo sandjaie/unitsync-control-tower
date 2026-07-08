@@ -3,7 +3,7 @@
  * Purpose: The interactive @clack/prompts flows — the top-level action menu and
  *   the build/deploy target selection. Keeps all the prompt UX in one place so
  *   commands stay pure (they receive resolved choices, not prompts).
- * Consumers: index.ts (interactive mode).
+ * Consumers: index.ts (interactive mode), commands/status.ts (FRONTEND_KEYS).
  * Feature: UnitSync deploy control tower — interactive wizard.
  */
 
@@ -47,9 +47,9 @@ const ACTION_OPTIONS: PromptOption<Action>[] = [
 const BUILD_TARGET_OPTIONS: PromptOption<BuildTargetKey>[] = [
   { value: 'backend', label: 'Backend', hint: 'ECS app image' },
   { value: 'flyway', label: 'Flyway migrator', hint: 'DB migration image' },
-  { value: 'cac', label: 'CAC (frontend)', hint: 'build only - deploy infra-gated' },
-  { value: 'platform', label: 'Platform Admin (frontend)', hint: 'build only - deploy infra-gated' },
-  { value: 'docs', label: 'Docs site (frontend)', hint: 'build only - deploy infra-gated' },
+  { value: 'cac', label: 'CAC (frontend)', hint: 'local artifact build' },
+  { value: 'platform', label: 'Platform Admin (frontend)', hint: 'local artifact build' },
+  { value: 'docs', label: 'Docs site (frontend)', hint: 'local artifact build' },
 ];
 
 const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [
@@ -60,7 +60,7 @@ const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [
   { value: 'docs', label: 'Docs site (frontend)', hint: 'not provisioned yet' },
 ];
 
-const FRONTEND_KEYS: readonly FrontendAppKey[] = ['cac', 'platform', 'docs'];
+export const FRONTEND_KEYS: readonly FrontendAppKey[] = ['cac', 'platform', 'docs'];
 
 /** Pure: map ticked deploy rows to a plan (split out for unit tests). */
 export function toDeployPlan(targets: readonly DeployTarget[]): {
