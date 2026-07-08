@@ -3,7 +3,7 @@
  * Purpose: Pure text-input model for the shell's free-text screen (custom
  *   source ref), replacing @clack's p.text. Kept pure so char/backspace/valid
  *   logic is node:test-covered without rendering Ink.
- * Consumers: none yet (the shell's free-text screen, added later).
+ * Consumers: ui/shell/TextInputScreen.tsx.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 
