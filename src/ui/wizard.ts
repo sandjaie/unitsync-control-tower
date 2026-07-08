@@ -1,9 +1,12 @@
 /**
  * File: src/ui/wizard.ts
- * Purpose: The interactive @clack/prompts flows — the top-level action menu and
- *   the build/deploy target selection. Keeps all the prompt UX in one place so
- *   commands stay pure (they receive resolved choices, not prompts).
- * Consumers: index.ts (interactive mode), commands/status.ts (FRONTEND_KEYS),
+ * Purpose: The interactive @clack/prompts flows still used by index.ts's
+ *   command-mode dispatch (a plain `uct deploy`/`uct build` with no --ci/--ref/
+ *   --targets still prompts) — build/deploy target selection, the deploy
+ *   confirm gate, and the source-ref picker. The top-level action menu prompt
+ *   is gone (interactive mode now goes through ui/shell/Shell.tsx); this file
+ *   also keeps the pure option-builders/types the shell screens reuse.
+ * Consumers: index.ts (command-mode prompts), commands/status.ts (FRONTEND_KEYS),
  *   ui/shell/MenuScreen.tsx, ui/shell/SourceRefScreen.tsx,
  *   ui/shell/DeployPlanScreen.tsx, ui/shell/BuildTargetsScreen.tsx,
  *   ui/shell/Shell.tsx.
@@ -34,18 +37,6 @@ export interface PromptOption<Value extends string> {
   label: string;
   hint?: string;
 }
-
-const ACTION_OPTIONS: PromptOption<Action>[] = [
-  { value: 'deploy', label: 'Deploy', hint: 'build-gated rollout to ECS' },
-  { value: 'migrate', label: 'Migrate', hint: 'run Flyway gate only' },
-  { value: 'build', label: 'Build', hint: 'build + push images to ECR' },
-  { value: 'status', label: 'Status', hint: 'service / tasks / health' },
-  { value: 'logs', label: 'Logs', hint: 'recent CloudWatch backend logs' },
-  { value: 'doctor', label: 'Doctor', hint: 'preflight checks' },
-  { value: 'rollback', label: 'Rollback', hint: 'revert to previous revision' },
-  { value: 'prune', label: 'Prune', hint: 'deregister old task-def revisions' },
-  { value: 'quit', label: 'Quit' },
-];
 
 export const BUILD_TARGET_OPTIONS: PromptOption<BuildTargetKey>[] = [
   { value: 'backend', label: 'Backend', hint: 'ECS app image' },
@@ -85,16 +76,6 @@ function unwrap<T>(value: T | symbol): T {
     process.exit(0);
   }
   return value;
-}
-
-/** Top-level action menu. */
-export async function pickAction(): Promise<Action> {
-  return unwrap(
-    await p.select<PromptOption<Action>[], Action>({
-      message: 'What do you want to do?',
-      options: ACTION_OPTIONS,
-    }),
-  );
 }
 
 /** Which backend images or local frontend artifacts to build. */

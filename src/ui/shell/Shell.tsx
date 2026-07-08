@@ -15,7 +15,7 @@
  *   in index.ts's runAction: build → (migration safety gate) → deployBackend/
  *   migrateOnly via runDeployView → frontends, using the exact same exported
  *   functions in the exact same order.
- * Consumers: none yet — wired into interactive mode next.
+ * Consumers: index.ts.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React, { useReducer } from 'react';
@@ -353,7 +353,9 @@ function SelectionApp({
 /** The gated deploy/migrate sequence, mirroring index.ts's runAction verbatim
  * (build → migration-safety gate → deployBackend/migrateOnly via
  * runDeployView → frontends → audit). Reuses the SAME exported functions in
- * the SAME order; no deploy logic is reimplemented here. */
+ * the SAME order; no deploy logic is reimplemented here.
+ * NOTE: command mode uses index.ts's runDeploy closure (~runAction's 'deploy'/'migrate'
+ * case), which this mirrors. Keep both in sync (command mode = index.ts, interactive = here). */
 async function runDeployOrMigrate(
   clients: AwsClients,
   env: EnvConfig,

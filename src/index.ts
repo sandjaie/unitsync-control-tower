@@ -16,7 +16,8 @@ import { resolveEnv, type FrontendAppKey, type EnvConfig } from './config/enviro
 import { makeClients, assertAccount, SsoExpiredError, type AwsClients } from './aws/clients.js';
 import { spawn } from 'node:child_process';
 import { banner } from './ui/theme.js';
-import { pickAction, pickBuildTargets, pickDeployPlan, confirmDeploy, pickSourceRef } from './ui/wizard.js';
+import { runShell } from './ui/shell/Shell.js';
+import { pickBuildTargets, pickDeployPlan, confirmDeploy, pickSourceRef } from './ui/wizard.js';
 import { runDashboard } from './ui/dashboard/Dashboard.js';
 import {
   buildTargetsForSelection,
@@ -123,19 +124,7 @@ async function main(): Promise<void> {
 
   // Interactive mode.
   process.stdout.write(banner(env.label, env.region));
-  p.intro('UnitSync Control Tower');
-  for (;;) {
-    const choice = await pickAction();
-    if (choice === 'quit') break;
-    // One failed action (transient AWS read, cancelled prompt path, etc.) must
-    // not kill the whole cockpit — report it and return to the menu.
-    try {
-      await runAction(choice, clients, env, repo, { commandMode: false, opts });
-    } catch (err) {
-      p.log.error(err instanceof Error ? err.message : String(err));
-    }
-  }
-  p.outro('Tower out.');
+  await runShell(clients, env, { ...(repo !== undefined ? { repo } : {}), opts });
 }
 
 /** Dispatch one action (shared by interactive + command mode). Exported for
@@ -274,6 +263,7 @@ export async function runAction(
         ...(plan.runMigrate ? (['flyway'] as const) : []),
       ];
 
+      // NOTE: interactive mode uses Shell.tsx's runDeployOrMigrate, which mirrors this exact sequence. Keep both in sync (command mode = here, interactive = Shell).
       const runDeploy = async (reporter: DeployReporter): Promise<DeployResult> => {
         const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, reporter);
         const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
