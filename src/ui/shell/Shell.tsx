@@ -42,19 +42,22 @@ import { ENVIRONMENTS, type EnvConfig, type EnvKey, type FrontendAppKey } from '
 import type { ParsedArgs } from '../../cli/args.js';
 import type { BuildTargetKey } from '../../commands/build.js';
 import { buildTargetsForSelection, frontendDeployBlockedReason } from '../../commands/build.js';
+import { DEFAULT_PRUNE_KEEP } from '../../commands/deploy.js';
 import {
-  deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP, type DeployResult,
-} from '../../commands/deploy.js';
-import { deployFrontends, type FrontendDeployResult } from '../../commands/deploy-frontend.js';
-import { clackReporter, type DeployReporter } from '../deploy-view/reporter.js';
+  makeRunDeploy,
+  renderDeployResult,
+  deployFrontendsIfSafe,
+  type DeployPlan,
+} from '../../commands/deploy-orchestration.js';
+import { clackReporter } from '../deploy-view/reporter.js';
 import { runDeployView } from '../deploy-view/run.js';
 import { repoRoot } from '../../build/docker.js';
 import {
   resolveSourceRef, materializeSourceRef, listRefs, latestReleaseTag,
-  ensureManagedClone, managedClonePath, sourceRefLabel,
+  ensureManagedClone, managedClonePath,
   type SourceRef, type SourceRefRequest, type RefCatalog,
 } from '../../build/source-ref.js';
-import { configureAudit, recordAudit, buildDeployAuditRecord, buildFrontendDeployAuditRecord } from '../../audit.js';
+import { configureAudit } from '../../audit.js';
 import { showLogs } from '../../commands/logs.js';
 import { runDoctor } from '../../commands/doctor.js';
 import { rollbackBackendInteractive } from '../../commands/rollback.js';
@@ -375,17 +378,17 @@ function SelectionApp({
   );
 }
 
-/** The gated deploy/migrate sequence, mirroring index.ts's runAction verbatim
- * (build → migration-safety gate → deployBackend/migrateOnly via
- * runDeployView → frontends → audit). Reuses the SAME exported functions in
- * the SAME order; no deploy logic is reimplemented here.
- * NOTE: command mode uses index.ts's runDeploy closure (~runAction's 'deploy'/'migrate'
- * case), which this mirrors. Keep both in sync (command mode = index.ts, interactive = here). */
+/** The gated deploy/migrate sequence for interactive mode. The migration-safety
+ * gate + the reporter/Ink-view selection live here (interactive always uses the
+ * live Ink deploy view); the build→deploy→audit closure, the frontend-safety
+ * gate, and the result renderers come from the shared
+ * commands/deploy-orchestration module that command mode (index.ts) also uses —
+ * so the gated sequence has one source of truth and can't drift. */
 async function runDeployOrMigrate(
   clients: AwsClients,
   env: EnvConfig,
   sourceRef: SourceRef,
-  plan: { deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] },
+  plan: DeployPlan,
   opts: ParsedArgs,
 ): Promise<void> {
   const pruneKeep = opts.keep ?? DEFAULT_PRUNE_KEEP;
@@ -404,53 +407,7 @@ async function runDeployOrMigrate(
       }
     }
 
-    const auditAction = plan.deployBackend ? ('deploy' as const) : ('migrate' as const);
-    const requiredTargets: BuildTargetKey[] = [
-      ...(plan.deployBackend ? (['backend'] as const) : []),
-      ...(plan.runMigrate ? (['flyway'] as const) : []),
-    ];
-
-    const runDeploy = async (reporter: DeployReporter): Promise<DeployResult> => {
-      const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, reporter);
-      const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
-      const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
-      if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');
-      if (plan.runMigrate && !migrateRef) throw new Error('build did not produce a flyway image');
-      const auditImages = [backendRef, migrateRef].filter((ref): ref is string => Boolean(ref));
-      try {
-        const result = plan.deployBackend
-          ? await deployBackend(clients, env, {
-              runMigrate: plan.runMigrate,
-              backendImage: backendRef ?? '',
-              migrateImage: migrateRef ?? '',
-              pruneKeep,
-            }, { reporter })
-          : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep, { reporter });
-        recordAudit(
-          buildDeployAuditRecord({
-            envKey: env.key,
-            action: auditAction,
-            result,
-            images: auditImages,
-            ...(built.gitSha ? { gitSha: built.gitSha } : {}),
-            ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
-          }),
-        );
-        return result;
-      } catch (e) {
-        recordAudit({
-          env: env.key,
-          action: auditAction,
-          ok: false,
-          images: auditImages,
-          ...(built.gitSha ? { gitSha: built.gitSha } : {}),
-          ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
-          detail: `threw: ${(e as Error).message}`,
-        });
-        throw e;
-      }
-    };
-
+    const runDeploy = makeRunDeploy(clients, env, plan, sourceRef, pruneKeep);
     const outcome = await runDeployView(env.label, runDeploy);
     if (outcome.detached) {
       p.log.info('Detached — the deploy continues on ECS. Use "logs"/"status" to watch it.');
@@ -458,52 +415,11 @@ async function runDeployOrMigrate(
       backendOk = false;
     } else {
       backendOk = outcome.result.ok;
-      if (outcome.result.ok) {
-        if (plan.deployBackend) p.log.success(`Deployed ${outcome.result.deployedTaskDef ?? ''} — smoke green.`);
-        else p.log.success('Migration completed; no backend rollout attempted.');
-      } else {
-        p.log.error(
-          `Deploy failed at '${outcome.result.failedStage}'.${outcome.result.rolledBackTo ? ` Rolled back to ${outcome.result.rolledBackTo}.` : ''}`,
-        );
-        process.exitCode = 1;
-      }
+      renderDeployResult(outcome.result, plan.deployBackend);
     }
   }
 
-  const frontendsSafeToRun = (!plan.deployBackend && !plan.runMigrate) || backendOk;
-  if (plan.frontends.length > 0 && frontendsSafeToRun) {
-    const feResults = await deployFrontends(
-      clients,
-      env,
-      { apps: plan.frontends, sourceRef },
-      { reporter: clackReporter() },
-    );
-    renderFrontendResults(feResults);
-    recordAudit(
-      buildFrontendDeployAuditRecord({
-        envKey: env.key,
-        results: feResults,
-        sourceRefLabel: sourceRefLabel(sourceRef),
-      }),
-    );
-  } else if (plan.frontends.length > 0) {
-    p.log.warn(
-      'Skipping frontend deploy — backend deploy did not complete successfully (or was detached). Re-run frontends after the backend succeeds.',
-    );
-    if (process.exitCode === undefined) process.exitCode = 1;
-  }
-}
-
-function renderFrontendResults(results: FrontendDeployResult[]): void {
-  for (const r of results) {
-    if (r.ok) {
-      p.log.success(
-        `${r.key} → ${r.bucket}  ✓ synced (${r.uploaded ?? 0} up · ${r.deleted ?? 0} stale) · invalidated /index.html`,
-      );
-    } else {
-      p.log.error(`${r.key} failed at ${r.failedStage}: ${r.reason}`);
-    }
-  }
+  await deployFrontendsIfSafe(clients, env, plan, sourceRef, backendOk, clackReporter());
 }
 
 /** The build leaf — mirrors index.ts's runAction 'build' case verbatim. */

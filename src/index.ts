@@ -22,11 +22,9 @@ import { runDashboard } from './ui/dashboard/Dashboard.js';
 import {
   buildTargetsForSelection,
   frontendDeployBlockedReason,
-  type BuildTargetKey,
 } from './commands/build.js';
-import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP, type DeployResult } from './commands/deploy.js';
-import { deployFrontends, type FrontendDeployResult } from './commands/deploy-frontend.js';
-import { clackReporter, type DeployReporter } from './ui/deploy-view/reporter.js';
+import { DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
+import { clackReporter } from './ui/deploy-view/reporter.js';
 import { runDeployView } from './ui/deploy-view/run.js';
 import { repoRoot } from './build/docker.js';
 import {
@@ -36,11 +34,15 @@ import {
   latestReleaseTag,
   ensureManagedClone,
   managedClonePath,
-  sourceRefLabel,
   type SourceRef,
   type SourceRefRequest,
 } from './build/source-ref.js';
-import { configureAudit, recordAudit, buildDeployAuditRecord, buildFrontendDeployAuditRecord } from './audit.js';
+import { configureAudit } from './audit.js';
+import {
+  makeRunDeploy,
+  renderDeployResult,
+  deployFrontendsIfSafe,
+} from './commands/deploy-orchestration.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun, buildDryRun } from './commands/dry-run.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
@@ -264,56 +266,10 @@ export async function runAction(
       // through clackReporter — byte-for-byte today's spinner/note output; an
       // interactive TTY mounts the live Ink deploy panel instead. Both paths
       // run the SAME runDeploy closure so the audit trail is identical.
+      // The deploy sequence itself lives in commands/deploy-orchestration.ts,
+      // shared with the interactive shell (ui/shell/Shell.tsx) so it can't drift.
       const interactiveTty = !ctx.commandMode && !ctx.opts.ci && Boolean(process.stdout.isTTY);
-      const auditAction = plan.deployBackend ? ('deploy' as const) : ('migrate' as const);
-      const requiredTargets: BuildTargetKey[] = [
-        ...(plan.deployBackend ? (['backend'] as const) : []),
-        ...(plan.runMigrate ? (['flyway'] as const) : []),
-      ];
-
-      // NOTE: interactive mode uses Shell.tsx's runDeployOrMigrate, which mirrors this exact sequence. Keep both in sync (command mode = here, interactive = Shell).
-      const runDeploy = async (reporter: DeployReporter): Promise<DeployResult> => {
-        const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, reporter);
-        const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
-        const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
-        if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');
-        if (plan.runMigrate && !migrateRef) throw new Error('build did not produce a flyway image');
-        const auditImages = [backendRef, migrateRef].filter((ref): ref is string => Boolean(ref));
-        try {
-          const result = plan.deployBackend
-            ? await deployBackend(clients, env, {
-                runMigrate: plan.runMigrate,
-                backendImage: backendRef ?? '',
-                migrateImage: migrateRef ?? '',
-                pruneKeep,
-              }, { reporter })
-            : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep, { reporter });
-          recordAudit(
-            buildDeployAuditRecord({
-              envKey: env.key,
-              action: auditAction,
-              result,
-              images: auditImages,
-              ...(built.gitSha ? { gitSha: built.gitSha } : {}),
-              ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
-            }),
-          );
-          return result;
-        } catch (e) {
-          // Thrown paths (in-flight refusal, register failure after a migration
-          // was applied, …) are exactly what forensics needs recorded (UCT-5).
-          recordAudit({
-            env: env.key,
-            action: auditAction,
-            ok: false,
-            images: auditImages,
-            ...(built.gitSha ? { gitSha: built.gitSha } : {}),
-            ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
-            detail: `threw: ${(e as Error).message}`,
-          });
-          throw e;
-        }
-      };
+      const runDeploy = makeRunDeploy(clients, env, plan, sourceRef, pruneKeep);
 
       if (interactiveTty) {
         const outcome = await runDeployView(env.label, runDeploy);
@@ -330,8 +286,7 @@ export async function runAction(
           renderDeployResult(outcome.result, plan.deployBackend);
         }
       } else {
-        const reporter = clackReporter();
-        const result = await runDeploy(reporter);
+        const result = await runDeploy(clackReporter());
         backendOk = result.ok;
         renderDeployResult(result, plan.deployBackend);
       }
@@ -340,33 +295,7 @@ export async function runAction(
       // Frontends share the one resolved sourceRef. The Ink deploy view (if any)
       // is scoped to runDeploy above and has unmounted by now, so frontends
       // always report through the plain clack reporter — never the Ink panel.
-      // Gate: a frontends-only run is always safe; when a backend/migrate was
-      // also ticked, only publish the UI after that rollout actually completed
-      // (not failed, not detached) so we never ship UI against a backend/schema
-      // that wasn't rolled out or is still in flight on ECS.
-      const frontendsSafeToRun = (!plan.deployBackend && !plan.runMigrate) || backendOk;
-      if (plan.frontends.length > 0 && frontendsSafeToRun) {
-        const feResults = await deployFrontends(
-          clients,
-          env,
-          { apps: plan.frontends, sourceRef },
-          { reporter: clackReporter() },
-        );
-        renderFrontendResults(feResults);
-        // UCT-5: the S3/CloudFront mutations must be audited too.
-        recordAudit(
-          buildFrontendDeployAuditRecord({
-            envKey: env.key,
-            results: feResults,
-            sourceRefLabel: sourceRefLabel(sourceRef),
-          }),
-        );
-      } else if (plan.frontends.length > 0) {
-        p.log.warn(
-          'Skipping frontend deploy — backend deploy did not complete successfully (or was detached). Re-run frontends after the backend succeeds.',
-        );
-        if (process.exitCode === undefined) process.exitCode = 1;
-      }
+      await deployFrontendsIfSafe(clients, env, plan, sourceRef, backendOk, clackReporter());
       break;
     }
     default:
@@ -418,35 +347,6 @@ async function resolveDeployPlan(ctx: {
   if (ctx.opts.backendOnly || ctx.opts.skipMigrate) return { deployBackend: true, runMigrate: false, frontends: [] };
   if (ctx.commandMode) return { deployBackend: true, runMigrate: true, frontends: [] };
   return pickDeployPlan();
-}
-
-/** Print each frontend deploy outcome: bucket + up/stale counts on success,
- *  failing stage + reason on failure. */
-function renderFrontendResults(results: FrontendDeployResult[]): void {
-  for (const r of results) {
-    if (r.ok) {
-      p.log.success(
-        `${r.key} → ${r.bucket}  ✓ synced (${r.uploaded ?? 0} up · ${r.deleted ?? 0} stale) · invalidated /index.html`,
-      );
-    } else {
-      p.log.error(`${r.key} failed at ${r.failedStage}: ${r.reason}`);
-    }
-  }
-}
-
-function renderDeployResult(
-  result: Awaited<ReturnType<typeof deployBackend>>,
-  deployedBackend: boolean,
-): void {
-  if (result.ok) {
-    if (deployedBackend) p.log.success(`Deployed ${result.deployedTaskDef ?? ''} — smoke green.`);
-    else p.log.success('Migration completed; no backend rollout attempted.');
-    return;
-  }
-  p.log.error(
-    `Deploy failed at '${result.failedStage}'.${result.rolledBackTo ? ` Rolled back to ${result.rolledBackTo}.` : ''}`,
-  );
-  process.exitCode = 1;
 }
 
 function requiresAccount(action: string | undefined, opts: ParsedArgs): boolean {
