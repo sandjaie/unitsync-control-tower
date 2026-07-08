@@ -5,7 +5,7 @@
  *   circuit-breaker + smoke-failure reverts in the deploy path). Also offers
  *   an interactive single-select picker over ANY ACTIVE revision (Phase 3),
  *   not just the immediately-previous one.
- * Consumers: index.ts (interactive menu + `rollback` command).
+ * Consumers: index.ts (interactive menu + `rollback` command), ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — manual rollback.
  */
 

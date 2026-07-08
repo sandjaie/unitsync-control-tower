@@ -9,7 +9,7 @@
  * Consumers: ui/wizard.ts (pickSourceRef), commands/build.ts,
  *   commands/dry-run.ts, commands/migration-safety.ts,
  *   commands/deploy-frontend.ts, build/deployment-env.ts, index.ts,
- *   ui/shell/SourceRefScreen.tsx.
+ *   ui/shell/SourceRefScreen.tsx, ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — source-ref selection.
  */
 

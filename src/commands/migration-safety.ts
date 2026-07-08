@@ -5,7 +5,8 @@
  *   statements that would break app rollback after the DB has moved forward.
  *   Candidates include WORKING-TREE changes, not just commits — the Docker
  *   build bakes the working tree, so the scan must cover exactly what ships.
- * Consumers: index.ts deploy/migrate path, commands/dry-run.ts (preview scan).
+ * Consumers: index.ts deploy/migrate path, commands/dry-run.ts (preview scan),
+ *   ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — migration safety preflight.
  */
 

@@ -3,7 +3,7 @@
  * Purpose: Source-ref picker as an Ink screen (replaces wizard.pickSourceRef's
  *   select step). Single-select list built from buildSourceRefOptions; the
  *   chosen row maps back through its byValue map to a typed SourceRefPickValue.
- * Consumers: none yet — the shell root (added later).
+ * Consumers: ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React, { useMemo, useReducer } from 'react';

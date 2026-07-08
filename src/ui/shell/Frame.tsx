@@ -3,7 +3,7 @@
  * Purpose: The persistent chrome every shell screen renders inside — header
  *   (env · region · breadcrumb) and footer (HelpBar). This is what makes "one
  *   nav scheme, everywhere" visible: identical header/footer on every screen.
- * Consumers: none yet — the shell root (added later).
+ * Consumers: ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React from 'react';

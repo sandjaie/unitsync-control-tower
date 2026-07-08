@@ -2,7 +2,7 @@
  * File: src/commands/prune.ts
  * Purpose: Operator command to deregister stale ECS task-definition revisions
  *   for the backend and Flyway families while keeping a safe recent window.
- * Consumers: index.ts (interactive menu + `prune` command).
+ * Consumers: index.ts (interactive menu + `prune` command), ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — task-definition hygiene; Phase 3
  *   interactive multi-select deselect-to-rescue picker.
  */

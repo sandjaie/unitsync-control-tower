@@ -2,7 +2,7 @@
  * File: src/ui/shell/ConfirmQuitScreen.tsx
  * Purpose: Root-quit confirmation. Quitting from the Menu is not immediate —
  *   Esc/Quit-row pushes this; only an affirmative here ends the session.
- * Consumers: none yet — the shell root (added later).
+ * Consumers: ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React from 'react';

@@ -4,8 +4,7 @@
  *   navigation contract: push to go forward, pop (Esc/←) to go back, never
  *   below the root menu. Kept pure so the whole nav model is node:test-covered
  *   without rendering Ink.
- * Consumers: none yet — first task of the unified nav shell; later shell
- *   components will import this.
+ * Consumers: ui/shell/Shell.tsx, tests.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 

@@ -3,7 +3,7 @@
  * Purpose: Environment picker as an Ink screen. Single-select list over the
  *   passed envs array; disabled envs (e.g. production, not yet provisioned)
  *   render locked and are skipped by the cursor's default selection.
- * Consumers: none yet — the shell root (added later).
+ * Consumers: ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React, { useReducer } from 'react';

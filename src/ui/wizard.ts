@@ -5,7 +5,8 @@
  *   commands stay pure (they receive resolved choices, not prompts).
  * Consumers: index.ts (interactive mode), commands/status.ts (FRONTEND_KEYS),
  *   ui/shell/MenuScreen.tsx, ui/shell/SourceRefScreen.tsx,
- *   ui/shell/DeployPlanScreen.tsx, ui/shell/BuildTargetsScreen.tsx.
+ *   ui/shell/DeployPlanScreen.tsx, ui/shell/BuildTargetsScreen.tsx,
+ *   ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — interactive wizard.
  */
 

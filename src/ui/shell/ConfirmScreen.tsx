@@ -3,7 +3,7 @@
  * Purpose: Deploy confirm gate (replaces wizard.confirmDeploy). Esc pops back to
  *   change env/apps without restarting — the in-flow edit the linear prompts
  *   couldn't do.
- * Consumers: none yet — the shell root (added later).
+ * Consumers: ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React from 'react';

@@ -5,8 +5,8 @@
  *   docs) build locally here — frontend DEPLOY (S3 sync + CloudFront invalidation)
  *   lives in commands/deploy-frontend.ts.
  * Consumers: index.ts, cli/args.ts and ui/wizard.ts (target types),
- *   commands/dry-run.ts (gitSha), ui/shell/BuildTargetsScreen.tsx (target types)
- *   — the build wizard + the deploy path.
+ *   commands/dry-run.ts (gitSha), ui/shell/BuildTargetsScreen.tsx (target types),
+ *   ui/shell/Shell.tsx — the build wizard + the deploy path.
  * Feature: UnitSync deploy control tower — build orchestration.
  */
 

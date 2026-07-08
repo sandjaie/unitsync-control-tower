@@ -11,8 +11,8 @@
  *   prune (never the live revision). Canonical failure-mode table:
  *   docs/deploy-sequence.md.
  * Consumers: index.ts, audit.ts (result types), ui/deploy-view/run.ts
- *   (DeployResult) — the deploy wizard + the live Ink view + the (future) CI
- *   wrapper.
+ *   (DeployResult), ui/shell/Shell.tsx — the deploy wizard + the live Ink
+ *   view + the (future) CI wrapper.
  * Feature: UnitSync deploy control tower — deploy orchestration.
  */
 

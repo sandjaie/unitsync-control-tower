@@ -3,7 +3,7 @@
  * Purpose: Root action menu as an Ink screen (replaces wizard.pickAction).
  *   Single-select list over ACTION_OPTIONS; the only screen where Esc = quit
  *   is enforced by the Shell, not here.
- * Consumers: none yet — the shell root (added later).
+ * Consumers: ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React, { useReducer } from 'react';

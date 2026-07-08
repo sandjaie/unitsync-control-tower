@@ -8,7 +8,7 @@
  *   the JSX is a thin dim one-liner). Ctrl+C is deliberately never shown —
  *   it is an OS interrupt, not a uct navigation control.
  * Consumers: ui/dashboard/Dashboard.tsx, ui/deploy-view/DeployView.tsx,
- *   ui/list-picker/ListPicker.tsx, ui/shell/Frame.tsx, tests.
+ *   ui/list-picker/ListPicker.tsx, ui/shell/Frame.tsx, tests, ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — shared TUI help bar.
  */
 

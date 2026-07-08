@@ -8,7 +8,8 @@
  *   backend/src/version.ts on /internal/version). Captures the pushed immutable
  *   digest from buildx metadata for deploy.
  * Consumers: commands/build.ts, commands/migration-safety.ts,
- *   commands/dry-run.ts, commands/status.ts, index.ts, aws/ecs.ts.
+ *   commands/dry-run.ts, commands/status.ts, index.ts, aws/ecs.ts,
+ *   ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 

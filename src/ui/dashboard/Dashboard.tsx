@@ -7,7 +7,7 @@
  *   converging. Esc resolves runDashboard (back to the menu); Ctrl+C is the
  *   OS interrupt. A failed poll keeps the last snapshot and retries — never
  *   crashes. Render-only by design: no test imports this file (UCT-12).
- * Consumers: index.ts (interactive Status).
+ * Consumers: index.ts (interactive Status), ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — live status dashboard (TUI Phase 1).
  */
 

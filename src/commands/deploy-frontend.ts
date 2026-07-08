@@ -6,7 +6,8 @@
  *   S3 sync (immutable assets, no-cache index.html, stale delete) → CloudFront
  *   /index.html invalidation. Structured result per app; throws only on
  *   unexpected AWS errors. Reported through the shared DeployReporter.
- * Consumers: index.ts (interactive deploy), audit.ts (FrontendDeployResult type), tests.
+ * Consumers: index.ts (interactive deploy), audit.ts (FrontendDeployResult type), tests,
+ *   ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — frontend deploy orchestration.
  */
 import type { AwsClients } from '../aws/clients.js';
