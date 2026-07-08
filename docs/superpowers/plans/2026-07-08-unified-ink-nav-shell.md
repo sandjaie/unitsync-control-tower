@@ -1302,9 +1302,9 @@ await runShell(clients, env, { repo, opts });
 
 Remove now-unused imports (`p` from `@clack/prompts` if nothing else uses it in `index.ts`, `pickAction`, `pickBuildTargets`, `pickDeployPlan`, `confirmDeploy`, `pickSourceRef`). Leave `runAction` and command-mode dispatch exactly as-is (the shell's leaf dispatch calls into the same command functions, and `runAction` still serves command mode + tests).
 
-- [ ] **Step 3: Delete the clack prompt functions from wizard.ts**
+- [ ] **Step 3: Delete ONLY the dead clack prompt from wizard.ts**
 
-Remove `unwrap`, `pickAction`, `pickBuildTargets`, `pickDeployPlan`, `confirmDeploy`, `pickSourceRef` and the `import * as p from '@clack/prompts'` if unused. **Keep**: `toDeployPlan`, `buildSourceRefOptions`, `FRONTEND_KEYS`, `Action`, `PromptOption`, `SourceRefPickValue`, `ACTION_OPTIONS`, `BUILD_TARGET_OPTIONS`, `DEPLOY_TARGET_OPTIONS` (the shell screens import these).
+**CORRECTION (verified during implementation):** Only `pickAction` is dead after the shell wires in — it was the interactive menu, now replaced by `MenuScreen`. The other four prompts (`pickBuildTargets`, `pickDeployPlan`, `confirmDeploy`, `pickSourceRef`) and `unwrap` are STILL CALLED by `runAction` (`index.ts:185, 231, 392, 412`) as the command-mode interactive fallbacks — `uct deploy`/`uct build` typed bare at a terminal (no `--ci`/`--ref`/`--targets`/`--yes`) still routes through `runAction` and needs them. Deleting them would break real CLI usage. Step 2's "runAction stays exactly as-is" mandates keeping them. So: remove `pickAction` (+ its private `ACTION_OPTIONS` if now unused); KEEP everything else, including the `@clack/prompts` import (still used by the four prompts + `p.log`/`p.cancel` in index.ts). Also keep `toDeployPlan`, `buildSourceRefOptions`, `FRONTEND_KEYS`, `Action`, `PromptOption`, `SourceRefPickValue`, `BUILD_TARGET_OPTIONS`, `DEPLOY_TARGET_OPTIONS`, `DeployTarget` (shell screens import these).
 
 - [ ] **Step 4: Run the full verify gate**
 
