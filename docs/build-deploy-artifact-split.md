@@ -1,8 +1,20 @@
 # Build/Deploy Artifact Split — design evaluation & plan
 
-Status: proposal evaluation (design only, no code). Author: planner. Date: 2026-07-08.
+Status: **design locked** (implementation pending). Author: planner. Date: 2026-07-08.
 
 Companion to [`deploy-sequence.md`](./deploy-sequence.md) (the backend mutation path — nothing here regresses it) and [`environments.ts`](../src/config/environments.ts) (the resource registry this touches).
+
+## Decision log (locked 2026-07-08)
+
+Confirmed with the operator; these override any earlier framing below.
+
+1. **Per-env artifacts (§4 option a).** `VITE_*` is baked at build time, so one tar cannot serve two envs. Runtime `/config.json` (option b) stays the future north star but is not blocked on here.
+2. **Build asks version *and* env, one env per run.** Not "build all envs at once". Build reuses the existing source-ref picker for the version, then adds one env picker (mirrors how `deploy` already asks for env), bakes that env's `VITE_*`, and produces exactly one `…-<env>.tar.gz`. Rationale: reuses the existing interaction, is honest about producing one artifact per (app, version, env), and never builds a prod artifact you won't deploy.
+3. **`docs` excluded** from the artifact system for now. It is not provisioned in staging and outputs `docs-site/build/` (not `dist/`); excluding it also avoids a per-env-vs-single / `dist`-vs-`build` branch. Add it when it actually needs artifact rollback.
+4. **Full lifecycle is in scope** — build → deploy-from-artifact → rollback → promote. This is designed as one coherent system, then shipped in independently-verifiable steps (§8); scope is not trimmed to fewer features.
+5. **Bucket + shared account live in a shared module constant** (`SHARED_ACCOUNT`, `ARTIFACTS_BUCKET`), not per-`EnvConfig` — the bucket is account-level, one per account, exactly like `registryAccountId`. Today `494506752611` is only inline literals; this introduces the first named shared-account constant.
+
+**Verified code facts (2026-07-08), correcting a few path references below:** `buildFrontendApp` is in `src/build/frontends.ts` (not `build.ts`); `deployFrontends` is in `src/commands/deploy-frontend.ts`; `syncDir` in `src/aws/s3.ts` reads each file into a Buffer (no streaming/multipart today); `tagPrefix` is a **private** fn in `src/build/docker.ts` (must be exported or lifted); prompts use `@clack/prompts`; the deploy picker reuses the `PickerRow`/`runListPicker` machinery in `src/ui/list-picker/`; tests are `node:test` under `tests/*.test.ts`, `npm run verify` = lint + test + typecheck + test:typecheck + build + verify:install. The S3 index stamp is a single `uct-version` metadata key (carrying `version+slug.sha`), not three separate keys.
 
 ---
 
@@ -39,9 +51,55 @@ The one thing the proposal gets slightly wrong for uct: it frames this as replac
 
 ### Proposed (uct-specific shape)
 
-- **`build` (git → shared account):** pick source ref (unchanged picker); pick apps. Backend/Flyway: unchanged (already pushes to shared ECR). Frontends: build the `dist/`, **tar+gzip it, upload to a shared Artifacts S3 bucket** keyed by app + ref + env (§3, §4). Result: an immutable frontend artifact alongside the immutable backend image.
-- **`deploy` (shared → env):** pick env; pick apps; **pick artifact version from a listing of shared ECR tags / S3 keys, not git**. Backend: deploy the chosen ECR image (existing sequence). Frontends: download the chosen zip from shared S3, unzip, `syncDir` to the env bucket, invalidate. DB migrate: run the chosen Flyway image (existing gate).
+- **`build` (git → shared account):** pick source ref (unchanged picker); **pick one target env** (new picker, mirrors `deploy`'s env selection); pick apps. Backend/Flyway: unchanged (already pushes to shared ECR). Frontends: build the `dist/` **with the chosen env's `VITE_*` baked in**, **tar+gzip it, upload to a shared Artifacts S3 bucket** keyed by app + ref + env (§3, §4). Result: one immutable frontend artifact per (app, ref, env), alongside the immutable backend image.
+- **`deploy` (shared → env):** pick env; pick apps; **pick artifact version from a listing of shared ECR tags / S3 keys, not git**. Backend: deploy the chosen ECR image (existing sequence). Frontends: download the chosen tar from shared S3, unpack, `syncDir` to the env bucket, invalidate. DB migrate: run the chosen Flyway image (existing gate).
 - **Identity (Phase E):** deploy assumes the env account's app-deploy role. **Out of scope until prod exists.**
+
+### 2a. Deploy from artifact — the consumer (frontends)
+
+The value of the split is that **deploy becomes build-free**. Today `deployFrontends` (`src/commands/deploy-frontend.ts:88-105`) does `materializeSourceRef` → `buildFrontendApp` to produce `outDir`, then feeds it to `syncDir`. The artifact path replaces **only the "produce `outDir`" step**; everything downstream (`syncDir`'s immutable-`assets/` + no-cache-`index.html` + stale-delete logic, CloudFront invalidation, audit) is byte-for-byte unchanged.
+
+**Flow:**
+```
+1. pick env       →  staging                          (existing env selection)
+2. pick app(s)    →  cac / platform                   (existing multiselect)
+3. pick artifact  →  NEW list-picker for (app, env), newest-first:
+       › platform · develop (abc123f) · built 2h ago
+         platform · v1.4.0 (9f2b1c)  · built 1d ago
+         platform · fix-onboarding (3e1a7d) · built 3d ago
+4. per app: gate → preflight (assertAccount / headBucket / assertDistribution — UNCHANGED)
+          → GetObject the tar → tar -xzf to temp dir → syncDir → invalidate   (NO build)
+```
+
+**Net-new pieces** (verified: none exist today — no `GetObject`, no `tar`, no artifact listing):
+
+| Piece | Location | Notes |
+|-------|----------|-------|
+| `listArtifacts(clients, app, env)` | new `src/aws/artifacts.ts` | `ListObjectsV2` under `frontend/<app>/`, filter `-<env>` suffix, read per-object metadata, sort newest-first by `uct-built-at`, cap to last N. Returns picker rows. |
+| download + unpack | same module | `GetObjectCommand` (net-new) → temp file → `tar -xzf` (spawn, `docker.ts::run` pattern) into a scratch dir → return dir as `outDir`. |
+| `deployFrontendFromArtifact(clients, env, {app, artifactKey})` | `deploy-frontend.ts` | download+unpack → **reuse existing sync/invalidate/audit stages verbatim**. Preflight (account guard, headBucket, assertDistribution) runs unchanged. |
+| artifact picker | reuse `PickerRow` + `runListPicker` (`src/ui/list-picker/`) | Same machinery `rollback` uses. `id`=key, `label`=`platform · develop (abc123f)`, `badges`=[`built 2h ago`, env], newest pre-selected. |
+
+**Empty-picker behavior (decision, locked — strict separation):** `deploy` **never builds.** If no artifact exists for the chosen (app, env), deploy does **not** fall through to a build — instead **the UI offers to navigate to the `build` command**. The operator goes to `build` (which asks version + env, produces + uploads the artifact), then returns to `deploy` and picks it from the now-populated list.
+
+```
+pick env → pick app → (no artifact found)
+  ⚠ No staging artifact for platform.
+  › Go to Build          ← UI navigates to the build command (version + env → upload)
+    Cancel
+  → build runs, artifact lands in S3
+  → back in Deploy: artifact now appears in the picker → deploy it
+```
+
+This is the strict-separation contract:
+- **`deploy` consumes only.** It imports zero build machinery; `buildFrontendApp` and `materializeSourceRef` are **removed from the deploy path entirely** (§8 Step 6 deletes them, not demotes them). No `--rebuild` escape hatch — deploy has no build code to fall back to.
+- **`build` produces only.** One job: version + env → artifact in S3.
+- **The UI is the only layer that knows both** and hands off between them. Build-then-deploy stops being one in-process flow (today's `index.ts` wiring) and becomes two commands the operator moves between via the menu.
+
+**Two guarantees this path must hold:**
+
+1. **Discoverability parity.** Today's picker shows git refs the operator recognizes; the artifact picker must be just as legible. This is why the key stem reuses `tagPrefix`+`sha7` and objects carry `uct-source-ref`/`uct-version`/`uct-built-at` metadata — the picker shows `platform · v1.4.0 (abc123f) · built 2h ago`, never a bare hash. Load-bearing, not cosmetic (see §7).
+2. **Behavior-identical cutover.** Verification: deploy to staging from an artifact, then diff the served `index.html` `uct-version` stamp + `assets/` listing against a rebuild-at-deploy of the same ref. They must match before the artifact path can become default.
 
 ---
 
@@ -52,12 +110,12 @@ The one thing the proposal gets slightly wrong for uct: it frames this as replac
 **Key scheme** (the discoverability contract — see §7):
 
 ```
-s3://<artifacts-bucket>/frontend/<app>/<ref-slug>-<sha7>[-<env>].tar.gz
+s3://<artifacts-bucket>/frontend/<app>/<ref-slug>-<sha7>-<env>.tar.gz
 ```
 
-- `<app>` ∈ `cac | platform | docs` (the `FrontendAppKey` union).
-- `<ref-slug>-<sha7>` mirrors `docker.ts::tagPrefix` + `gitSha.slice(0,7)` exactly, so a frontend artifact and its sibling backend image share a legible, greppable stem (`release-v1-4-0-abc123f`, `develop-abc123f`). **Reuse the existing `deployTag`/`tagPrefix` slug logic; do not invent a second slug scheme.**
-- `-<env>` suffix only if per-env artifacts are chosen (§4, the recommended option). `staging` / `production`.
+- `<app>` ∈ `cac | platform` (**`docs` excluded** — decision log #3; the `FrontendAppKey` union still includes `docs`, but the artifact producer skips it).
+- `<ref-slug>-<sha7>` mirrors `docker.ts::tagPrefix` + `gitSha.slice(0,7)` exactly, so a frontend artifact and its sibling backend image share a legible, greppable stem (`release-v1-4-0-abc123f`, `develop-abc123f`). **Reuse the existing `tagPrefix` slug logic; do not invent a second slug scheme.** `tagPrefix` is currently private in `docker.ts` — export it (or lift the slug helper to a shared module) rather than duplicate it.
+- `-<env>` suffix is **always present** (per-env artifacts, decision log #1/#2). `staging` / `production`.
 - `.tar.gz` over `.zip`: `tar`/`gzip` are POSIX-native on the operator's mac and in CI, stream without a temp file, and preserve the flat `dist/` tree cleanly. `ponytail:` no zip dependency — `tar -czf`/`tar -xzf` via `execFile`, same pattern as the existing `spawn('npm', …)` calls.
 
 **Lifecycle policy (infra-owned):** expire `frontend/**` noncurrent versions after 30 days; expire current objects after N (say 90) days **except** keep the artifacts referenced by the last M deploys. Simplest lazy version: a flat 90-day expiry on the whole prefix. `ponytail:` a blanket 90-day expiry is fine for a solo op; only add "keep last M" retention if 90 days ever proves too short for a rollback target. The audit log already records which artifact each deploy used, so "what's still deployed" is recoverable without S3 tags.
@@ -103,6 +161,19 @@ Quantified for a solo operator:
 
 Backend rollback is unchanged and already artifact-based (roll ECS to a prior ACTIVE task-def revision, which points at a prior immutable digest — `rollback.ts`). No regression, no change needed.
 
+### 5a. Rollback & promote — locked shape
+
+**Frontend rollback implementation (almost free — reuses §2a):**
+- **Picker source: all artifacts for (app, env)** (decision, locked). List every artifact in S3 for the app+env via `listArtifacts`, newest-first; any built artifact is a valid rollback target (not just previously-deployed ones — no audit-log join needed).
+- **LIVE detection:** read the live `index.html`'s `uct-version` stamp (already available via `headObject`, `s3.ts:94`) and match it to each artifact's `uct-version` metadata. The matching row renders `LIVE` and is `selectable:false` — exactly how `rollbackPickerRows` locks the live ECS revision today (`rollback.ts:60-73`). No new state store.
+- **Deploy:** rollback *is* `deployFrontendFromArtifact` (§2a) against the picked older artifact. Zero new deploy code — only a picker + a call.
+
+**Promote (staging → production) — designed now, built in Phase E:**
+- **Promise:** prod runs the exact same source commit verified on staging. Staging/prod tars are separate objects (config differs), but share the `<sha7>` stem, so "same code, prod config" is provable from the key:
+  `…-abc123f-staging.tar.gz` (verified) → promote deploys `…-abc123f-production.tar.gz`.
+- **Mechanism (strict separation holds):** given the live staging artifact, look for the `…-<sha7>-production` sibling. If it exists → deploy it (§2a, prod env). If it doesn't → **route to `build` pinned to that sha + env=production** (same UI hand-off as the empty-picker case), which bakes prod `VITE_*` and uploads the sibling; then deploy it. Promote never builds inside the deploy/promote command — it consumes the prod sibling, producing it via `build` when absent. Same commit, prod config, guaranteed.
+- **Blocked on Phase E:** prod deploy is the first `sts:AssumeRole` in the codebase (cross-account), which needs the infra repo to stand up the prod account + roles. The key scheme and metadata support promote from day one; the command itself ships in Phase E (§8 Step 7). Not scaffolded before prod is real.
+
 ---
 
 ## 6. What must NOT regress (the backend sequence)
@@ -129,7 +200,7 @@ The **only** backend-side change this proposal implies is optional: letting `dep
 - **Extra moving parts:** a bucket, tar/untar, artifact hygiene. Mitigated by: no new dependency (native `tar`), infra-owned lifecycle policy, and reusing the existing slug/identity code. Real but small.
 - **Discoverability regression risk:** today's picker shows **git refs the operator recognizes** (`develop (tip)`, `v1.4.0`, branch names — `wizard.ts::buildSourceRefOptions`). An S3/ECR version picker must stay just as legible. **This is why the key stem reuses `tagPrefix` + `sha7` and why objects carry `uct-source-ref`/`uct-version` metadata** — the picker shows `platform · v1.4.0 (abc123f) · built 2h ago · staging`, not a bare hash. Sort newest-first, cap to last N per app+env, mirror the `rollback.ts` picker. Getting this wrong turns a friendly tool into a hash-guessing exercise; the tag convention is load-bearing, not cosmetic.
 - **Wall-clock for a solo operator on the *forward* path:** for a normal first deploy, "build → zip → upload → (later) download → unzip → sync" is *slower* end-to-end than today's "build → sync" because it adds a round-trip through S3. The win is **not** on first deploy — it's on **every subsequent deploy of the same artifact** (promote staging→prod, redeploy, rollback), which become build-free. For a solo op who builds and deploys once in one sitting, the artifact path costs ~seconds extra on that first go and saves minutes on rollback/promote. Net positive, but be honest: if you *only ever* build-and-immediately-deploy-once and never roll back, the split is pure overhead. The rollback and promote cases are what justify it.
-- **Two build-at-deploy code paths during migration:** the old rebuild path and the new artifact path coexist until the flip (§8). Acceptable and explicitly time-boxed.
+- **Migration coexistence (bounded):** during Steps 2–4 the old rebuild-at-deploy path and the new artifact path both exist, but as *separate menu entries*, not a fallback chain — the strict-separation decision (§2a: deploy never builds) means they never blur into one path. Step 5 deletes the rebuild path outright (no `--rebuild` escape hatch), so the coexistence is explicitly time-boxed to the migration window.
 
 ---
 
@@ -137,36 +208,38 @@ The **only** backend-side change this proposal implies is optional: letting `dep
 
 Each step is independently shippable and independently revertible. "Blocked on Phase E" = needs the prod account and/or cross-account roles.
 
-**Step 1 — Artifact producer (build writes frontend zip to shared S3). Doable now.**
-- Add `frontend/<app>/<ref-slug>-<sha7>-<env>.tar.gz` upload after `buildFrontendApp` in the build path. New helper `src/build/frontend-artifact.ts` (`packArtifact(outDir) → tar.gz`, `uploadArtifact(clients, bucket, key, metadata)`); wire into `buildTargetsForSelection`.
-- Bucket + IAM (build-writes) provisioned in infra first (§9).
-- **Verify:** run `uct build` for a frontend app; confirm the object appears in S3 with correct key + metadata; confirm existing build/deploy still works unchanged (artifact upload is additive).
+Steps updated for the strict-separation decision (deploy never builds; §2a). Each step ships alone, is independently revertible, and ends with a **`npm run verify` gate** (lint + test + typecheck + test:typecheck + build + verify:install) plus a **staging behavior check**. Full lifecycle, not a trimmed slice.
 
-**Step 2 — Artifact-sourced frontend deploy path (alongside the rebuild path). Doable now (staging).**
-- New path `deployFrontendFromArtifact(clients, env, {app, artifactKey})`: `s3 cp` → `tar -xzf` to a temp dir → existing `syncDir` + `invalidateIndex`. Reuse `deploy-frontend.ts`'s sync/invalidate stages verbatim; only the "produce `outDir`" step changes (download+unpack instead of build).
-- A version picker (`listArtifacts(clients, bucket, app, env)` → list-picker rows from key/metadata, newest-first, last N).
-- Gate behind a flag/menu entry so the **default stays the rebuild path** until Step 4.
-- **Verify:** deploy a frontend to staging from an artifact built in Step 1; diff the served `index.html` stamp and `assets/` against a rebuild — must match.
+**Step 0 — Config + infra. Doable now.**
+- New `src/config/shared.ts`: `SHARED_ACCOUNT = '494506752611'`, `ARTIFACTS_BUCKET = 'us-shared-ap-south-1-s3-artifacts-reg-01'` (first named use of the shared account; today only inline literals). Infra provisions the bucket + IAM (§9).
+- **Verify:** bucket reachable; `headBucket(clients, ARTIFACTS_BUCKET)` passes under the build profile.
+
+**Step 1 — Artifact producer. Doable now.**
+- `build` asks source ref (existing picker) **+ one target env** (new `p.select`, mirrors deploy). New `src/build/frontend-artifact.ts` (`packArtifact(outDir) → tar.gz` via `spawn('tar', …)`; `uploadArtifact(clients, key, metadata)` via `PutObject`). Wire into `buildTargetsForSelection`. Export `tagPrefix` from `docker.ts` (or lift the slug helper). `docs` skipped.
+- **Verify:** `uct build` (platform, staging) → object at `frontend/platform/<slug>-<sha7>-staging.tar.gz` with correct metadata; existing build/deploy unchanged (upload is additive).
+
+**Step 2 — Artifact consumer (new menu path; default flow untouched). Doable now (staging).**
+- `src/aws/artifacts.ts`: `listArtifacts(clients, app, env)` (`ListObjectsV2` + metadata, newest-first, last N), download (`GetObject`, net-new) + `tar -xzf` to temp dir. `deployFrontendFromArtifact(clients, env, {app, artifactKey})` reuses `deploy-frontend.ts`'s sync/invalidate/audit verbatim. Artifact picker via `runListPicker`.
+- **Verify:** deploy platform to staging from a Step-1 artifact; diff served `index.html` `uct-version` stamp + `assets/` listing vs a rebuild of the same ref — must match.
 
 **Step 3 — Artifact-based frontend rollback. Doable now (staging).**
-- Extend the rollback command/menu to offer frontend artifact rollback (pick an older artifact for app+env → Step 2's deploy path). Mirrors `rollbackBackendInteractive` + `rollbackPickerRows`.
-- **Verify:** deploy artifact A, then B, then roll back to A from the picker; confirm A's bytes are live (stamp matches A).
+- Extend rollback to offer frontend: `listArtifacts` picker (all artifacts for app+env; LIVE row locked via `uct-version` match against live `index.html`) → `deployFrontendFromArtifact`. Mirrors `rollbackPickerRows` + `rollbackBackendInteractive`.
+- **Verify:** deploy A, then B, roll back to A; A's bytes live (stamp matches A).
 
-**Step 4 — Flip the default. Doable now (staging).**
-- Make the artifact path the default frontend deploy; keep the rebuild path reachable via `--rebuild` (escape hatch for "deploy a ref that was never artifacted").
-- **Verify:** a plain `uct deploy` of a frontend uses the artifact path end-to-end; `--rebuild` still works.
+**Step 4 — UI hand-off + artifact path becomes primary. Doable now (staging).**
+- Empty-picker (no artifact for app+env) → **"Go to Build" UI navigation** (§2a), not an inline build. Artifact deploy becomes the default frontend deploy path.
+- **Verify:** plain `uct deploy` of a frontend uses the artifact path; the empty case navigates to build cleanly and returns to a populated picker.
 
-**Step 5 — (Optional) backend deploy-from-existing-ECR-image picker. Doable now (staging).**
-- Let `deploy` select an already-pushed backend/Flyway image from ECR (parse `deployTag`s) instead of only the current run's build. Feeds the unchanged `deployBackend`. Low priority.
+**Step 5 — Delete the rebuild-at-deploy path. After Steps 1–4 proven on staging.**
+- Remove `buildFrontendApp` + `materializeSourceRef` from `deployFrontends`; deploy imports **zero** build code (no `--rebuild` — there is nothing to fall back to). Add the `artifact?` field to `buildFrontendDeployAuditRecord`.
+- **Verify:** full `npm run verify` green; a clean staging deploy + rollback cycle with no build code in the deploy path.
+
+**Step 6 — (Optional) backend deploy-from-existing-ECR-image picker. Doable now (staging). Low priority.**
+- Let `deploy` select an already-pushed backend/Flyway image from ECR (parse `deployTag`s via `deployTagSha`) instead of only the current run's build. Feeds the unchanged `deployBackend`.
 - **Verify:** deploy a previously-built ECR image to staging without rebuilding; full `deploy.ts` sequence runs green.
 
-**Step 6 — Remove the rebuild-at-deploy default path. After Steps 1–4 proven on staging.**
-- Delete or fully demote the old build-then-deploy frontend wiring in `index.ts`; keep `--rebuild` if still wanted, else remove `buildFrontendApp` from the deploy path entirely.
-- **Verify:** full `uct verify` green; a clean staging deploy + rollback cycle works with no rebuild path in the default flow.
-
-**Step 7 — Cross-account role assumption + prod artifacts. BLOCKED ON PHASE E.**
-- Add `EnvConfig.deployRoleArn` (or similar); in `clients.ts`, wrap `fromIni(shared-profile)` with `fromTemporaryCredentials`/`AssumeRoleCommand` to reach the prod env account. This is the first `sts:AssumeRole` in the codebase — design it against the real prod account layout, not speculatively.
-- Produce `-production` artifacts in `build`; deploy them to prod via the assumed role.
+**Step 7 — Cross-account role assumption + prod artifacts + `promote`. BLOCKED ON PHASE E.**
+- Add the deploy-role config; in `clients.ts`, wrap `fromIni(shared-profile)` with `fromTemporaryCredentials`/`AssumeRoleCommand` to reach the prod account — first `sts:AssumeRole` in the codebase, designed against the real prod layout. Produce `-production` artifacts; add `promote` (deploy the `-production` sibling of the staging-verified sha, routing to `build` if the sibling is absent — §5a).
 - **Blocked on:** prod account stood up, prod stack applied (`environments.ts` prod entry filled), cross-account roles created in infra. Do not scaffold before then.
 
 ---
@@ -192,9 +265,51 @@ Each step is independently shippable and independently revertible. "Blocked on P
 
 ## 10. Open questions
 
-1. **Per-env vs runtime config (§4):** confirmed recommendation is per-env artifacts now. Is there appetite in the frontend repos (`community-admin`, `platform-admin`) to move to runtime `/config.json` later? If yes, note it so the `-<env>` suffix is treated as removable, not permanent.
-2. **`docs` app:** not provisioned in staging (`environments.ts` omits it) and is Docusaurus (`build/`, not `dist/`), env-agnostic content. Does `docs` even need per-env artifacts, or a single env-agnostic one? Likely single-artifact — special-case it or exclude it from the per-env multiplier.
-3. **Artifact retention vs audit:** the audit log records which artifact each deploy used. Is a blanket 90-day S3 expiry safe, or is there a compliance/rollback horizon longer than 90 days? Sets the lifecycle policy.
-4. **Backend picker (Step 5):** worth building at all for a solo op, or is "deploy what I just built" sufficient indefinitely? Defer until the asymmetry with the frontend picker is actually felt.
-5. **Bucket placement in config:** shared constant vs `EnvConfig.artifacts` block — trivial, but pick one before Step 1 to avoid a later refactor. Recommendation: shared module constant (it is account-level, not env-level).
-6. **Promote command:** should there be a first-class `uct promote --from staging --to production <app>` that deploys the prod-baked sibling of the exact artifact live on staging? Nice UX, Phase E, and only meaningful once prod exists. Note as a future affordance, not now.
+1. **Per-env vs runtime config (§4):** RESOLVED (decision log #1) — per-env artifacts now; runtime `/config.json` is the north star, `-<env>` suffix treated as removable when the frontend repos adopt it.
+2. **`docs` app:** RESOLVED (decision log #3) — excluded from the artifact system for now.
+3. **Artifact retention vs audit:** the audit log records which artifact each deploy used. Is a blanket 90-day S3 expiry safe, or is there a compliance/rollback horizon longer than 90 days? Sets the lifecycle policy. (Still open — infra decision.)
+4. **Backend picker (Step 6):** worth building at all for a solo op, or is "deploy what I just built" sufficient indefinitely? Defer until the asymmetry with the frontend picker is actually felt.
+5. **Bucket placement in config:** RESOLVED (decision log #5) — shared module constant (`SHARED_ACCOUNT`, `ARTIFACTS_BUCKET`).
+6. **Promote command:** RESOLVED (§5a) — designed now (key scheme + sibling lookup), built in Phase E; routes to `build` for a missing prod sibling (strict separation).
+
+---
+
+## 11. Navigation & UI — unified ink shell (prerequisite; ships before the artifact work)
+
+**Requirement (operator, locked):** *one navigation scheme, everywhere.* Every screen obeys the same contract: `Esc`/`←` = back (never exit, except a root-quit confirm), `Enter` = advance/confirm, `↑↓` = move + scroll when content overflows a fixed window, and a persistent header (env · region · breadcrumb) + footer (key hints) on every screen.
+
+**Why this is a prerequisite, not a nice-to-have (verified 2026-07-08):** the interactive app is a hybrid stitched at the `for(;;)` menu loop (`index.ts:127-138`):
+- **clack half** — `pickAction` / `pickSourceRef` / `pickDeployPlan` / `confirmDeploy` (`wizard.ts`). Strictly linear, **no in-flow back**; on `Esc`/`Ctrl-C`, `unwrap` (`wizard.ts:79-85`) calls **`process.exit(0)`** — it kills the process. This is the source of "no navigation" and "Esc exits the app".
+- **ink half** — dashboard, list-picker, deploy-view. These **already implement the target scheme**: `useInput` with `Esc = back` (`Dashboard.tsx:137`, `ListPicker.tsx:31`, `DeployView.tsx:35`), fixed bordered windows, `[Esc] Back` help bar.
+
+You cannot add "back" to clack — it is structurally linear. So "one scheme everywhere" *requires* rewriting the clack half as ink screens, unifying the whole session under **one ink `<App>` with a screen-stack and one root `useInput`**. This extends a pattern the ink views already embody; it does not invent one.
+
+**The screen-stack model:**
+```
+One ink <App> owns a stack of screens. Root useInput:
+  Esc / ←  →  pop (go back).  At the root menu, Esc = quit (with confirm).
+  Enter    →  advance / confirm (push next screen).
+  ↑ ↓      →  move within screen; overflow SCROLLS in a fixed window.
+  every screen: header (env · region · breadcrumb) + footer (key hints).
+
+Menu ─▶ SourceRef ─▶ Env ─▶ Apps ─▶ Confirm ─▶ Build/Deploy output
+  ◀── Esc pops each. No screen calls process.exit except root-quit.
+```
+The clack prompts become ink screens; the existing ink views fold into the same stack. The artifact pickers (§2a), the artifact rollback picker (§5a), and the strict-separation **"Go to Build" hand-off** are just more screens on this stack — which is exactly why the shell ships first (they are born in the final nav model, never rewritten).
+
+**The six operator findings and their fixes:**
+
+| # | Finding | Root cause (verified) | Fix in the unified shell |
+|---|---------|----------------------|--------------------------|
+| 1 | No navigation / no "back" | clack is linear (`wizard.ts`) | Screen-stack; `Esc`/`←` pops everywhere; breadcrumb header. |
+| 2 | Build output should be a fixed, scrollable window | docker/npm spawn with `stdio:'inherit'` (`docker.ts:87`, `frontends.ts:60`) → raw fds, prints over the ink panel; nothing captures it | New `<LogPane>`: capture via `stdio:'pipe'`, feed lines into a bordered, height-capped, `↑↓`/PgUp-PgDn scrollable box. Extends the deploy-view `activeDetail` box (`DeployView.tsx:62`) but fed the real byte stream. |
+| 3 | "Built + pushed …" too terse | one clack `log` line; reporter only gets summary strings (`build.ts:120`) | Rich result screen: per-target digests + tags, **frontend artifact keys + sizes** (new), timing, "next: Deploy →". |
+| 4 | Status shows frontend version "unknown" | **not a read bug** — `status.ts:101` reads `metadata['uct-version']`; current `index.html` was uploaded without that key (pre-#963 or unstamped), so `?? null → 'unknown'` (`status.ts:152`) | **Free win** — any artifact-path deploy stamps `uct-version` (§2a/§3); status already reads it. Also surface artifact version + built-at in the status frontend rows. |
+| 5 | `Esc` exits the app | `unwrap` → `process.exit(0)` (`wizard.ts:83`) | Gone by construction — the shell never exits except root-quit; `unwrap` is deleted with clack. |
+| 6 | Other improvements | — | Persistent header/footer every screen; `Ctrl-C` = "really quit?" at root; in-flow edit (Esc from Confirm back to change env/apps without restarting); one `ListPicker` for source-ref/env/artifact/rollback (source-ref is a clack `select` today); scrollable status/logs/output. |
+
+**Scope note:** this is a real UI rewrite (the whole clack chain → ink), separable from and **sequenced before** the artifact work. It ships as its own PR set. After it lands, the artifact screens (§1–§5) are added into the shell. The `docs`-exclusion, strict-separation, and per-env decisions above all still hold — the shell only changes *how* the operator moves between them.
+
+**PR sequencing (two doc's worth of work):**
+1. **PR set 1 — unified ink shell.** menu/source/env/apps/confirm → ink screens; one `useInput` stack; `Esc` = back everywhere; `<LogPane>` for captured build output; fix status "unknown" (surface the stamp). No artifact behavior yet.
+2. **PR set 2 — artifact split (§0–§7).** Built directly as screens in the new shell.
