@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { DeployEvent } from '../src/ui/deploy-view/reporter.js';
+import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 import {
   reduceDeployEvent, deployTone, deployDone,
   INITIAL_DEPLOY_STATE, STAGE_ORDER, type DeployViewState,
@@ -178,5 +179,22 @@ describe('deployTone', () => {
     ]);
     assert.equal(s.ok, false);
     assert.equal(deployTone(s), 'alarm');
+  });
+});
+
+describe('deploy-state logLines', () => {
+  it('reduces log events into capped logLines', () => {
+    let s = INITIAL_DEPLOY_STATE;
+    s = reduceDeployEvent(s, { t: 'log', stage: 'build', line: '=> [build 1/5] npm ci' });
+    s = reduceDeployEvent(s, { t: 'log', stage: 'build', line: '=> [build 2/5] tsc' });
+    assert.deepEqual(s.logLines, ['=> [build 1/5] npm ci', '=> [build 2/5] tsc']);
+  });
+});
+
+describe('reporter.stageLog', () => {
+  it('captureReporter records stageLog as a log event', () => {
+    const { reporter, events } = captureReporter();
+    reporter.stageLog('build', 'hello');
+    assert.deepEqual(events, [{ t: 'log', stage: 'build', line: 'hello' }]);
   });
 });

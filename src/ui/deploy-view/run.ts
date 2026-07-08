@@ -38,6 +38,7 @@ export async function runDeployView(
     stageDone: (stage, summary) => push({ t: 'done', stage, summary }),
     stageFailed: (stage, message) => push({ t: 'failed', stage, message }),
     note: (kind, lines) => push({ t: 'note', kind, lines }),
+    stageLog: (stage, line) => push({ t: 'log', stage, line }),
   };
   function push(event: DeployEvent): void {
     state = reduceDeployEvent(state, event);
