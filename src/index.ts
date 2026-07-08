@@ -128,13 +128,20 @@ async function main(): Promise<void> {
   // does NOT consult opts.dryRun — so `uct --dry-run` with no subcommand would
   // silently perform a real deploy. Reject it loudly instead of mutating; the
   // no-mutation preview lives in command mode (`uct deploy --dry-run`).
-  if (opts.dryRun) {
+  if (rejectsInteractiveDryRun(opts)) {
     p.log.error('--dry-run is not supported in interactive mode. Run a command instead, e.g. `uct deploy --dry-run`.');
     process.exitCode = 1;
     return;
   }
   process.stdout.write(banner(env.label, env.region));
   await runShell(clients, env, { ...(repo !== undefined ? { repo } : {}), opts });
+}
+
+/** Pure guard (exported for tests): interactive mode has no dry-run screens, so
+ * `uct --dry-run` with no subcommand must be rejected rather than silently
+ * performing a real deploy. Only fires for a dry-run with no action. */
+export function rejectsInteractiveDryRun(opts: ParsedArgs): boolean {
+  return Boolean(opts.dryRun) && !opts.action;
 }
 
 /** Dispatch one action (shared by interactive + command mode). Exported for

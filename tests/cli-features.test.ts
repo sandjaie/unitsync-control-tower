@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
-import { runAction } from '../src/index.js';
+import { runAction, rejectsInteractiveDryRun } from '../src/index.js';
 import { buildBackendImages } from '../src/commands/build.js';
 import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 import { pruneCandidates } from '../src/aws/ecs.js';
@@ -62,6 +62,24 @@ describe('new CLI flags', () => {
       [parsed.version, parsed.json, parsed.dryRun],
       [false, false, false],
     );
+  });
+});
+
+describe('rejectsInteractiveDryRun', () => {
+  // The Ink shell has no dry-run screens and its deploy path never consults
+  // opts.dryRun, so `uct --dry-run` with no subcommand must be rejected rather
+  // than silently doing a real deploy. This guards that fail-closed behavior
+  // against regression (the guard lives in the otherwise-untested main()).
+  it('rejects --dry-run with no subcommand (interactive)', () => {
+    assert.equal(rejectsInteractiveDryRun(parseArgs(['node', 'uct', '--dry-run'])), true);
+  });
+
+  it('does NOT reject --dry-run WITH a subcommand (command mode handles it)', () => {
+    assert.equal(rejectsInteractiveDryRun(parseArgs(['node', 'uct', 'deploy', '--dry-run'])), false);
+  });
+
+  it('does NOT reject a plain interactive launch (no --dry-run)', () => {
+    assert.equal(rejectsInteractiveDryRun(parseArgs(['node', 'uct'])), false);
   });
 });
 
