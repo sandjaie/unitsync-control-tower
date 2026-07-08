@@ -36,7 +36,7 @@ For a solo/small-team operation with staging live and prod pending, the honest s
 - **Backend "conversion": no-op.** The backend is already digest-immutable in shared ECR. The only backend-relevant change is optionally letting `deploy` pick an **already-pushed** backend image tag from ECR instead of only deploying what the current run built. Low value today (solo operator almost always builds-then-deploys in one sitting), but it's the natural symmetry once the frontend picker exists. Ship it last, or not at all until a real need appears.
 - **Role assumption: no, not now.** Blocked on Phase E and on the infra repo standing up cross-account roles. Do not scaffold it.
 
-The one thing the proposal gets slightly wrong for uct: it frames this as replacing the deploy flow. It is not. The backend deploy sequence in `deploy.ts` (§6) is the crown jewel and stays byte-for-byte. This work adds an **artifact producer** (`build` writes a frontend zip to S3) and an **artifact consumer** (a new frontend deploy path that pulls a zip instead of rebuilding), leaving the backend path and every safety rail untouched.
+The one thing the proposal gets slightly wrong for uct: it frames this as replacing the deploy flow. It is not. The backend deploy sequence in `deploy.ts` (§6) is the crown jewel and stays byte-for-byte. This work adds an **artifact producer** (`build` writes a frontend `tar.gz` to S3) and an **artifact consumer** (a new frontend deploy path that pulls a `tar.gz` instead of rebuilding), leaving the backend path and every safety rail untouched.
 
 ---
 
@@ -131,10 +131,10 @@ Per-env `VITE_*` is baked at build time (`environments.ts` → `frontends.viteEn
 Three options:
 
 **(a) Per-env artifacts — `…-<sha7>-staging.tar.gz`, `…-<sha7>-production.tar.gz`. RECOMMENDED.**
-- `build` bakes each env's `VITE_*` and produces one artifact per (app, ref, env). Still immutable, still built-once-each. The build menu picks which env(s) to bake, OR builds all configured envs by default.
+- `build` bakes the chosen env's `VITE_*` and produces one artifact per (app, ref, env). Still immutable, still built-once-each. **Build asks for one target env per run** (decision log #2) — it does not build all envs at once; run `build` again for a second env.
 - Deploy for env X pulls the `-X` artifact — a pure `s3 cp` + `tar -xzf` + `syncDir`, **no rebuild, no npm, no git** on the deploy side. The proposal's "deploy knows nothing about npm/source" holds.
 - **Promote-to-prod integrity:** you deploy to prod *the exact same source commit* verified on staging — the artifacts are separate objects but share the `<sha7>` stem, so "same code, prod config" is provable from the key. This is the honest promote story: identical bytes is impossible (config differs), identical *source* is guaranteed and legible.
-- Cost: build produces 2× frontend artifacts. Trivial (a `dist/` is a few MB; the build is the expensive part and per-env `VITE_*` genuinely requires a rebuild anyway — see (b)).
+- Cost: building for a second env is a second `build` run. Trivial (a `dist/` is a few MB; the build is the expensive part and per-env `VITE_*` genuinely requires a rebuild anyway — see (b)).
 
 **(b) Runtime config — env-agnostic artifact, config fetched/injected at boot.**
 - The artifact bakes nothing env-specific; the app reads `/config.json` (or a placeholder-substituted `index.html`) at runtime, and deploy writes the env's config into the target bucket.

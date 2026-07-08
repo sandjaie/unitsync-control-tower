@@ -18,6 +18,8 @@
 - **Preserve every existing input/output contract.** The commands (`buildTargetsForSelection`, `deployBackend`, `deployFrontends`, `runDashboard`, `runListPicker`, `showStatus`, etc.) are NOT touched by this plan except: (1) `DeployReporter` gains `stageLog`; (2) `docker.ts::run` and `frontends.ts::runNpm` gain a line-callback param and piped stdio. Command-mode dispatch (`uct deploy --ci`, `--json`, etc.) must remain byte-for-byte identical.
 - **Naming:** new shell code lives under `src/ui/shell/`. Screen components are `<XxxScreen>`; the stack reducer is `ScreenStack`.
 - **Frontend-app scope unchanged:** the shell renders whatever the config provides; `docs` remains in `FRONTEND_KEYS` and the option lists exactly as today (the artifact-side `docs` exclusion is PR set 2, not here).
+- **Esc/back ownership (single source of truth — resolves the two-layer ambiguity).** Each screen component owns its OWN `useInput` and handles `Esc` (and `←`) itself by calling its `onBack` prop. The Shell does **NOT** have a competing root `useInput` for Esc — it wires each screen's `onBack` to `pop`. This is the same pattern the existing Ink views already use (`ListPicker`/`DeployView`/`Dashboard` each own `useInput` with `key.escape`). Exactly ONE layer handles Esc: the screen. Consequence: `navIntent` (Task 11) is a pure helper the *screen's* `onBack` consults to decide pop-vs-quit — it is NOT wired to a second root `useInput`. The `MenuScreen` is the only screen whose "back" means quit: it takes an `onQuit` prop (not `onBack`), and on `Esc` calls `onQuit`.
+- **Root-quit confirmation (design finding #6).** Quitting from the Menu is NOT immediate. `MenuScreen`'s `onQuit` (and choosing the `Quit` row) pushes a `confirmQuit` screen — a tiny yes/no (`Enter`/`y` = quit, `Esc`/`n` = back to Menu). Only an affirmative there resolves `runShell`. `Ctrl+C` remains the OS interrupt (Ink's `exitOnCtrlC`), unchanged and not remapped.
 
 ---
 
@@ -147,6 +149,7 @@ export type Screen =
   | { readonly kind: 'deployPlan' }
   | { readonly kind: 'confirm' }
   | { readonly kind: 'textInput'; readonly prompt: string }
+  | { readonly kind: 'confirmQuit' }
   | { readonly kind: 'status' }
   | { readonly kind: 'output' };
 
@@ -164,6 +167,7 @@ const CRUMB: Record<Screen['kind'], string> = {
   deployPlan: 'Deploy',
   confirm: 'Confirm',
   textInput: 'Custom ref',
+  confirmQuit: 'Quit?',
   status: 'Status',
   output: 'Output',
 };
@@ -532,12 +536,14 @@ In `src/ui/deploy-view/reporter.ts`: add to the interface and every factory.
 // captureReporter() — add (events is the shared array):
   stageLog(stage, line) { events.push({ t: 'log', stage, line }); },
 
-// clackReporter() — add (route to the active spinner's message or a plain write;
-// keep it terse — clack path is non-interactive/CI):
-  stageLog(_stage, line) { clack.log?.message?.(line) ?? process.stdout.write(line + '\n'); },
+// clackReporter() — add. The injected ClackSurface.log has ONLY info/warn/error
+// (reporter.ts:84-88) — there is NO log.message, so DO NOT call it (it fails
+// typecheck/test:typecheck). The CI/clack path just streams the line to stdout;
+// only the Ink path renders the LogPane:
+  stageLog(_stage, line) { process.stdout.write(line + '\n'); },
 ```
 
-> Note: match the exact shape of the existing factories in the file. If `clackReporter` uses a `ClackSurface` without a `log.message`, fall back to `process.stdout.write(line + '\n')`. The CI path does not need pretty log capture — only the Ink path renders the LogPane.
+> Verified: `ClackSurface.log` = `{ info; warn; error }` (`reporter.ts:84-88`), no `message`. Using `clack.log.message` would be a compile error and fail the `verify` gate. `process.stdout.write` unconditionally is correct here — the LogPane (Ink path) is the interactive surface; the clack path is CI/non-TTY.
 
 In `src/ui/deploy-view/deploy-state.ts`:
 
@@ -573,12 +579,13 @@ git commit -m "feat(ui): add stageLog to DeployReporter + logLines to deploy sta
 ## Task 5: Pipe docker build output through onLine
 
 **Files:**
-- Modify: `src/build/docker.ts` (the `run` helper + `buildAndPush` + `buildBackendImages` call chain)
+- Modify: `src/build/docker.ts` (the `run` helper + `buildAndPush` signature)
+- Modify: `src/commands/build.ts` (`buildBackendImages` — where the reporter is in scope — passes the line callback into `buildAndPush`)
 - Test: `tests/docker-run-online.test.ts`
 
 **Interfaces:**
 - Consumes: nothing new.
-- Produces: `run(cmd, args, opts)` where `opts` gains `onLine?: (line: string) => void`. When `onLine` is set, `stdio` for stdout/stderr becomes `'pipe'` and each newline-terminated chunk is forwarded to `onLine` (and still echoed is NOT required — the LogPane replaces the terminal echo in the Ink path; in CI the reporter writes lines). `buildAndPush(...)` gains an `onLine?` param threaded to `run`. `buildBackendImages(...)` passes `(l) => reporter.stageLog('build', l)`.
+- Produces: `run(cmd, args, opts)` where `opts` gains `onLine?: (line: string) => void`. When `onLine` is set, `stdio` for stdout/stderr becomes `'pipe'` and each newline-terminated line is forwarded to `onLine` (terminal echo is NOT required — the LogPane replaces it in the Ink path; in CI the reporter writes lines to stdout). `buildAndPush(target, env, root, gitSha, taggableRef, identity, onLine?)` gains the optional `onLine` param threaded to each `run(...)` inside it. **`buildBackendImages` lives in `src/commands/build.ts:78`** (NOT in docker.ts) and already holds the `reporter`; it passes `(l) => reporter.stageLog('build', l)` into `buildAndPush`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -655,7 +662,7 @@ function run(
 export const runForTest = run;
 ```
 
-Then thread `onLine` down: give `buildAndPush(target, env, root, gitSha, taggableRef, identity, onLine?)` the extra param and pass `{ ..., onLine }` to each `run(...)` call inside it; in `buildBackendImages`, where the reporter is in scope, pass `(l) => reporter.stageLog('build', l)`.
+Then thread `onLine` down: give `buildAndPush(target, env, root, gitSha, taggableRef, identity, onLine?)` the extra **optional** param and pass `{ ..., onLine }` to each `run(...)` call inside it. Then in `src/commands/build.ts`, inside `buildBackendImages` (`build.ts:78`, where `reporter` is in scope), pass `(l) => reporter.stageLog('build', l)` as the new `buildAndPush` arg at its call site (`build.ts:113`). Keep `onLine` optional so no other `buildAndPush`/`run` caller breaks.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -691,17 +698,19 @@ import assert from 'node:assert/strict';
 import { runNpmForTest } from '../src/build/frontends.js';
 
 describe('runNpm onLine', () => {
-  it('forwards lines', async () => {
+  it('forwards at least one output line from npm -v', async () => {
     const lines: string[] = [];
-    // use `npm` with a no-op that prints deterministically: `npm -v` prints the version.
+    // `npm -v` is the cheapest deterministic npm invocation. Assert only that
+    // piping captured SOMETHING — the exact line-splitting is already proven by
+    // the identical logic in tests/docker-run-online.test.ts (Task 5), so we do
+    // not couple this test to npm's exact stdout format.
     await runNpmForTest(['-v'], process.cwd(), process.env, (l) => lines.push(l));
-    assert.ok(lines.length >= 1, 'expected at least one captured line');
-    assert.match(lines[0], /^\d+\.\d+\.\d+/);
+    assert.ok(lines.length >= 1, 'expected at least one captured line from npm -v');
   });
 });
 ```
 
-> Export `export const runNpmForTest = runNpm;` at the bottom of `frontends.ts`, mirroring Task 5.
+> Export `export const runNpmForTest = runNpm;` at the bottom of `frontends.ts`, mirroring Task 5. Rationale (review 6b): the repo's existing subprocess tests use `git`/`node`, never bare `npm`, so we keep this test's assertion minimal (`lines.length >= 1`) rather than coupling to `npm -v`'s exact output — the precise line-splitting is already covered by the docker `runForTest` test.
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -741,7 +750,9 @@ function runNpm(
 export const runNpmForTest = runNpm;
 ```
 
-Thread `onLine` through `buildFrontendApp` and `buildFrontendTargets` to each `runNpm(...)`, and in `src/commands/build.ts` pass `(l) => reporter.stageLog('build', l)` where `buildFrontendTargets` is called.
+Thread `onLine` (keep it **optional**) through `buildFrontendApp` and `buildFrontendTargets` to **all four** `runNpm(...)` call sites — the `install` AND `build` calls in each (`frontends.ts:106-107` and `:132-133`); `npm ci`'s long output is in the install call, so don't skip it. In `src/commands/build.ts`, `buildTargetsForSelection` (`build.ts:127`, holds `reporter`) passes `(l) => reporter.stageLog('build', l)` into `buildFrontendTargets` at its call site (`build.ts:158`).
+
+**Do NOT make `onLine` required:** `buildFrontendApp` has a second caller, `deploy-frontend.ts:97` (`buildFrontendApp(root, app, buildEnv)`), which passes no callback. Optional `onLine?` keeps that call site compiling untouched (no change to `deploy-frontend.ts` in this task).
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -916,8 +927,8 @@ git commit -m "feat(ui): Frame — persistent header + footer for shell screens"
 **Interfaces:**
 - Consumes: `PickerRow`, `reducePicker`, `initialPickerState`, `selectedIds`, `cursorRow` from `../list-picker/list-picker-state.js`; `ACTION_OPTIONS`, `BUILD_TARGET_OPTIONS`, `DEPLOY_TARGET_OPTIONS`, `buildSourceRefOptions`, `toDeployPlan`, `Action`, `PromptOption`, `SourceRefPickValue`, `FRONTEND_KEYS` from `../wizard.js`; `HINT` from `../help-bar.js`; `RefCatalog`, `SourceRefRequest` from `../../build/source-ref.js`; `EnvConfig`, `FrontendAppKey` from `../../config/environments.js`.
 - Produces (each a screen component that renders a picker and calls back with a typed result):
-  - `MenuScreen({ onPick }: { onPick: (a: Action) => void })`
-  - `SourceRefScreen({ catalog, latestRelease, localPath, onPick, onBack }: { catalog: RefCatalog; latestRelease: string | null; localPath: string; onPick: (v: SourceRefPickValue) => void; onBack: () => void })` — when the user picks `{kind:'custom'}`, the parent (Shell) pushes the text-input screen; when `{kind:'local'}` or others, it resolves directly.
+  - `MenuScreen({ onPick, onQuit }: { onPick: (a: Action) => void; onQuit: () => void })` — owns its own `useInput`; `Esc` calls `onQuit` (the Shell pushes the `confirmQuit` screen), the `Quit` row also calls `onQuit`. No `onBack` (at root, "back" = quit).
+  - `SourceRefScreen({ catalog, latestRelease, localPath, onPick, onBack }: { catalog: RefCatalog; latestRelease: string | null; localPath: string; onPick: (v: SourceRefPickValue) => void; onBack: () => void })` — owns its `useInput`; `Esc` → `onBack`. When the user picks `{kind:'custom'}`, the parent (Shell) pushes the text-input screen; when `{kind:'local'}` or others, it resolves directly.
   - `DeployPlanScreen({ onPick, onBack }: { onPick: (plan: { deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] }) => void; onBack: () => void })`
   - `BuildTargetsScreen({ onPick, onBack }: { onPick: (targets: BuildTargetKey[]) => void; onBack: () => void })`
   - `EnvScreen({ envs, onPick, onBack }: { envs: readonly { key: string; label: string; hint: string; enabled: boolean }[]; onPick: (key: string) => void; onBack: () => void })`
@@ -956,12 +967,19 @@ const ACTION_ROWS: PickerRow[] = [
   { id: 'quit', label: 'Quit', badges: [], selectable: true, selected: false },
 ];
 
-export function MenuScreen({ onPick }: { readonly onPick: (a: Action) => void }): React.ReactElement {
+export function MenuScreen({
+  onPick,
+  onQuit,
+}: {
+  readonly onPick: (a: Action) => void;
+  readonly onQuit: () => void;
+}): React.ReactElement {
   const [state, dispatch] = useReducer(reducePicker, initialPickerState(ACTION_ROWS, 'single'));
   useInput((_input, key) => {
-    if (key.return) {
+    if (key.escape) onQuit();
+    else if (key.return) {
       const row = cursorRow(state);
-      if (row) onPick(row.id as Action);
+      if (row) (row.id === 'quit' ? onQuit() : onPick(row.id as Action));
     } else if (key.upArrow) dispatch({ kind: 'moveUp' });
     else if (key.downArrow) dispatch({ kind: 'moveDown' });
   });
@@ -1001,7 +1019,7 @@ git commit -m "feat(ui): selection screens (menu, source, plan, targets, env) as
 ## Task 10: TextInputScreen + ConfirmScreen
 
 **Files:**
-- Create: `src/ui/shell/TextInputScreen.tsx`, `src/ui/shell/ConfirmScreen.tsx`
+- Create: `src/ui/shell/TextInputScreen.tsx`, `src/ui/shell/ConfirmScreen.tsx`, `src/ui/shell/ConfirmQuitScreen.tsx`
 - (Thin wiring over Task 2's `reduceTextInput`; covered by build/typecheck.)
 
 **Interfaces:**
@@ -1009,6 +1027,7 @@ git commit -m "feat(ui): selection screens (menu, source, plan, targets, env) as
 - Produces:
   - `TextInputScreen({ prompt, onSubmit, onBack }: { prompt: string; onSubmit: (value: string) => void; onBack: () => void })` — accumulates chars via `useInput`, Enter submits when `textIsValid`, Esc→onBack.
   - `ConfirmScreen({ summary, onConfirm, onBack }: { summary: readonly string[]; onConfirm: () => void; onBack: () => void })` — renders the deploy summary lines; Enter→onConfirm, Esc→onBack (the in-flow-edit affordance).
+  - `ConfirmQuitScreen({ onQuit, onBack }: { onQuit: () => void; onBack: () => void })` — the root-quit confirmation (design finding #6). `Enter`/`y` → onQuit; `Esc`/`n` → onBack (return to Menu).
 
 - [ ] **Step 1: Write TextInputScreen**
 
@@ -1094,16 +1113,50 @@ export function ConfirmScreen({
 }
 ```
 
-- [ ] **Step 3: Verify build + typecheck**
+- [ ] **Step 3: Write ConfirmQuitScreen**
+
+```tsx
+// src/ui/shell/ConfirmQuitScreen.tsx
+/**
+ * File: src/ui/shell/ConfirmQuitScreen.tsx
+ * Purpose: Root-quit confirmation. Quitting from the Menu is not immediate —
+ *   Esc/Quit-row pushes this; only an affirmative here ends the session.
+ * Consumers: src/ui/shell/Shell.tsx.
+ * Feature: UnitSync deploy control tower — unified nav shell.
+ */
+import React from 'react';
+import { Box, Text, useInput } from 'ink';
+
+export function ConfirmQuitScreen({
+  onQuit,
+  onBack,
+}: {
+  readonly onQuit: () => void;
+  readonly onBack: () => void;
+}): React.ReactElement {
+  useInput((input, key) => {
+    if (key.return || input === 'y' || input === 'Y') onQuit();
+    else if (key.escape || input === 'n' || input === 'N') onBack();
+  });
+  return (
+    <Box flexDirection="column">
+      <Text color="yellow">Quit UnitSync Control Tower?</Text>
+      <Text dimColor>Enter / y — quit · Esc / n — back to menu</Text>
+    </Box>
+  );
+}
+```
+
+- [ ] **Step 4: Verify build + typecheck**
 
 Run: `npm run typecheck && npm run build`
 Expected: PASS.
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
-git add src/ui/shell/TextInputScreen.tsx src/ui/shell/ConfirmScreen.tsx
-git commit -m "feat(ui): TextInputScreen (custom ref) + ConfirmScreen with in-flow back"
+git add src/ui/shell/TextInputScreen.tsx src/ui/shell/ConfirmScreen.tsx src/ui/shell/ConfirmQuitScreen.tsx
+git commit -m "feat(ui): TextInput, Confirm, and ConfirmQuit screens"
 ```
 
 ---
@@ -1115,10 +1168,17 @@ git commit -m "feat(ui): TextInputScreen (custom ref) + ConfirmScreen with in-fl
 - Test: `tests/shell-nav.test.ts` (tests the pure nav-intent helper, not the Ink render)
 
 **Interfaces:**
-- Consumes: everything from Tasks 1–10; `runDashboard`, `runListPicker`, `showLogs`, `runDoctor`, `rollbackBackendInteractive`, `pruneTaskDefinitionsInteractive` (existing commands — the shell dispatches to them); `runDeployView` (existing) for the live deploy Output; `AwsClients`, `EnvConfig`.
+- Consumes: everything from Tasks 1–10; the existing `run*` mounts UNCHANGED — `runDashboard`, `showLogs`, `runDoctor`, `rollbackBackendInteractive`, `pruneTaskDefinitionsInteractive`, `runDeployView`, and the build/deploy plumbing already reachable via `runAction` — plus `AwsClients`, `EnvConfig`, `ParsedArgs`.
 - Produces:
-  - `function navIntent(stack: ScreenStack, key: { escape?: boolean; leftArrow?: boolean }): 'pop' | 'quit' | 'none'` — pure: at root + Esc → `'quit'`; not root + Esc/← → `'pop'`; else `'none'`. Unit-tested.
-  - `async function runShell(clients: AwsClients, env: EnvConfig, deps: { repo?: string; opts: ParsedArgs }): Promise<void>` — mounts one Ink app; on `quit`, unmounts and resolves.
+  - `function navIntent(stack: ScreenStack, key: { escape?: boolean; leftArrow?: boolean }): 'pop' | 'quitRequest' | 'none'` — pure: not root + Esc/← → `'pop'`; at root + Esc/← → `'quitRequest'` (push the confirm-quit screen, NOT immediate quit); else `'none'`. Unit-tested.
+  - `async function runShell(clients: AwsClients, env: EnvConfig, deps: { repo?: string; opts: ParsedArgs }): Promise<void>` — the interactive session loop.
+
+**CRITICAL ARCHITECTURE — no nested Ink mounts (revised after review).** Two Ink `render()` roots cannot coexist, and two `useInput` hooks both fire on the same key (Ink fires every active `useInput`). The existing heavy views (`Dashboard`, `DeployView`) each own a `render()` + their own `useInput` + `<Static>` and are NOT exported as embeddable components. Therefore the Shell does **NOT** nest them. Instead:
+
+- The Shell is ONLY the **selection screens** (menu / sourceRef / env / deployPlan / buildTargets / confirm / textInput / confirmQuit). These are the screens where the operator navigates; they share one `ScreenStack` and the one nav contract. Each screen owns its own `useInput` and calls `onBack`/`onPick`/`onSubmit` (per the Esc-ownership Global Constraint) — **the Shell has NO competing root `useInput`.**
+- When a selection flow resolves to an **action** (run a deploy, open status, tail logs, run doctor, rollback, prune), the Shell **unmounts its Ink app**, awaits the existing `run*` function **verbatim** (`runDeployView(...)`, `runDashboard(...)`, `showLogs(...)`, etc. — zero changes to them), then **re-mounts the Shell** at the same stack position and continues. This is a plain `while (running) { mount → await selection → if action: unmount, run, remount }` loop.
+
+Why this is correct and lazy: it reuses every battle-tested `run*` mount as-is (no `export`, no `isActive` gating, no `<Static>` nesting, no dual-`useInput`), keeps "one nav scheme" across all the screens the operator actually moves through, and preserves each heavy view's own already-consistent `Esc = back`. The nav contract holds end-to-end; only the *implementation* stops pretending it's one continuous render.
 
 - [ ] **Step 1: Write the failing test for navIntent**
 
@@ -1130,8 +1190,8 @@ import { ROOT, pushScreen } from '../src/ui/shell/screen-stack.js';
 import { navIntent } from '../src/ui/shell/Shell.js';
 
 describe('navIntent', () => {
-  it('Esc at root quits', () => {
-    assert.equal(navIntent(ROOT, { escape: true }), 'quit');
+  it('Esc at root requests quit (confirm), not immediate quit', () => {
+    assert.equal(navIntent(ROOT, { escape: true }), 'quitRequest');
   });
   it('Esc off-root pops', () => {
     const s = pushScreen(ROOT, { kind: 'sourceRef', next: 'deploy' });
@@ -1151,21 +1211,49 @@ Expected: FAIL — `navIntent` not exported from `Shell.js`.
 
 - [ ] **Step 3: Write the Shell**
 
-Implement `navIntent` (pure, exported) and `runShell`. `runShell` holds `useReducer` over `ScreenStack` in a root `<Shell>` component; the root `useInput` computes `navIntent` and dispatches pop/quit **except** when the top screen is one that owns its own text input or a modal command (status/output) — those handle Esc themselves and signal back via callbacks. The Shell renders `<Frame envLabel region crumbs={breadcrumb(stack)} hints={hintsFor(top)}>` wrapping the top screen component, wiring each screen's `onPick`/`onBack`/`onSubmit` to `push`/`pop`/`replaceTop` and, at the leaves (status, logs, doctor, rollback, prune, the live deploy), to the existing command functions.
+Implement `navIntent` (pure, exported) and `runShell` (the mount → await → dispatch → remount loop). `navIntent` is consulted by each **screen's own** `onBack`/quit handler (NOT a root `useInput`).
 
 ```tsx
-// src/ui/shell/Shell.tsx  (navIntent shown; runShell is wiring)
+// src/ui/shell/Shell.tsx  (navIntent is the tested pure part; runShell is the loop)
+import { atRoot, type ScreenStack } from './screen-stack.js';
+
 export function navIntent(
   stack: ScreenStack,
   key: { escape?: boolean; leftArrow?: boolean },
-): 'pop' | 'quit' | 'none' {
+): 'pop' | 'quitRequest' | 'none' {
   const wantsBack = Boolean(key.escape || key.leftArrow);
   if (!wantsBack) return 'none';
-  return atRoot(stack) ? 'quit' : 'pop';
+  return atRoot(stack) ? 'quitRequest' : 'pop';
 }
 ```
 
-> Dispatch note: for `status`, the shell can either render the dashboard inline as a screen OR (simpler, lower-risk first cut) call the existing `runDashboard(clients, env)` which mounts its own Ink app — but mounting a nested Ink app inside a running one is unsupported. Therefore: the Shell renders the dashboard's `<Dashboard>` component directly as a stack frame (import it), NOT via `runDashboard`. Same for the live deploy: render `<DeployView>` fed by a local reporter/state, reusing `reduceDeployEvent`, rather than calling `runDeployView` (which renders its own root). This is the one place the plan reuses the *components* but not their `run*` mounts. Logs/doctor are one-shot prints — run them, then `pop` back. Keep this cut minimal: wire deploy, build, status, and the read actions; rollback/prune interactive can remain their existing `run*` calls invoked AFTER the shell unmounts if nested-mount proves troublesome (note this in the task's commit if you take that path).
+`runShell` structure (pseudocode — wire concretely against the Task 9/10 screen props and the existing `run*` signatures):
+
+```
+async function runShell(clients, env, deps) {
+  let running = true;
+  while (running) {
+    // Mount ONLY the selection screens; resolve with the operator's chosen action + payload.
+    const action = await runSelection(clients, env);   // renders <SelectionApp>, unmounts on resolve
+    switch (action.kind) {
+      case 'quit':     running = false; break;
+      case 'status':   await runDashboard(clients, env); break;              // existing mount, verbatim
+      case 'logs':     await showLogs(clients, env, deps.opts.sinceMinutes ?? 10); break;
+      case 'doctor':   await runDoctor(clients, env, deps.opts.json); break;
+      case 'rollback': await rollbackBackendInteractive(clients, env); break;
+      case 'prune':    await pruneTaskDefinitionsInteractive(clients, env, deps.opts.keep ?? DEFAULT_PRUNE_KEEP); break;
+      case 'deploy':   // build + confirm already gathered by the selection screens →
+      case 'migrate':  // reuse the SAME runDeploy closure shape as index.ts and hand it to runDeployView
+      case 'build':    await runResolvedAction(action, clients, env, deps); break;
+    }
+    // loop: re-mount the selection screens back at the menu
+  }
+}
+```
+
+`runSelection` is a small Ink `render()` of a `<SelectionApp>` that holds the `ScreenStack` in `useReducer`, renders `<Frame>` + the top screen, and resolves a Promise (then unmounts) when the flow reaches an action leaf or `confirmQuit` affirms. The deploy/migrate/build leaf reuses **the exact `runDeploy(reporter)` closure pattern from `index.ts:270-340`** fed to `runDeployView` — do not reinvent the deploy sequencing; lift/share that closure. (If lifting it cleanly is heavy, the acceptable minimal cut is: the selection screens gather `{sourceRef, plan}` and hand them to a thin wrapper around the existing `runAction('deploy', …)` path — but prefer sharing the `runDeploy` closure so the live `DeployView` is used.)
+
+> Note for the implementer: `runDashboard`, `runDeployView`, `showLogs`, `runDoctor`, `rollbackBackendInteractive`, `pruneTaskDefinitionsInteractive` are used **exactly as they are today** — this task changes none of them. That is the whole point of the unmount/run/remount design.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -1181,7 +1269,7 @@ Expected: PASS.
 
 ```bash
 git add src/ui/shell/Shell.tsx tests/shell-nav.test.ts
-git commit -m "feat(ui): Shell root — one screen-stack, one root useInput (Esc=back)"
+git commit -m "feat(ui): Shell — screen-stack selection loop; reuse existing view mounts"
 ```
 
 ---
@@ -1240,48 +1328,62 @@ git commit -m "feat(ui): mount unified shell in interactive mode; remove clack w
 ## Task 13: Surface frontend version in the dashboard (status "unknown" follow-through)
 
 **Files:**
-- Modify: `src/ui/dashboard/Dashboard.tsx` (FRONTENDS section) and/or `src/commands/status.ts` (`frontendRowCells`)
-- Test: `tests/status.test.ts` (extend if a frontend-row test exists; else add one asserting the version passthrough)
+- Modify: `src/commands/status.ts:152` (`frontendRowCells` fallback string)
+- Modify: `src/ui/dashboard/Dashboard.tsx:354` (the inline `{f.version ?? 'unknown'}`)
+- Modify: `tests/status.test.ts:117` (the EXISTING assertion `cells.version === 'unknown'` must change with the fallback — this is not additive)
+
+**Verified current facts (do not deviate):**
+- `frontendRowCells(f: FrontendStatus, nowMs: number)` returns an **object** `{ key, version, age, cf, error }` (`status.ts:139-142`), NOT an array. Call it with two args; assert on `cells.version` (a field), never `cells.some(...)`.
+- The fallback is `version: f.version ?? 'unknown'` at `status.ts:152`.
+- An existing test already pins this: `tests/status.test.ts:114-121` (`fs({})` helper, `frontendRowCells(fs({}), NOW)`, `assert.equal(cells.version, 'unknown')`). Changing the fallback WILL fail line 117 unless you update it in the same task.
+- The `fs` test helper shape is `{ key, version, lastModified, cloudfront, error }` (`status.test.ts:106-112`) — use it, don't invent a `{ ageLabel, cfState }` shape.
 
 **Interfaces:**
-- Consumes: existing `frontendStatuses` → `version: head.metadata['uct-version'] ?? null`.
-- Produces: no signature change; the row renders the version when present and a clearer `not yet stamped` (instead of bare `unknown`) when null — so the operator understands it's a missing-stamp state, not an error. This is display-only; the real population happens once a stamped deploy runs (PR set 2 stamps artifacts; existing `deployFrontends` already stamps when `frontendStampBody` is non-null).
+- Consumes: existing `FrontendStatus` (`version: string | null`).
+- Produces: no signature change. Fallback string changes from `'unknown'` → `'not yet stamped'` in both render sites, so an operator reads "this deploy predates version stamping" rather than an error-looking "unknown". Display-only; real population happens once a stamped deploy runs (`deployFrontends` already stamps when `frontendStampBody` is non-null; PR set 2 stamps artifacts).
 
-- [ ] **Step 1: Write/extend the failing test**
+- [ ] **Step 1: Edit the EXISTING assertion + add the stamped-case assertion**
+
+In `tests/status.test.ts`, change line 117 and add one assertion to the existing `frontendRowCells` describe block (do NOT create a new describe or a new import — `frontendRowCells` is already imported at line 3):
 
 ```ts
-// tests/status.test.ts — add
-import { describe, it } from 'node:test';
-import assert from 'node:assert/strict';
-import { frontendRowCells } from '../src/commands/status.js';
-
-describe('frontendRowCells version cell', () => {
-  it('shows the version when stamped', () => {
-    const cells = frontendRowCells({ key: 'platform', version: '1.4.0+develop.abc123f', ageLabel: '2h ago', cfState: 'Deployed', error: null } as any);
-    assert.ok(cells.some((c) => String(c).includes('1.4.0+develop.abc123f')));
-  });
-  it('shows a clear not-stamped hint when null', () => {
-    const cells = frontendRowCells({ key: 'platform', version: null, ageLabel: '1d ago', cfState: 'Deployed', error: null } as any);
-    assert.ok(cells.some((c) => /not yet stamped/i.test(String(c))));
-  });
-});
+// tests/status.test.ts — change line 117 inside the existing
+//   it('pads the key, falls back version→unknown, age→—, cf→CF —', ...)
+// FROM:
+    assert.equal(cells.version, 'unknown');
+// TO (also update the test title's "→unknown" to "→not yet stamped"):
+    assert.equal(cells.version, 'not yet stamped');
 ```
 
-> Check the actual `frontendRowCells` signature/shape first (`src/commands/status.ts:139-157`) and adapt the test's input object to match. If the current fallback string is `'unknown'`, this test's second case fails until Step 3.
+The stamped case is already covered by the existing test at `status.test.ts:123-135` (`assert.equal(cells.version, '0.15.0+develop.f28e0a7')`) — no new stamped assertion needed.
 
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `node --import tsx --test tests/status.test.ts`
-Expected: FAIL on the `not yet stamped` case.
+Expected: FAIL — the edited assertion now expects `'not yet stamped'` but the code still returns `'unknown'`.
 
-- [ ] **Step 3: Change the fallback string**
+- [ ] **Step 3: Change the fallback string in both render sites**
 
-In `frontendRowCells` (`status.ts`) and the dashboard inline (`Dashboard.tsx:354`), replace the `?? 'unknown'` fallback with `?? 'not yet stamped'` (or a short `'—'` plus a note — pick one and use it in both places consistently).
+```ts
+// src/commands/status.ts:152 — FROM:
+    version: f.version ?? 'unknown',
+// TO:
+    version: f.version ?? 'not yet stamped',
+```
+
+```tsx
+// src/ui/dashboard/Dashboard.tsx:354 — FROM:
+{f.version ?? 'unknown'}
+// TO:
+{f.version ?? 'not yet stamped'}
+```
+
+(Also update the doc-comment mentions of `'unknown'` near `status.ts:56-57`/`:73` to `'not yet stamped'` for consistency — cosmetic, keeps the header truthful.)
 
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `node --import tsx --test tests/status.test.ts`
-Expected: PASS.
+Expected: PASS (all `frontendRowCells` cases green).
 
 - [ ] **Step 5: Full verify + commit**
 
@@ -1339,11 +1441,20 @@ EOF
 - Screens replacing clack prompts (menu/source/env/apps/confirm/text) → Tasks 9, 10; wired Task 12. ✓
 - Rich build result (point #3) → **partially deferred**: the LogPane + reporter give the substrate; a dedicated rich result *screen* is PR set 2 territory (it lists artifact keys, which don't exist until PR set 2). Noted — Task 12's Output uses the existing `renderDeployResult`; the artifact-aware result screen ships with the producer. This is intentional, not a gap.
 - Status "unknown" (point #4) → Task 13 (clarify string; real fix is a stamped deploy). ✓
-- In-flow edit (point #6) → Task 10 (ConfirmScreen Esc→back), Task 11. ✓
+- Point #6 (other improvements) → in-flow edit: Task 10 (ConfirmScreen Esc→back) + Task 11; root-quit confirm: Task 10 (ConfirmQuitScreen) + Task 9 (MenuScreen.onQuit); source-ref→ListPicker unification: Task 9 (SourceRefScreen). Artifact/rollback picker unification is PR set 2 (out of scope here, by design). ✓
 - Command-mode unchanged → Task 12 explicitly preserves `runAction` + the `if (action)` short-circuit. ✓
 
 **Placeholder scan:** no "TBD"/"handle edge cases"/"similar to Task N" — each screen's pattern is shown in full in Task 9/10 and the repeated screens are described with the exact reducer/useInput to copy. ✓
 
 **Type consistency:** `PickerRow`/`reducePicker`/`initialPickerState`/`selectedIds`/`cursorRow` used in Task 9 match the trace's `list-picker-state.ts` exports. `DeployReporter.stageLog` added in Task 4 is consumed in Tasks 5/6. `Screen` union in Task 1 is consumed by `topScreen`/`breadcrumb`/`navIntent` in Tasks 1/11. `LogViewport`/`reduceLog`/`visibleLines` in Task 3 consumed by Task 7. `onLine` param name identical across Tasks 5/6. ✓
 
-**Note on Task 11 nested-mount risk:** flagged inline — the Shell renders the `<Dashboard>`/`<DeployView>` *components* directly rather than calling `runDashboard`/`runDeployView` (which mount their own Ink roots). This is the single highest-risk task; the fallback (invoke interactive rollback/prune after unmount) is documented in the task so a reviewer can approve the reduced cut if nested mounting misbehaves.
+**Revisions after adversarial review (2026-07-08):** two independent reviewers checked this plan against the real code before implementation. Fixes folded in:
+- **Task 11 rewritten** — dropped the nested-`<Dashboard>`/`<DeployView>` approach (blockers: `Dashboard` not exported; two `useInput` hooks both fire per key → double-Esc; `<Static>` nesting). Replaced with **unmount → run existing `run*` verbatim → re-mount** — the heavy views are used exactly as they are today, zero changes to them. Selection screens are the only thing under the shared `ScreenStack`.
+- **Esc ownership pinned** (Global Constraints) — each screen owns its `useInput`/`Esc`; the Shell has no competing root handler. Resolves the double-pop ambiguity between Task 9 and Task 11.
+- **Root-quit confirm added** (Task 10 `ConfirmQuitScreen`, `confirmQuit` in the `Screen` union, `MenuScreen.onQuit`) — design finding #6's "quit (with confirm)" is now implemented, not a bare quit.
+- **Task 4** — `clackReporter.stageLog` uses `process.stdout.write` only (`ClackSurface.log` has no `message` — verified `reporter.ts:84-88`; the old snippet failed typecheck).
+- **Task 5** — `buildBackendImages` correctly located in `src/commands/build.ts` (not `docker.ts`); file list fixed.
+- **Task 6** — `onLine` kept optional (`buildFrontendApp`'s second caller `deploy-frontend.ts:97` must keep compiling); test assertion relaxed to `lines.length >= 1` (no bare-`npm` output coupling).
+- **Task 13** — rewritten against the REAL `frontendRowCells(f, nowMs)` object return + the existing `status.test.ts:117` assertion (which is EDITED, not added-alongside); the old snippet's `.some()`/`ageLabel`/`cfState`/one-arg call were all wrong.
+
+**Highest remaining risk:** Task 11's `runShell` loop must share the `runDeploy` closure shape from `index.ts:270-340` for the live `DeployView` path rather than reinventing deploy sequencing — flagged in the task with an acceptable minimal fallback (route `{sourceRef, plan}` through the existing `runAction('deploy', …)` path). A reviewer between Task 11 and Task 12 should confirm the deploy path still uses the gated sequence unchanged.
