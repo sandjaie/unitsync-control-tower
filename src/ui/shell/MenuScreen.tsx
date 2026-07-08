@@ -1,7 +1,7 @@
 /**
  * File: src/ui/shell/MenuScreen.tsx
  * Purpose: Root action menu as an Ink screen (replaces wizard.pickAction).
- *   Single-select list over ACTION_OPTIONS; the only screen where Esc = quit
+ *   Single-select list over ACTION_ROWS; the only screen where Esc = quit
  *   is enforced by the Shell, not here.
  * Consumers: ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — unified nav shell.
@@ -14,8 +14,8 @@ import {
 import type { Action } from '../wizard.js';
 
 const ACTION_ROWS: PickerRow[] = [
-  { id: 'deploy', label: 'Deploy', badges: ['artifact → S3 → CloudFront'], selectable: true, selected: true },
-  { id: 'build', label: 'Build', badges: ['version + env → artifact'], selectable: true, selected: false },
+  { id: 'deploy', label: 'Deploy', badges: ['build-gated rollout'], selectable: true, selected: true },
+  { id: 'build', label: 'Build', badges: ['build + push images'], selectable: true, selected: false },
   { id: 'migrate', label: 'Migrate', badges: ['run Flyway gate only'], selectable: true, selected: false },
   { id: 'status', label: 'Status', badges: ['service · tasks · health'], selectable: true, selected: false },
   { id: 'logs', label: 'Logs', badges: ['recent backend logs'], selectable: true, selected: false },

@@ -3,7 +3,7 @@
  * Purpose: Pure ring-buffer + scroll viewport for the LogPane. Captures build
  *   output lines, caps memory at LOG_MAX, and models tail-follow / manual
  *   scroll. Kept pure so scroll math is node:test-covered without Ink.
- * Consumers: none yet — the LogPane and deploy-view rendering (added later).
+ * Consumers: ui/deploy-view/DeployView.tsx, ui/shell/LogPane.tsx.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 

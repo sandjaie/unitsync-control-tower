@@ -4,17 +4,22 @@
  *   deploy-state's pure reducer — the stage row, the active roll/build
  *   sub-pane, the failure block, the framed Migration-Safety notice, a
  *   state-reactive border, and the shared HelpBar. Esc returns to the menu
- *   (detaches a live deploy; it runs on). Render-only by design: no test
- *   imports this file (UCT-12).
+ *   (detaches a live deploy; it runs on). Also feeds state.logLines into a
+ *   log-buffer LogViewport (useReducer) and wires ↑↓/PgUp/PgDn to it, so
+ *   LogPane's scroll is real. Render-only by design: no test imports this
+ *   file (UCT-12).
  * Consumers: ui/deploy-view/run.ts.
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).
  */
 
-import React from 'react';
+import React, { useEffect, useReducer, useRef } from 'react';
 import { Box, Text, useInput, Static } from 'ink';
 import { HelpBar, HINT } from '../help-bar.js';
 import { LogPane } from '../shell/LogPane.js';
+import { makeViewport, reduceLog } from '../shell/log-buffer.js';
 import { deployTone, type DeployViewState, type StagePhase } from './deploy-state.js';
+
+const LOG_HEIGHT = 8;
 
 const TONE_COLOR = { good: 'green', deploying: 'yellow', alarm: 'red' } as const;
 const STAGE_GLYPH: Record<StagePhase, { glyph: string; color: string }> = {
@@ -33,8 +38,25 @@ export function DeployView({
   envLabel: string;
   onBack: () => void;
 }): React.ReactElement {
+  // The viewport's own `.lines` mirrors state.logLines: reduceLog({kind:'line'})
+  // already models "append + follow the tail unless the user has scrolled up",
+  // so we just feed it every NEW line as state.logLines grows, via a ref
+  // tracking how many lines we've already consumed (state.logLines only ever
+  // grows or is capped from the front — see LOG_LINES_MAX in deploy-state.ts).
+  const [viewport, dispatchLog] = useReducer(reduceLog, makeViewport(LOG_HEIGHT));
+  const fedCount = useRef(0);
+  useEffect(() => {
+    const newLines = state.logLines.slice(fedCount.current);
+    for (const line of newLines) dispatchLog({ kind: 'line', text: line });
+    fedCount.current = state.logLines.length;
+  }, [state.logLines]);
+
   useInput((_input, key) => {
     if (key.escape) onBack();
+    else if (key.upArrow) dispatchLog({ kind: 'scrollUp' });
+    else if (key.downArrow) dispatchLog({ kind: 'scrollDown' });
+    else if (key.pageUp) dispatchLog({ kind: 'pageUp' });
+    else if (key.pageDown) dispatchLog({ kind: 'pageDown' });
   });
   const tone = TONE_COLOR[deployTone(state)];
   const activeStage = state.stages.find((s) => s.stage === state.activeStage);
@@ -69,7 +91,7 @@ export function DeployView({
         </Box>
       )}
 
-      {state.logLines.length > 0 && <LogPane lines={state.logLines} height={8} live={state.ok === null} />}
+      {state.logLines.length > 0 && <LogPane viewport={viewport} live={state.ok === null} />}
 
       {state.failure && (
         <Box flexDirection="column" marginTop={1}>
