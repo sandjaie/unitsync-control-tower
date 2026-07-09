@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, copyFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { deployFrontends } from '../src/commands/deploy-frontend.js';
+import { deployFrontends, deployFrontendFromArtifact } from '../src/commands/deploy-frontend.js';
 import { resolveEnv } from '../src/config/environments.js';
 import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 import { sourceRefToBuildEnv } from '../src/build/deployment-env.js';
 import { frontendStampBody } from '../src/build/frontend-identity.js';
+import { packArtifact } from '../src/build/frontend-artifact.js';
 
 const sourceRef = { kind: 'local', path: '/tmp/does-not-matter' } as const;
 
@@ -123,4 +124,67 @@ test('preflight closes its spinner before build reuses the build stage', async (
     buildStartIdx > preflightDoneIdx,
     'build stage must start only after preflight closed its spinner',
   );
+});
+
+test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps uct-version from artifact metadata', async () => {
+  const env = resolveEnv('staging');
+  const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
+  writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
+  const artifactBuf = await packArtifact(src);
+
+  let putIndexMetadata: Record<string, string> | undefined;
+  const sends: string[] = [];
+  const clients = {
+    sts: { send: () => Promise.resolve({ Account: env.accountId }) },
+    s3: {
+      send: (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        sends.push(cmd.constructor.name);
+        if (cmd.constructor.name === 'HeadBucketCommand') return Promise.resolve({});
+        if (cmd.constructor.name === 'HeadObjectCommand') {
+          // The artifact's own S3 metadata (as headed pre-download), distinct
+          // from the index.html metadata written during sync.
+          return Promise.resolve({ Metadata: { 'uct-version': '1.9.0+artifact.abc1234' } });
+        }
+        if (cmd.constructor.name === 'GetObjectCommand') {
+          return Promise.resolve({
+            Body: { transformToByteArray: () => Promise.resolve(new Uint8Array(artifactBuf)) },
+          });
+        }
+        if (cmd.constructor.name === 'PutObjectCommand') {
+          if (cmd.input.Key === 'index.html') {
+            putIndexMetadata = cmd.input.Metadata as Record<string, string> | undefined;
+          }
+          return Promise.resolve({});
+        }
+        if (cmd.constructor.name === 'ListObjectsV2Command') {
+          return Promise.resolve({ Contents: [], IsTruncated: false });
+        }
+        if (cmd.constructor.name === 'DeleteObjectsCommand') return Promise.resolve({});
+        return Promise.resolve({});
+      },
+    },
+    cloudfront: {
+      send: (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
+        if (cmd.constructor.name === 'CreateInvalidationCommand') {
+          return Promise.resolve({ Invalidation: { Id: 'INV123' } });
+        }
+        return Promise.resolve({});
+      },
+    },
+  } as never;
+
+  // buildFrontendApp would shell to npm — proving it never runs is the point
+  // of this test, so there's nothing to stub; if the implementation called it
+  // against this fake `clients`, the run would throw well before returning ok.
+
+  const result = await deployFrontendFromArtifact(clients, env, {
+    app: 'cac',
+    artifactKey: 'frontend/cac/develop-abc1234-staging.tar.gz',
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.uploaded, 1);
+  assert.equal(result.invalidationId, 'INV123');
+  assert.deepEqual(putIndexMetadata, { 'uct-version': '1.9.0+artifact.abc1234' });
 });

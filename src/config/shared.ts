@@ -3,7 +3,7 @@
  * Purpose: Account-level constants shared across every env — the shared AWS
  *   account that owns the ECR repos and the frontend artifacts S3 bucket. One
  *   per account (not per env), mirroring how ecr.registryAccountId is shared.
- * Consumers: build/frontend-artifact.ts, aws/artifacts.ts.
+ * Consumers: build/frontend-artifact.ts, aws/artifacts.ts, commands/deploy-frontend.ts.
  * Feature: UnitSync deploy control tower — artifact split.
  */
 

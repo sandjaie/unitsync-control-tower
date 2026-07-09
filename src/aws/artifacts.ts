@@ -6,7 +6,7 @@
  *   metadata (version, built-at); then GetObject + untar a chosen key to a
  *   fresh temp dir for the deploy step. Read-only counterpart to
  *   build/frontend-artifact.ts's uploadArtifact.
- * Consumers: tests (next task wires this into the deploy/rollback picker).
+ * Consumers: commands/deploy-frontend.ts, tests.
  * Feature: UnitSync deploy control tower — artifact split.
  */
 import { spawn } from 'node:child_process';
