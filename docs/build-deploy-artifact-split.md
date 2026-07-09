@@ -276,7 +276,9 @@ Steps updated for the strict-separation decision (deploy never builds; §2a). Ea
 
 ## 11. Navigation & UI — unified ink shell (prerequisite; ships before the artifact work)
 
-**Requirement (operator, locked):** *one navigation scheme, everywhere.* Every screen obeys the same contract: `Esc`/`←` = back (never exit, except a root-quit confirm), `Enter` = advance/confirm, `↑↓` = move + scroll when content overflows a fixed window, and a persistent header (env · region · breadcrumb) + footer (key hints) on every screen.
+**Requirement (operator, locked):** *one navigation scheme, everywhere.* Every screen obeys the same contract: `Esc` = back (never exit, except a root-quit confirm), `Enter` = advance/confirm, `↑↓` = move + scroll when content overflows a fixed window, and a persistent header (env · region · breadcrumb) + footer (key hints) on every screen.
+
+**Implementation note (shipped):** `Esc` = back on every screen. `←` is an additional back alias on the *selection* screens (source-ref, env, deploy-plan, build-targets, confirm) — but deliberately **not** on the text-entry screen (where `←` is cursor movement), the root menu (`Esc` = quit-with-confirm there), or the quit-confirm modal (`y`/`n`). The footer advertises `Esc` (accurate on every screen); `←` is an unadvertised convenience alias, kept off the screens where it doesn't apply. Each screen owns its own `useInput` (no competing root handler), so the contract is enforced per-screen.
 
 **Why this is a prerequisite, not a nice-to-have (verified 2026-07-08):** the interactive app is a hybrid stitched at the `for(;;)` menu loop (`index.ts:127-138`):
 - **clack half** — `pickAction` / `pickSourceRef` / `pickDeployPlan` / `confirmDeploy` (`wizard.ts`). Strictly linear, **no in-flow back**; on `Esc`/`Ctrl-C`, `unwrap` (`wizard.ts:79-85`) calls **`process.exit(0)`** — it kills the process. This is the source of "no navigation" and "Esc exits the app".

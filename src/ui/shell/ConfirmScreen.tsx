@@ -24,7 +24,7 @@ export function ConfirmScreen({
   readonly ready?: boolean;
 }): React.ReactElement {
   useInput((_input, key) => {
-    if (key.escape) onBack();
+    if (key.escape || key.leftArrow) onBack();
     else if (key.return && ready) onConfirm();
   });
   return (

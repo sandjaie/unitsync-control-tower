@@ -43,7 +43,7 @@ export function SourceRefScreen({
   );
   const [state, dispatch] = useReducer(reducePicker, initialPickerState(rows, 'single'));
   useInput((_input, key) => {
-    if (key.escape) onBack();
+    if (key.escape || key.leftArrow) onBack();
     else if (key.return) {
       const row = cursorRow(state);
       const value = row && byValue.get(row.id);

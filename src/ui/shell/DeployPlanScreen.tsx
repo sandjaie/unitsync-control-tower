@@ -31,7 +31,7 @@ export function DeployPlanScreen({
 }): React.ReactElement {
   const [state, dispatch] = useReducer(reducePicker, initialPickerState(DEPLOY_ROWS, 'multi'));
   useInput((input, key) => {
-    if (key.escape) onBack();
+    if (key.escape || key.leftArrow) onBack();
     else if (key.return) {
       const ids = selectedIds(state);
       if (ids.length > 0) onPick(toDeployPlan(ids as DeployTarget[]));

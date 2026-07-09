@@ -8,8 +8,8 @@
  *   already-capped source of truth from deploy-state.ts — directly through a
  *   local log-buffer ScrollState (useReducer) and wires ↑↓/PgUp/PgDn to it.
  *   No mirrored second buffer: a length-keyed diff-feed against a front-capped
- *   array can freeze forever past the cap (see UCT-14), so DeployView never
- *   owns line history, only a scroll offset over the caller-owned lines.
+ *   array can freeze forever past the cap, so DeployView never owns line
+ *   history, only a scroll offset over the caller-owned lines.
  *   Render-only by design: no test imports this file (UCT-12).
  * Consumers: ui/deploy-view/run.ts.
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).

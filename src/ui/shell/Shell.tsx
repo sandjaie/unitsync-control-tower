@@ -22,7 +22,7 @@ import React, { useReducer } from 'react';
 import { render } from 'ink';
 import * as p from '@clack/prompts';
 import {
-  ROOT, atRoot, pushScreen, popScreen, replaceTop, topScreen, breadcrumb,
+  ROOT, pushScreen, popScreen, replaceTop, topScreen, breadcrumb,
   type ScreenStack, type Screen,
 } from './screen-stack.js';
 import { Frame } from './Frame.js';
@@ -64,17 +64,6 @@ import { rollbackBackendInteractive } from '../../commands/rollback.js';
 import { pruneTaskDefinitionsInteractive } from '../../commands/prune.js';
 import { confirmMigrationSafety } from '../../commands/migration-safety.js';
 import { runDashboard } from '../dashboard/Dashboard.js';
-
-/** Pure: what Esc/← means at the current stack position. Consulted by each
- * screen's own onBack/onQuit handler — NOT a competing root useInput. */
-export function navIntent(
-  stack: ScreenStack,
-  key: { escape?: boolean; leftArrow?: boolean },
-): 'pop' | 'quitRequest' | 'none' {
-  const wantsBack = Boolean(key.escape || key.leftArrow);
-  if (!wantsBack) return 'none';
-  return atRoot(stack) ? 'quitRequest' : 'pop';
-}
 
 /** What a completed selection flow hands back to the runShell loop. */
 type ResolvedAction =

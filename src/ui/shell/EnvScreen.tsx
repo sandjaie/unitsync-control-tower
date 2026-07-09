@@ -31,7 +31,7 @@ export function EnvScreen({
   }));
   const [state, dispatch] = useReducer(reducePicker, initialPickerState(rows, 'single'));
   useInput((_input, key) => {
-    if (key.escape) onBack();
+    if (key.escape || key.leftArrow) onBack();
     else if (key.return) {
       const row = cursorRow(state);
       if (row && row.selectable) onPick(row.id);

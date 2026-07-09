@@ -31,7 +31,7 @@ export function BuildTargetsScreen({
 }): React.ReactElement {
   const [state, dispatch] = useReducer(reducePicker, initialPickerState(BUILD_ROWS, 'multi'));
   useInput((input, key) => {
-    if (key.escape) onBack();
+    if (key.escape || key.leftArrow) onBack();
     else if (key.return) {
       const ids = selectedIds(state);
       if (ids.length > 0) onPick(ids as BuildTargetKey[]);
