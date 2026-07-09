@@ -9,7 +9,7 @@
  *   digest from buildx metadata for deploy.
  * Consumers: commands/build.ts, commands/migration-safety.ts,
  *   commands/dry-run.ts, commands/status.ts, index.ts, aws/ecs.ts,
- *   ui/shell/Shell.tsx.
+ *   ui/shell/Shell.tsx, build/frontend-artifact.ts, build/source-ref.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 

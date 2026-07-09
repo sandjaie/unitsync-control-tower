@@ -22,9 +22,8 @@ import {
   buildAndPush,
   assertAppRepo,
   type BackendImage,
-  type TaggableRef,
 } from '../build/docker.js';
-import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
+import { materializeSourceRef, cleanGitEnv, taggableRefOf, type SourceRef } from '../build/source-ref.js';
 import { sourceRefToBuildEnv } from '../build/deployment-env.js';
 import {
   buildFrontendTargets,
@@ -52,21 +51,9 @@ export interface BuildResult {
   readonly sourceRef?: SourceRef;
 }
 
-/** Map a resolved SourceRef to the taggable-ref shape deployTag needs. */
-export function taggableRefOf(ref: SourceRef): TaggableRef {
-  switch (ref.kind) {
-    case 'develop':
-      return { kind: 'develop' };
-    case 'release':
-      return { kind: 'release', tag: ref.tag };
-    case 'branch':
-      return { kind: 'branch', name: ref.name };
-    case 'custom':
-      return { kind: 'custom', value: ref.value };
-    case 'local':
-      return { kind: 'local' };
-  }
-}
+// taggableRefOf moved to build/source-ref.ts (avoids an import cycle with
+// build/frontend-artifact.ts); re-exported here for existing importers.
+export { taggableRefOf };
 
 /** Resolve the current git SHA of the app repo (full 40-char). */
 export function gitSha(root: string): string {
