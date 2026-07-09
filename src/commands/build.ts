@@ -13,7 +13,8 @@
 
 import { execFileSync } from 'node:child_process';
 import type { AwsClients } from '../aws/clients.js';
-import type { EnvConfig } from '../config/environments.js';
+import type { EnvConfig, FrontendAppKey } from '../config/environments.js';
+import { frontendApp } from '../config/environments.js';
 import { ecrLogin } from '../aws/ecr.js';
 import { silentReporter, type DeployReporter } from '../ui/deploy-view/reporter.js';
 import {
@@ -25,12 +26,7 @@ import {
 } from '../build/docker.js';
 import { materializeSourceRef, cleanGitEnv, taggableRefOf, type SourceRef } from '../build/source-ref.js';
 import { sourceRefToBuildEnv } from '../build/deployment-env.js';
-import {
-  buildFrontendTargets,
-  frontendLabel,
-  type FrontendBuildTarget,
-  type FrontendBuildResult,
-} from '../build/frontends.js';
+import { buildFrontendApp, frontendLabel } from '../build/frontends.js';
 
 export type BuildTargetKey = BackendImage | 'cac' | 'platform' | 'docs';
 
@@ -42,9 +38,14 @@ export interface BuiltImage {
   readonly ref: string;
 }
 
+export interface FrontendBuildOutput {
+  readonly target: FrontendAppKey;
+  readonly outputDir: string;
+}
+
 export interface BuildResult {
   readonly images: BuiltImage[];
-  readonly frontends: FrontendBuildResult[];
+  readonly frontends: FrontendBuildOutput[];
   /** App-repo commit the backend images were built from (audit trail). */
   readonly gitSha?: string;
   /** The resolved source ref the backend images were built from. */
@@ -123,7 +124,7 @@ export async function buildTargetsForSelection(
   reporter: DeployReporter = silentReporter(),
 ): Promise<BuildResult> {
   const backendTargets = targets.filter((t): t is BackendImage => t === 'backend' || t === 'flyway');
-  const frontendTargets = targets.filter((t): t is FrontendBuildTarget =>
+  const frontendTargets = targets.filter((t): t is FrontendAppKey =>
     t === 'cac' || t === 'platform' || t === 'docs',
   );
 
@@ -137,22 +138,28 @@ export async function buildTargetsForSelection(
   const sha = backendBuild?.gitSha;
 
   const root = await materializeSourceRef(sourceRef);
-  const frontends: FrontendBuildResult[] = [];
+  const frontends: FrontendBuildOutput[] = [];
   // Frontends are the 'build' stage too. When there was no backend build to
   // open the stage, open it here so clack shows a spinner; otherwise reuse the
   // stage backend already started.
   const frontendOpensStage = frontendTargets.length > 0 && backendTargets.length === 0;
   if (frontendOpensStage) reporter.stageStart('build', 'Building frontend artifact(s) locally');
   for (const target of frontendTargets) {
+    const app = frontendApp(env, target);
+    if (!app) {
+      // Not provisioned in this env (e.g. docs on staging) — skip with a note.
+      reporter.stageDetail('build', [`${frontendLabel(target)} not provisioned for ${env.key} — skipped`]);
+      continue;
+    }
     reporter.stageProgress('build', `Building ${frontendLabel(target)} locally`);
     try {
-      const [built] = await buildFrontendTargets(
+      const outputDir = await buildFrontendApp(
         root,
-        [target],
+        app,
         sourceRefToBuildEnv(sourceRef, root),
         (l) => reporter.stageLog('build', l),
       );
-      if (built) frontends.push(built);
+      frontends.push({ target, outputDir });
       reporter.stageDetail('build', [`${frontendLabel(target)} built ✔`]);
     } catch (e) {
       reporter.stageFailed('build', `${frontendLabel(target)} build failed: ${(e as Error).message}`);

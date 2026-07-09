@@ -14,43 +14,9 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { join, resolve } from 'node:path';
-import type { FrontendApp } from '../config/environments.js';
+import type { FrontendApp, FrontendAppKey } from '../config/environments.js';
 
-export type FrontendBuildTarget = 'cac' | 'platform' | 'docs';
-
-interface FrontendTarget {
-  readonly label: string;
-  /** App dir to install deps into before building (a fresh worktree has none). */
-  readonly buildDir: string;
-  readonly args: readonly string[];
-  readonly outputDir: string;
-}
-
-export interface FrontendBuildResult {
-  readonly target: FrontendBuildTarget;
-  readonly outputDir: string;
-}
-
-const TARGETS: Record<FrontendBuildTarget, FrontendTarget> = {
-  cac: {
-    label: 'CAC',
-    buildDir: 'community-admin',
-    args: ['--prefix', 'community-admin', 'run', 'build'],
-    outputDir: 'community-admin/dist',
-  },
-  platform: {
-    label: 'Platform Admin',
-    buildDir: 'platform-admin',
-    args: ['--prefix', 'platform-admin', 'run', 'build'],
-    outputDir: 'platform-admin/dist',
-  },
-  docs: {
-    label: 'Docs',
-    buildDir: 'docs-site',
-    args: ['run', 'docs:build'],
-    outputDir: 'docs-site/build',
-  },
-};
+const FRONTEND_LABELS: Record<FrontendAppKey, string> = { cac: 'CAC', platform: 'Platform Admin', docs: 'Docs' };
 
 /** Run npm, streaming output; reject on non-zero exit. When `onLine` is given,
  * stdout/stderr are piped (instead of inherited) and each line is forwarded to
@@ -127,38 +93,8 @@ export async function buildFrontendApp(
   return resolve(appDir, app.outputDir);
 }
 
-export function frontendLabel(target: FrontendBuildTarget): string {
-  return TARGETS[target].label;
-}
-
-/** Run each selected frontend's local build script and return output dirs.
- * `extraEnv` (the UNITSYNC_* deploy-identity vars) is merged over process.env
- * for the build so #963's vite.config bakes the correct footer — without it a
- * detached-HEAD `--ref` worktree renders the footer source as 'detached'
- * instead of the selected ref. process.env itself is never mutated. */
-export async function buildFrontendTargets(
-  root: string,
-  targets: readonly FrontendBuildTarget[],
-  extraEnv: Readonly<Record<string, string>> = {},
-  onLine?: (line: string) => void,
-): Promise<FrontendBuildResult[]> {
-  const built: FrontendBuildResult[] = [];
-  const buildEnv = { ...process.env, ...extraEnv };
-  for (const target of targets) {
-    const cfg = TARGETS[target];
-    // Install deps first — uct builds inside a fresh worktree of the picked ref
-    // with no node_modules, so the build script would hit `vite: command not
-    // found` (exit 127) without this.
-    await runNpm(
-      ['--prefix', cfg.buildDir, ...installArgsFor(resolve(root, cfg.buildDir))],
-      root,
-      process.env,
-      onLine,
-    );
-    await runNpm(cfg.args, root, buildEnv, onLine);
-    built.push({ target, outputDir: resolve(root, cfg.outputDir) });
-  }
-  return built;
+export function frontendLabel(target: FrontendAppKey): string {
+  return FRONTEND_LABELS[target];
 }
 
 export const runNpmForTest = runNpm;

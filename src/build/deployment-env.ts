@@ -21,9 +21,9 @@ export interface BuildIdentityEnv {
   readonly UNITSYNC_COMMIT_SHA: string;
   readonly UNITSYNC_VERSION: string;
   // Index signature so this is directly assignable to Readonly<Record<string,
-  // string>> (the extraEnv param of buildFrontendApp/buildFrontendTargets)
-  // without a spread at every call site. The three named keys above are the
-  // only ones ever present.
+  // string>> (the extraEnv param of buildFrontendApp) without a spread at
+  // every call site. The three named keys above are the only ones ever
+  // present.
   readonly [key: string]: string;
 }
 
