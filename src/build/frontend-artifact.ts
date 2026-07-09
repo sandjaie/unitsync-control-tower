@@ -7,6 +7,7 @@
  * Consumers: none yet — wired into the build command's frontend loop next.
  * Feature: UnitSync deploy control tower — artifact split.
  */
+import { spawn } from 'node:child_process';
 import { tagPrefix } from './docker.js';
 import { taggableRefOf } from './source-ref.js'; // moved here in this task (see plan note)
 import type { SourceRef } from './source-ref.js';
@@ -42,4 +43,21 @@ export function artifactMetadata(
     'uct-built-at': builtAtIso,
     'uct-built-by': builtBy,
   };
+}
+
+/** Tar+gzip the built output dir into a Buffer (streamed via `tar -czf -`, no
+ *  temp file). `-C outDir .` yields a flat archive of the dir's contents (the
+ *  same tree syncDir uploads), so the consumer's `tar -xzf` restores it 1:1. */
+export function packArtifact(outDir: string): Promise<Buffer> {
+  return new Promise((res, rej) => {
+    const child = spawn('tar', ['-czf', '-', '-C', outDir, '.'], {
+      stdio: ['inherit', 'pipe', 'inherit'],
+    });
+    const chunks: Buffer[] = [];
+    child.stdout?.on('data', (c: Buffer) => chunks.push(c));
+    child.on('error', rej);
+    child.on('close', (code) =>
+      code === 0 ? res(Buffer.concat(chunks)) : rej(new Error(`tar exited ${code}`)),
+    );
+  });
 }

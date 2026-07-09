@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { artifactKey, artifactMetadata } from '../src/build/frontend-artifact.js';
+import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { artifactKey, artifactMetadata, packArtifact } from '../src/build/frontend-artifact.js';
 
 describe('artifactKey', () => {
   it('builds the per-env key with the tagPrefix + sha7 stem', () => {
@@ -27,5 +31,24 @@ describe('artifactMetadata', () => {
     assert.equal(md['uct-version'], '1.4.0');
     assert.equal(md['uct-built-at'], '2026-07-09T00:00:00.000Z');
     assert.equal(md['uct-built-by'], 'sandjaie');
+  });
+});
+
+describe('packArtifact', () => {
+  it('produces a gzipped tar of the output dir contents', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uct-pack-'));
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'index.html'), '<html>hi</html>');
+    writeFileSync(join(dir, 'assets', 'app.js'), 'console.log(1)');
+
+    const buf = await packArtifact(dir);
+    assert.ok(buf.length > 0, 'tar buffer must be non-empty');
+    // gzip magic bytes 0x1f 0x8b
+    assert.equal(buf[0], 0x1f);
+    assert.equal(buf[1], 0x8b);
+    // untar the buffer and confirm the entries are present + flat (paths relative to dir)
+    const listed = spawnSync('tar', ['-tzf', '-'], { input: buf, encoding: 'utf8' }).stdout;
+    assert.match(listed, /(^|\n)\.?\/?index\.html(\n|$)/);
+    assert.match(listed, /assets\/app\.js/);
   });
 });
