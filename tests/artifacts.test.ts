@@ -112,4 +112,19 @@ describe('rollback artifact rows', () => {
     assert.equal(other.selectable, true);
     assert.equal(other.selected, true); // newest non-live preselected
   });
+
+  // Both deploy paths (rebuild + from-artifact) now stamp uct-version with the
+  // SAME full `<version>+<slug>.<sha7>` format (see frontend-artifact.ts's
+  // artifactMetadata) — this proves liveArtifactKey's exact match works
+  // regardless of which path put the current index.html live.
+  it('matches a full-stamp liveVersion against an artifact stamped the same way', () => {
+    const stampedRows: ArtifactRow[] = [
+      { key: 'k-a', app: 'platform' as const, version: '1.4.0+develop.abc123f', builtAt: new Date('2026-07-08'), env: 'staging' },
+      { key: 'k-b', app: 'platform' as const, version: '1.4.0+develop.def456a', builtAt: new Date('2026-07-01'), env: 'staging' },
+    ];
+    // A rebuild deploy wrote this exact full stamp to live index.html.
+    assert.equal(liveArtifactKey(stampedRows, '1.4.0+develop.abc123f'), 'k-a');
+    // A different commit's stamp must not match.
+    assert.equal(liveArtifactKey(stampedRows, '1.4.0+develop.zzzzzzz'), null);
+  });
 });

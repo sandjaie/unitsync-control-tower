@@ -33,16 +33,24 @@ export interface ArtifactMetadata {
 }
 
 /** Provenance stamped on the S3 object — read back by the deploy/rollback picker
- *  (so rows show version + built-at) and applied to index.html at deploy time. */
+ *  (so rows show version + built-at) and applied to index.html at deploy time.
+ *  `stamp` is the full `<version>+<slug>.<sha7>` identity (frontend-identity.ts's
+ *  frontendStampBody, computed by the caller) — stamping it here (not the bare
+ *  idEnv.UNITSYNC_VERSION) means an artifact's `uct-version` matches EXACTLY
+ *  what a rebuild deploy writes to live index.html, so liveArtifactKey's
+ *  version match works regardless of which deploy path produced the live site.
+ *  Falls back to the bare version when null (pre-#963 worktree) so metadata is
+ *  always present, just not LIVE-lock-comparable in that edge case. */
 export function artifactMetadata(
   idEnv: BuildIdentityEnv,
   builtAtIso: string,
   builtBy: string,
+  stamp: string | null,
 ): ArtifactMetadata {
   return {
     'uct-source-ref': idEnv.UNITSYNC_SOURCE_REF,
     'uct-commit-sha': idEnv.UNITSYNC_COMMIT_SHA,
-    'uct-version': idEnv.UNITSYNC_VERSION,
+    'uct-version': stamp ?? idEnv.UNITSYNC_VERSION,
     'uct-built-at': builtAtIso,
     'uct-built-by': builtBy,
   };

@@ -21,17 +21,31 @@ describe('artifactKey', () => {
 });
 
 describe('artifactMetadata', () => {
-  it('maps the build identity env to uct-* object metadata', () => {
+  it('stamps uct-version with the full stamp when one is given', () => {
     const md = artifactMetadata(
       { UNITSYNC_SOURCE_REF: 'develop', UNITSYNC_COMMIT_SHA: 'abc123f0000', UNITSYNC_VERSION: '1.4.0' },
       '2026-07-09T00:00:00.000Z',
       'sandjaie',
+      '1.4.0+develop.abc123f',
     );
     assert.equal(md['uct-source-ref'], 'develop');
     assert.equal(md['uct-commit-sha'], 'abc123f0000');
-    assert.equal(md['uct-version'], '1.4.0');
+    // full stamp, not the bare idEnv.UNITSYNC_VERSION — this must match what the
+    // rebuild deploy path writes to live index.html (frontendStampBody's format)
+    // or liveArtifactKey's version match never fires.
+    assert.equal(md['uct-version'], '1.4.0+develop.abc123f');
     assert.equal(md['uct-built-at'], '2026-07-09T00:00:00.000Z');
     assert.equal(md['uct-built-by'], 'sandjaie');
+  });
+
+  it('falls back to the bare version when stamp is null (pre-#963 worktree)', () => {
+    const md = artifactMetadata(
+      { UNITSYNC_SOURCE_REF: 'develop', UNITSYNC_COMMIT_SHA: 'abc123f0000', UNITSYNC_VERSION: '1.4.0' },
+      '2026-07-09T00:00:00.000Z',
+      'sandjaie',
+      null,
+    );
+    assert.equal(md['uct-version'], '1.4.0');
   });
 });
 

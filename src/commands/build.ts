@@ -28,6 +28,7 @@ import { materializeSourceRef, cleanGitEnv, taggableRefOf, type SourceRef } from
 import { sourceRefToBuildEnv } from '../build/deployment-env.js';
 import { buildFrontendApp, frontendLabel } from '../build/frontends.js';
 import { artifactKey, artifactMetadata, packArtifact, uploadArtifact } from '../build/frontend-artifact.js';
+import { frontendStampBody } from '../build/frontend-identity.js';
 import { safeUsername } from '../audit.js';
 
 export type BuildTargetKey = BackendImage | 'cac' | 'platform';
@@ -174,7 +175,12 @@ export async function buildTargetsForSelection(
       const key = artifactKey(target, sourceRef, sha, envKey);
       reporter.stageProgress('build', `Packing ${frontendLabel(target)} artifact → ${key}`);
       const buf = await packArtifact(outputDir);
-      await uploadArtifact(clients, key, buf, artifactMetadata(idEnv, new Date().toISOString(), safeUsername()));
+      // Full stamp (not the bare idEnv.UNITSYNC_VERSION) so this artifact's
+      // uct-version matches what a rebuild deploy later writes to live
+      // index.html — the rollback LIVE-lock match requires identical formats
+      // on both deploy paths (see frontend-artifact.ts's artifactMetadata).
+      const stamp = await frontendStampBody(idEnv, root);
+      await uploadArtifact(clients, key, buf, artifactMetadata(idEnv, new Date().toISOString(), safeUsername(), stamp));
       reporter.stageDetail('build', [`${frontendLabel(target)} artifact uploaded (${(buf.length / 1e6).toFixed(1)} MB) ✔`]);
     } catch (e) {
       reporter.stageFailed('build', `${frontendLabel(target)} build failed: ${(e as Error).message}`);
