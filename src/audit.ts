@@ -9,7 +9,8 @@
  *   NEVER break the operation it records — every write/echo failure warns and
  *   continues.
  * Consumers: index.ts, commands/deploy-orchestration.ts, commands/rollback.ts,
- *   commands/prune.ts, ui/shell/Shell.tsx, commands/build.ts.
+ *   commands/prune.ts, ui/shell/Shell.tsx, commands/build.ts,
+ *   commands/deploy-frontend.ts (deployFrontendFromArtifact).
  * Feature: UnitSync deploy control tower — deploy audit trail (UCT-5).
  */
 

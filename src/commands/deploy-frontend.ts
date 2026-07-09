@@ -7,8 +7,8 @@
  *   /index.html invalidation. Structured result per app; throws only on
  *   unexpected AWS errors. Reported through the shared DeployReporter.
  * Consumers: commands/deploy-orchestration.ts (the shared deploy leaf),
- *   audit.ts (FrontendDeployResult type), ui/shell/Shell.tsx,
- *   commands/rollback.ts, tests.
+ *   audit.ts (FrontendDeployResult type; also imported here to record the
+ *   from-artifact audit entry), ui/shell/Shell.tsx, commands/rollback.ts, tests.
  * Feature: UnitSync deploy control tower — frontend deploy orchestration.
  */
 import { rm } from 'node:fs/promises';
@@ -25,6 +25,7 @@ import { frontendStampBody } from '../build/frontend-identity.js';
 import { downloadAndUnpack } from '../aws/artifacts.js';
 import { ARTIFACTS_BUCKET } from '../config/shared.js';
 import { silentReporter, type DeployReporter } from '../ui/deploy-view/reporter.js';
+import { recordAudit, buildFrontendDeployAuditRecord } from '../audit.js';
 
 export type FrontendFailedStage = 'gate' | 'preflight' | 'build' | 'sync' | 'invalidate';
 
@@ -157,8 +158,27 @@ function sourceRefSha(ref: SourceRef): string {
  *  artifacts bucket — same gate/preflight/sync/invalidate as deployFrontends,
  *  but skips materialize+build entirely: downloadAndUnpack replaces them, and
  *  the index.html stamp is read back from the artifact's own S3 metadata
- *  (written at build time by build/frontend-artifact.ts) rather than recomputed. */
+ *  (written at build time by build/frontend-artifact.ts) rather than recomputed.
+ *
+ * Records ONE audit entry per call (UCT-5) regardless of outcome — the single
+ * choke point for every from-artifact deploy caller (the primary deploy/migrate
+ * flow, the standalone "Deploy from artifact" menu action, and rollback, which
+ * IS a from-artifact deploy of an older key) so none of them can silently skip
+ * the audit trail the way only some of them used to. */
 export async function deployFrontendFromArtifact(
+  clients: AwsClients,
+  env: EnvConfig,
+  args: { readonly app: FrontendAppKey; readonly artifactKey: string },
+  deps: { readonly reporter?: DeployReporter } = {},
+): Promise<FrontendDeployResult> {
+  const result = await deployFrontendFromArtifactImpl(clients, env, args, deps);
+  recordAudit(
+    buildFrontendDeployAuditRecord({ envKey: env.key, results: [result], artifact: args.artifactKey }),
+  );
+  return result;
+}
+
+async function deployFrontendFromArtifactImpl(
   clients: AwsClients,
   env: EnvConfig,
   args: { readonly app: FrontendAppKey; readonly artifactKey: string },
