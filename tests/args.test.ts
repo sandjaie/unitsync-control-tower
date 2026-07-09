@@ -51,7 +51,7 @@ describe('parseArgs', () => {
       'backend',
     ]);
 
-    assert.deepEqual(parsed.targets, ['backend', 'cac', 'platform', 'docs', 'flyway']);
+    assert.deepEqual(parsed.targets, ['backend', 'cac', 'platform', 'flyway']);
   });
 
   it('rejects unknown options and targets with clear errors', () => {

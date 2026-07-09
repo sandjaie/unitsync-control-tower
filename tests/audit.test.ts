@@ -192,11 +192,27 @@ describe('buildFrontendDeployAuditRecord', () => {
   it('reports ok:false and the failed stage when any app failed', () => {
     const results: FrontendDeployResult[] = [
       { key: 'cac', ok: true, bucket: 'b1', distributionId: 'd1', invalidationId: 'i1' },
-      { key: 'docs', ok: false, failedStage: 'sync', bucket: 'b2', reason: 'AccessDenied' },
+      { key: 'platform', ok: false, failedStage: 'sync', bucket: 'b2', reason: 'AccessDenied' },
     ];
     const record = buildFrontendDeployAuditRecord({ envKey: 'staging', results });
     assert.equal(record.ok, false);
     assert.equal(record.action, 'deploy');
-    assert.match(record.detail ?? '', /docs:sync bucket=b2 dist=- inv=-/);
+    assert.match(record.detail ?? '', /platform:sync bucket=b2 dist=- inv=-/);
+  });
+
+  it('records the deployed artifact key when given (from-artifact deploy, no rebuild)', () => {
+    const results: FrontendDeployResult[] = [{ key: 'cac', ok: true, bucket: 'b1', distributionId: 'd1' }];
+    const record = buildFrontendDeployAuditRecord({
+      envKey: 'staging',
+      results,
+      artifact: 'frontend/cac/develop-abc1234-staging.tar.gz',
+    });
+    assert.equal(record.artifact, 'frontend/cac/develop-abc1234-staging.tar.gz');
+  });
+
+  it('omits artifact entirely (never a literal undefined prop) when not given', () => {
+    const results: FrontendDeployResult[] = [{ key: 'cac', ok: true, bucket: 'b1', distributionId: 'd1' }];
+    const record = buildFrontendDeployAuditRecord({ envKey: 'staging', results });
+    assert.equal('artifact' in record, false);
   });
 });

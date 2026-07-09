@@ -18,7 +18,7 @@ function stubClients(over: Partial<Record<'s3' | 'cloudfront', unknown>> = {}) {
 const smokeFn = () => Promise.resolve({ ok: true, results: [] });
 
 // Real staging env (so the backend fetchers have every field they read),
-// overriding only `frontends` for the two provisioned apps + docs absent.
+// overriding only `frontends` for the two provisioned apps.
 function envWith(deployEnabled: boolean): EnvConfig {
   return {
     ...resolveEnv('staging'),
@@ -38,7 +38,7 @@ describe('frontendStatuses (via fetchStatusSnapshot)', () => {
     assert.deepEqual(snap.frontends, []);
   });
 
-  it('covers only provisioned apps and excludes docs', async () => {
+  it('covers only provisioned apps', async () => {
     const snap = await fetchStatusSnapshot(stubClients(), envWith(true), { smokeFn });
     assert.deepEqual(
       snap.frontends.map((f) => f.key).sort(),
@@ -111,10 +111,10 @@ describe('frontendRowCells', () => {
     ...over,
   });
 
-  it('pads the key, falls back version→unknown, age→—, cf→CF —', () => {
+  it('pads the key, falls back version→not yet stamped, age→—, cf→CF —', () => {
     const cells = frontendRowCells(fs({}), NOW);
     assert.equal(cells.key, 'cac      '); // padEnd(9)
-    assert.equal(cells.version, 'unknown');
+    assert.equal(cells.version, 'not yet stamped');
     assert.equal(cells.age, '—');
     assert.equal(cells.cf, 'CF —');
     assert.equal(cells.error, null);

@@ -52,7 +52,7 @@ async function liveImageTag(clients: AwsClients, env: EnvConfig): Promise<{ tag:
 }
 
 /** Per-app deployed-frontend state for the status FRONTENDS section. `version`
- * is the `uct-version` stamp on index.html (null → 'unknown'); `error` is set
+ * is the `uct-version` stamp on index.html (null → 'not yet stamped'); `error` is set
  * when a per-app read failed, so the row shows the failure inline. */
 export interface FrontendStatus {
   readonly key: FrontendAppKey;
@@ -90,7 +90,7 @@ async function frontendStatuses(clients: AwsClients, env: EnvConfig): Promise<Fr
   const out: FrontendStatus[] = [];
   for (const key of FRONTEND_KEYS) {
     const app = frontendApp(env, key);
-    if (!app) continue; // unprovisioned (e.g. docs) — not shown
+    if (!app) continue; // unprovisioned in this env — not shown
     try {
       const [head, cf] = await Promise.all([
         headObject(clients, app.bucket, 'index.html'),
@@ -134,7 +134,7 @@ export async function fetchStatusSnapshot(
 /** The plain display cells for one FRONTENDS row — the words the terminal and
  * dashboard both show (coloring stays per-view). `error` non-null signals the
  * failure case; the caller colours it. Pure + exported so a unit test pins the
- * version→'unknown', lastModified→age|'—', and status→'CF …'|'CF —' fallbacks
+ * version→'not yet stamped', lastModified→age|'—', and status→'CF …'|'CF —' fallbacks
  * without mocking clack. */
 export function frontendRowCells(
   f: FrontendStatus,
@@ -149,7 +149,7 @@ export function frontendRowCells(
       : 'CF —';
   return {
     key: f.key.padEnd(9),
-    version: f.version ?? 'unknown',
+    version: f.version ?? 'not yet stamped',
     age: f.lastModified ? `${relativeAge(f.lastModified, nowMs)} ago` : '—',
     cf,
     error: f.error ?? null,

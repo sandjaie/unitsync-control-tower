@@ -5,7 +5,7 @@
  *   the ALB target-group health-check path (the circuit breaker's trigger), and
  *   HTTP health. Absorbs + extends aws-ops.sh `doctor`. Always completes and
  *   prints a per-category report; never throws mid-report.
- * Consumers: index.ts (interactive menu + `doctor` command).
+ * Consumers: index.ts (interactive menu + `doctor` command), ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — doctor/preflight.
  */
 

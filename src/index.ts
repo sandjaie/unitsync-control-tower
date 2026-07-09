@@ -12,19 +12,19 @@ import * as p from '@clack/prompts';
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { resolveEnv, type FrontendAppKey } from './config/environments.js';
-import { makeClients, assertAccount } from './aws/clients.js';
+import { resolveEnv, type FrontendAppKey, type EnvConfig } from './config/environments.js';
+import { makeClients, assertAccount, SsoExpiredError, type AwsClients } from './aws/clients.js';
+import { spawn } from 'node:child_process';
 import { banner } from './ui/theme.js';
-import { pickAction, pickBuildTargets, pickDeployPlan, confirmDeploy, pickSourceRef } from './ui/wizard.js';
+import { runShell } from './ui/shell/Shell.js';
+import { pickBuildTargets, pickDeployPlan, confirmDeploy, pickSourceRef } from './ui/wizard.js';
 import { runDashboard } from './ui/dashboard/Dashboard.js';
 import {
   buildTargetsForSelection,
   frontendDeployBlockedReason,
-  type BuildTargetKey,
 } from './commands/build.js';
-import { deployBackend, migrateOnly, DEFAULT_PRUNE_KEEP, type DeployResult } from './commands/deploy.js';
-import { deployFrontends, type FrontendDeployResult } from './commands/deploy-frontend.js';
-import { clackReporter, type DeployReporter } from './ui/deploy-view/reporter.js';
+import { DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
+import { clackReporter } from './ui/deploy-view/reporter.js';
 import { runDeployView } from './ui/deploy-view/run.js';
 import { repoRoot } from './build/docker.js';
 import {
@@ -34,11 +34,15 @@ import {
   latestReleaseTag,
   ensureManagedClone,
   managedClonePath,
-  sourceRefLabel,
   type SourceRef,
   type SourceRefRequest,
 } from './build/source-ref.js';
-import { configureAudit, recordAudit, buildDeployAuditRecord, buildFrontendDeployAuditRecord } from './audit.js';
+import { configureAudit } from './audit.js';
+import {
+  makeRunDeploy,
+  renderDeployResult,
+  deployFrontendsIfSafe,
+} from './commands/deploy-orchestration.js';
 import { deployDryRun, rollbackDryRun, pruneDryRun, buildDryRun } from './commands/dry-run.js';
 import { showStatus } from './commands/status.js';
 import { showLogs } from './commands/logs.js';
@@ -47,6 +51,47 @@ import { rollbackBackend, rollbackBackendInteractive } from './commands/rollback
 import { pruneTaskDefinitions, pruneTaskDefinitionsInteractive } from './commands/prune.js';
 import { confirmMigrationSafety } from './commands/migration-safety.js';
 import { parseArgs, type ParsedArgs } from './cli/args.js';
+
+/** Run `aws sso login --profile <profile>` interactively (it opens a browser),
+ * resolving true on a clean exit. `stdio: 'inherit'` so the device-code URL and
+ * prompts reach the operator directly. */
+function runSsoLogin(profile: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn('aws', ['sso', 'login', '--profile', profile], { stdio: 'inherit' });
+    child.on('error', () => resolve(false)); // `aws` not on PATH (e.g. aws-vault/granted wrappers)
+    child.on('close', (code) => resolve(code === 0));
+  });
+}
+
+/**
+ * assertAccount, but when the failure is an expired SSO session AND we're in an
+ * interactive TTY (not --ci, not command mode), offer to run `aws sso login`
+ * and retry EXACTLY once. Confirm-first (never auto-spawn): the login opens a
+ * blocking browser flow and `aws` may be a wrapper — the operator decides. Any
+ * non-SSO failure, non-TTY, --ci, declined, or a failed/second login rethrows
+ * so the top-level handler prints it and exits.
+ */
+async function ensureAccount(
+  clients: AwsClients,
+  env: EnvConfig,
+  interactive: boolean,
+): Promise<void> {
+  try {
+    await assertAccount(clients, env);
+  } catch (e) {
+    if (!(e instanceof SsoExpiredError) || !interactive) throw e;
+    p.log.warn(e.message);
+    const go = await p.confirm({ message: `Run \`aws sso login --profile ${env.profile}\` now?` });
+    if (p.isCancel(go) || !go) throw e;
+    if (!(await runSsoLogin(env.profile))) {
+      throw new Error(
+        `\`aws sso login --profile ${env.profile}\` did not complete — run it manually and retry.`,
+        { cause: e },
+      );
+    }
+    await assertAccount(clients, env); // one retry; a real misconfig throws and stops here
+  }
+}
 
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv);
@@ -66,8 +111,11 @@ async function main(): Promise<void> {
   configureAudit({ echo: opts.ci }); // CI wrapper captures audit JSON on stdout
 
   const clients = makeClients(env);
-  if (requiresAccount(action, opts)) {
-    await assertAccount(clients, env); // fail fast on wrong account / no login
+  if (requiresAccount(action)) {
+    // Interactive (no command action, not --ci, real TTY) → offer to run
+    // `aws sso login` on an expired session; otherwise fail fast.
+    const interactive = !action && !opts.ci && Boolean(process.stdout.isTTY);
+    await ensureAccount(clients, env, interactive);
   }
 
   // Command mode — run one action and exit.
@@ -76,21 +124,24 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Interactive mode.
-  process.stdout.write(banner(env.label, env.region));
-  p.intro('UnitSync Control Tower');
-  for (;;) {
-    const choice = await pickAction();
-    if (choice === 'quit') break;
-    // One failed action (transient AWS read, cancelled prompt path, etc.) must
-    // not kill the whole cockpit — report it and return to the menu.
-    try {
-      await runAction(choice, clients, env, repo, { commandMode: false, opts });
-    } catch (err) {
-      p.log.error(err instanceof Error ? err.message : String(err));
-    }
+  // Interactive mode. The Ink shell has no dry-run screens, and its deploy path
+  // does NOT consult opts.dryRun — so `uct --dry-run` with no subcommand would
+  // silently perform a real deploy. Reject it loudly instead of mutating; the
+  // no-mutation preview lives in command mode (`uct deploy --dry-run`).
+  if (rejectsInteractiveDryRun(opts)) {
+    p.log.error('--dry-run is not supported in interactive mode. Run a command instead, e.g. `uct deploy --dry-run`.');
+    process.exitCode = 1;
+    return;
   }
-  p.outro('Tower out.');
+  process.stdout.write(banner(env.label, env.region));
+  await runShell(clients, env, { ...(repo !== undefined ? { repo } : {}), opts });
+}
+
+/** Pure guard (exported for tests): interactive mode has no dry-run screens, so
+ * `uct --dry-run` with no subcommand must be rejected rather than silently
+ * performing a real deploy. Only fires for a dry-run with no action. */
+export function rejectsInteractiveDryRun(opts: ParsedArgs): boolean {
+  return Boolean(opts.dryRun) && !opts.action;
 }
 
 /** Dispatch one action (shared by interactive + command mode). Exported for
@@ -159,7 +210,11 @@ export async function runAction(
         p.log.info('No build targets selected.');
         break;
       }
-      const built = await buildTargetsForSelection(clients, env, targets, sourceRef);
+      // Pass clackReporter (not the silent default): its stageLog writes each
+      // docker/npm line to stdout, so `uct build` still shows build output. The
+      // build helpers pipe output through onLine → reporter.stageLog; with the
+      // silent default those lines would be dropped (the build would go dark).
+      const built = await buildTargetsForSelection(clients, env, targets, sourceRef, env.key, clackReporter());
       if (built.images.length > 0) {
         p.log.success(
           `Built + pushed: ${built.images.map((b) => `${b.target}@${b.digest.slice(0, 15)}…`).join(', ')}`,
@@ -222,55 +277,10 @@ export async function runAction(
       // through clackReporter — byte-for-byte today's spinner/note output; an
       // interactive TTY mounts the live Ink deploy panel instead. Both paths
       // run the SAME runDeploy closure so the audit trail is identical.
+      // The deploy sequence itself lives in commands/deploy-orchestration.ts,
+      // shared with the interactive shell (ui/shell/Shell.tsx) so it can't drift.
       const interactiveTty = !ctx.commandMode && !ctx.opts.ci && Boolean(process.stdout.isTTY);
-      const auditAction = plan.deployBackend ? ('deploy' as const) : ('migrate' as const);
-      const requiredTargets: BuildTargetKey[] = [
-        ...(plan.deployBackend ? (['backend'] as const) : []),
-        ...(plan.runMigrate ? (['flyway'] as const) : []),
-      ];
-
-      const runDeploy = async (reporter: DeployReporter): Promise<DeployResult> => {
-        const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, reporter);
-        const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
-        const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
-        if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');
-        if (plan.runMigrate && !migrateRef) throw new Error('build did not produce a flyway image');
-        const auditImages = [backendRef, migrateRef].filter((ref): ref is string => Boolean(ref));
-        try {
-          const result = plan.deployBackend
-            ? await deployBackend(clients, env, {
-                runMigrate: plan.runMigrate,
-                backendImage: backendRef ?? '',
-                migrateImage: migrateRef ?? '',
-                pruneKeep,
-              }, { reporter })
-            : await migrateOnly(clients, env, migrateRef ?? '', pruneKeep, { reporter });
-          recordAudit(
-            buildDeployAuditRecord({
-              envKey: env.key,
-              action: auditAction,
-              result,
-              images: auditImages,
-              ...(built.gitSha ? { gitSha: built.gitSha } : {}),
-              ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
-            }),
-          );
-          return result;
-        } catch (e) {
-          // Thrown paths (in-flight refusal, register failure after a migration
-          // was applied, …) are exactly what forensics needs recorded (UCT-5).
-          recordAudit({
-            env: env.key,
-            action: auditAction,
-            ok: false,
-            images: auditImages,
-            ...(built.gitSha ? { gitSha: built.gitSha } : {}),
-            ...(built.sourceRef ? { sourceRefLabel: sourceRefLabel(built.sourceRef) } : {}),
-            detail: `threw: ${(e as Error).message}`,
-          });
-          throw e;
-        }
-      };
+      const runDeploy = makeRunDeploy(clients, env, plan, sourceRef, pruneKeep);
 
       if (interactiveTty) {
         const outcome = await runDeployView(env.label, runDeploy);
@@ -287,8 +297,7 @@ export async function runAction(
           renderDeployResult(outcome.result, plan.deployBackend);
         }
       } else {
-        const reporter = clackReporter();
-        const result = await runDeploy(reporter);
+        const result = await runDeploy(clackReporter());
         backendOk = result.ok;
         renderDeployResult(result, plan.deployBackend);
       }
@@ -297,33 +306,7 @@ export async function runAction(
       // Frontends share the one resolved sourceRef. The Ink deploy view (if any)
       // is scoped to runDeploy above and has unmounted by now, so frontends
       // always report through the plain clack reporter — never the Ink panel.
-      // Gate: a frontends-only run is always safe; when a backend/migrate was
-      // also ticked, only publish the UI after that rollout actually completed
-      // (not failed, not detached) so we never ship UI against a backend/schema
-      // that wasn't rolled out or is still in flight on ECS.
-      const frontendsSafeToRun = (!plan.deployBackend && !plan.runMigrate) || backendOk;
-      if (plan.frontends.length > 0 && frontendsSafeToRun) {
-        const feResults = await deployFrontends(
-          clients,
-          env,
-          { apps: plan.frontends, sourceRef },
-          { reporter: clackReporter() },
-        );
-        renderFrontendResults(feResults);
-        // UCT-5: the S3/CloudFront mutations must be audited too.
-        recordAudit(
-          buildFrontendDeployAuditRecord({
-            envKey: env.key,
-            results: feResults,
-            sourceRefLabel: sourceRefLabel(sourceRef),
-          }),
-        );
-      } else if (plan.frontends.length > 0) {
-        p.log.warn(
-          'Skipping frontend deploy — backend deploy did not complete successfully (or was detached). Re-run frontends after the backend succeeds.',
-        );
-        if (process.exitCode === undefined) process.exitCode = 1;
-      }
+      await deployFrontendsIfSafe(clients, env, plan, sourceRef, backendOk, clackReporter());
       break;
     }
     default:
@@ -377,41 +360,12 @@ async function resolveDeployPlan(ctx: {
   return pickDeployPlan();
 }
 
-/** Print each frontend deploy outcome: bucket + up/stale counts on success,
- *  failing stage + reason on failure. */
-function renderFrontendResults(results: FrontendDeployResult[]): void {
-  for (const r of results) {
-    if (r.ok) {
-      p.log.success(
-        `${r.key} → ${r.bucket}  ✓ synced (${r.uploaded ?? 0} up · ${r.deleted ?? 0} stale) · invalidated /index.html`,
-      );
-    } else {
-      p.log.error(`${r.key} failed at ${r.failedStage}: ${r.reason}`);
-    }
-  }
-}
-
-function renderDeployResult(
-  result: Awaited<ReturnType<typeof deployBackend>>,
-  deployedBackend: boolean,
-): void {
-  if (result.ok) {
-    if (deployedBackend) p.log.success(`Deployed ${result.deployedTaskDef ?? ''} — smoke green.`);
-    else p.log.success('Migration completed; no backend rollout attempted.');
-    return;
-  }
-  p.log.error(
-    `Deploy failed at '${result.failedStage}'.${result.rolledBackTo ? ` Rolled back to ${result.rolledBackTo}.` : ''}`,
-  );
-  process.exitCode = 1;
-}
-
-function requiresAccount(action: string | undefined, opts: ParsedArgs): boolean {
+export function requiresAccount(action: string | undefined): boolean {
   if (!action) return true; // interactive mode can pick any AWS-backed action
   if (action === 'help') return false;
-  if (action === 'build' && opts.targets) {
-    return opts.targets.some((target) => target === 'backend' || target === 'flyway');
-  }
+  // Every build now mutates the cloud: backend/flyway push to ECR, frontends
+  // upload an artifact to S3 — so `build` always needs the account guard first.
+  // (Previously frontend-only builds were purely local; that carve-out is gone.)
   return ['deploy', 'migrate', 'build', 'status', 'logs', 'doctor', 'rollback', 'prune'].includes(action);
 }
 
@@ -433,7 +387,7 @@ Options:
   --repo PATH                      Local app repo path, as-is (default: ~/dev/unitsync); no fetch
   --ref VALUE                      unitsync-core ref to build: develop, latest, a tag, branch, or sha
                                     (fetched via a managed clone; mutually exclusive with --repo)
-  --targets LIST                   Build targets: backend,flyway,cac,platform,docs,frontends,all
+  --targets LIST                   Build targets: backend,flyway,cac,platform,frontends,all
   --yes, -y                        Skip confirmation gates for write commands
   --ci                             Noninteractive mode; implies --yes
   --skip-migrate, --no-migrate     Deploy backend without running Flyway
@@ -456,6 +410,16 @@ const invokedAsEntry =
   process.argv[1] !== undefined &&
   import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
 if (invokedAsEntry) {
+  // Backstop for the interactive Ink shell: its screens fire async work from
+  // effects/handlers that can't be awaited by main(). A guarded site is the
+  // first line of defence (see Shell.tsx), but any future unguarded
+  // `void asyncThing()` would otherwise crash the process on Node ≥22. Report
+  // and exit non-zero instead of dying with a raw stack trace. Registered only
+  // when run as the CLI so importing this module (tests) installs no global.
+  process.on('unhandledRejection', (reason) => {
+    p.log.error(`Unexpected error: ${reason instanceof Error ? reason.message : String(reason)}`);
+    process.exit(1);
+  });
   main().catch((err) => {
     p.log.error(err instanceof Error ? err.message : String(err));
     process.exit(1);

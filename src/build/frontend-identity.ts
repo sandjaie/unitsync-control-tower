@@ -7,7 +7,7 @@
  *   the footer identity minus the '<surface>@' prefix, so the two cannot drift.
  *   A pre-#963 worktree (no such script) → null: the deploy proceeds unstamped
  *   and status shows 'unknown'.
- * Consumers: commands/deploy-frontend.ts, tests.
+ * Consumers: commands/deploy-frontend.ts, commands/build.ts, tests.
  * Feature: UnitSync deploy control tower — frontend deploy identity.
  */
 import { pathToFileURL } from 'node:url';

@@ -41,7 +41,7 @@ src/
 ├── cli/
 │   └── args.ts           argv parsing (flags, targets, validation) — no side effects
 ├── config/
-│   └── environments.ts   SINGLE SOURCE OF TRUTH for every AWS resource name (from infra outputs)
+│   └── environments.ts   SINGLE SOURCE OF TRUTH for every AWS resource name (from infra outputs); ARTIFACTS_BUCKET too (account-level)
 ├── aws/                  thin, typed SDK wrappers — one concern each
 │   ├── clients.ts        profile-pinned SDK client factory + assertAccount() guard
 │   ├── ecs.ts            register-revision, migrate gate, roll, waiters, previous-revision, prune
@@ -49,11 +49,13 @@ src/
 │   ├── alb.ts            target-group health-check path read
 │   ├── logs.ts           CloudWatch reads
 │   ├── health.ts         /healthz + /readyz probes
+│   ├── artifacts.ts      list/download frontend artifacts from the shared bucket + LIVE-lock rollback rows (GetObject + untar)
 │   └── status.ts         read-only service/task/RDS/secret status + per-app frontend deploy identity/CloudFront state
 ├── build/
 │   ├── docker.ts         docker buildx/push (the two opposite contexts, amd64, GIT_SHA + UNITSYNC_* identity build-args on backend)
 │   ├── source-ref.ts     managed read-only clone of unitsync-core + --ref resolution
-│   ├── frontends.ts      CAC/platform/docs build → S3 sync → CloudFront invalidate (docs build-only, not provisioned)
+│   ├── frontends.ts      cac/platform build (buildFrontendApp: bakes per-env VITE_*); the one env-aware frontend builder
+│   ├── frontend-artifact.ts  producer: artifact key/metadata + pack (tar.gz) + upload to the shared S3 bucket
 │   ├── deployment-env.ts UNITSYNC_* build/identity env from a SourceRef (feeds the #963 footer + the S3 stamp)
 │   └── frontend-identity.ts  index.html deploy-stamp body, reusing #963's slugify/versionFrom from the worktree
 ├── commands/             one file per user action — orchestration, no raw SDK
@@ -62,7 +64,16 @@ src/
 │   ├── migration-safety.ts  additive-only SQL preflight before Flyway
 │   ├── build.ts  status.ts  logs.ts  doctor.ts  rollback.ts  prune.ts
 └── ui/
-    ├── wizard.ts         @clack/prompts flows (action menu, target selection, confirm)
+    ├── wizard.ts         command-mode @clack prompts (build/deploy target selection, confirm, source-ref) + shared option-builders/types
+    ├── shell/            the unified Ink nav shell — the primary interactive entry (runShell)
+    │   ├── Shell.tsx         screen-stack driver: mounts selection screens, unmounts+runs heavy views, remounts
+    │   ├── screen-stack.ts   pure stack model (push/pop/replace/breadcrumb, tested)
+    │   ├── Frame.tsx         persistent header (env·region·breadcrumb) + footer (HelpBar) on every screen
+    │   ├── MenuScreen/SourceRefScreen/EnvScreen/DeployPlanScreen/BuildTargetsScreen.tsx  Ink selection screens
+    │   ├── ConfirmScreen/ConfirmQuitScreen/TextInputScreen.tsx  confirm gate, root-quit confirm, custom-ref entry
+    │   ├── text-input-state.ts  pure text-input reducer (tested)
+    │   ├── log-buffer.ts     pure scroll-window math for the LogPane (tested, incl. >500-line regression)
+    │   └── LogPane.tsx       fixed scrollable pane for captured docker/npm build output
     ├── theme.ts          banner, glyphs, emerald accent — the "wow"
     ├── format.ts         shared display formatters (shortArn)
     ├── help-bar.tsx      shared context-aware navigation help bar (every Ink screen)

@@ -8,7 +8,9 @@
  *   for CI so the future GitHub Actions wrapper can capture it. Auditing must
  *   NEVER break the operation it records — every write/echo failure warns and
  *   continues.
- * Consumers: index.ts, commands/rollback.ts, commands/prune.ts.
+ * Consumers: index.ts, commands/deploy-orchestration.ts, commands/rollback.ts,
+ *   commands/prune.ts, ui/shell/Shell.tsx, commands/build.ts,
+ *   commands/deploy-frontend.ts (deployFrontendFromArtifact).
  * Feature: UnitSync deploy control tower — deploy audit trail (UCT-5).
  */
 
@@ -36,6 +38,9 @@ export interface AuditRecord {
   readonly preDeployLive?: string;
   readonly deployedTaskDef?: string;
   readonly rolledBackTo?: string;
+  /** The artifact bucket key deployed, when the run was a from-artifact
+   * frontend deploy (not a rebuild) — e.g. `frontend/cac/develop-abc1234-staging.tar.gz`. */
+  readonly artifact?: string;
   /**
    * Free-text context (truncated to 500 chars). NEVER route error text from
    * credential-bearing paths (ECR login, docker login) into this field — it
@@ -99,6 +104,10 @@ export function buildFrontendDeployAuditRecord(args: {
   readonly envKey: string;
   readonly results: readonly FrontendDeployResult[];
   readonly sourceRefLabel?: string;
+  /** The artifact key deployed, when this run was a from-artifact deploy
+   * (not a rebuild) — recorded so the audit trail shows which artifact went
+   * out, not just which apps. */
+  readonly artifact?: string;
 }): AuditInput {
   const detail = args.results
     .map(
@@ -112,6 +121,7 @@ export function buildFrontendDeployAuditRecord(args: {
     action: 'deploy',
     ok: args.results.every((r) => r.ok),
     ...(args.sourceRefLabel ? { sourceRefLabel: args.sourceRefLabel } : {}),
+    ...(args.artifact ? { artifact: args.artifact } : {}),
     detail,
   };
 }
@@ -150,7 +160,10 @@ export function recordAudit(input: AuditInput): void {
   }
 }
 
-function safeUsername(): string {
+/** Local username, or '(unknown)' if unavailable — never throws. Exported for
+ * reuse by build/frontend-artifact provenance (`built-by`), so both audit
+ * records and artifact metadata agree on "who". */
+export function safeUsername(): string {
   try {
     return userInfo().username;
   } catch {

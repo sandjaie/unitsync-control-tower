@@ -8,7 +8,8 @@
  *   backend/src/version.ts on /internal/version). Captures the pushed immutable
  *   digest from buildx metadata for deploy.
  * Consumers: commands/build.ts, commands/migration-safety.ts,
- *   commands/dry-run.ts, commands/status.ts, index.ts, aws/ecs.ts.
+ *   commands/dry-run.ts, commands/status.ts, index.ts, aws/ecs.ts,
+ *   ui/shell/Shell.tsx, build/frontend-artifact.ts, build/source-ref.ts.
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 
@@ -17,6 +18,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createInterface } from 'node:readline';
 import type { EnvConfig } from '../config/environments.js';
 import type { EcrLogin } from '../aws/ecr.js';
 import type { BuildIdentityEnv } from './deployment-env.js';
@@ -81,13 +83,30 @@ export function buildTargets(env: EnvConfig): Record<BackendImage, BuildTarget> 
   };
 }
 
-/** Run a command, streaming output; reject on non-zero exit. */
-function run(cmd: string, args: string[], opts: { cwd: string; input?: string }): Promise<void> {
+/** Run a command, streaming output; reject on non-zero exit. When `onLine` is
+ * given, stdout/stderr are piped (instead of inherited) and each line is
+ * forwarded to it — the seam that lets the Ink LogPane capture build output
+ * instead of it spilling raw to the terminal. */
+function run(
+  cmd: string,
+  args: string[],
+  opts: { cwd: string; input?: string; onLine?: (line: string) => void },
+): Promise<void> {
   return new Promise((res, rej) => {
-    const child = spawn(cmd, args, { cwd: opts.cwd, stdio: opts.input ? ['pipe', 'inherit', 'inherit'] : 'inherit' });
+    const stdio = opts.onLine ? 'pipe' : 'inherit';
+    const child = spawn(cmd, args, {
+      cwd: opts.cwd,
+      stdio: [opts.input ? 'pipe' : 'inherit', stdio, stdio],
+    });
     if (opts.input) {
       child.stdin?.write(opts.input);
       child.stdin?.end();
+    }
+    if (opts.onLine) {
+      for (const stream of [child.stdout, child.stderr]) {
+        if (!stream) continue;
+        createInterface({ input: stream }).on('line', (line) => opts.onLine?.(line));
+      }
     }
     child.on('error', rej);
     child.on('close', (code) =>
@@ -143,7 +162,7 @@ function slugify(value: string): string {
   return value.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
 }
 
-function tagPrefix(ref: TaggableRef): string {
+export function tagPrefix(ref: TaggableRef): string {
   switch (ref.kind) {
     case 'develop':
       return 'develop';
@@ -253,6 +272,7 @@ export async function buildAndPush(
   gitSha: string,
   taggableRef: TaggableRef,
   identity: BuildIdentityEnv,
+  onLine?: (line: string) => void,
 ): Promise<{ tag: string; digest: string }> {
   const tag = deployTag(taggableRef, gitSha);
   const ref = `${env.ecr.registry}/${target.repo}:${tag}`;
@@ -260,7 +280,10 @@ export async function buildAndPush(
   const metadataFile = join(metaDir, `${target.image}.json`);
 
   try {
-    await run('docker', buildxArgs(target, ref, metadataFile, gitSha, identity), { cwd: root });
+    await run('docker', buildxArgs(target, ref, metadataFile, gitSha, identity), {
+      cwd: root,
+      ...(onLine ? { onLine } : {}),
+    });
     const digest = await readDigest(metadataFile);
     return { tag, digest };
   } finally {
@@ -292,3 +315,8 @@ export function digestFromBuildMetadata(raw: string, source = 'buildx metadata')
   }
   return digest;
 }
+
+/** Test seam: `run` is pure subprocess plumbing but kept module-private so
+ * production callers can't bypass buildAndPush/dockerLogin. Exposed here for
+ * node:test only. */
+export const runForTest = run;

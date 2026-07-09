@@ -8,7 +8,10 @@
  *   'local') and never require UNITSYNC_READ_TOKEN.
  * Consumers: ui/wizard.ts (pickSourceRef), commands/build.ts,
  *   commands/dry-run.ts, commands/migration-safety.ts,
- *   commands/deploy-frontend.ts, build/deployment-env.ts, index.ts.
+ *   commands/deploy-frontend.ts, commands/deploy-orchestration.ts,
+ *   build/deployment-env.ts, index.ts,
+ *   ui/shell/SourceRefScreen.tsx, ui/shell/Shell.tsx,
+ *   build/frontend-artifact.ts.
  * Feature: UnitSync deploy control tower — source-ref selection.
  */
 
@@ -18,6 +21,7 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { TaggableRef } from './docker.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -49,6 +53,25 @@ export type SourceRef =
   | { readonly kind: 'branch'; readonly name: string; readonly sha: string; readonly label: string }
   | { readonly kind: 'custom'; readonly value: string; readonly sha: string; readonly label: string }
   | { readonly kind: 'local'; readonly path: string };
+
+/** Map a resolved SourceRef to the taggable-ref shape deployTag needs. Lives
+ * here (not commands/build.ts, its original home) to avoid an import cycle:
+ * build/frontend-artifact.ts needs it too, and commands/build.ts imports
+ * frontend-artifact.ts. */
+export function taggableRefOf(ref: SourceRef): TaggableRef {
+  switch (ref.kind) {
+    case 'develop':
+      return { kind: 'develop' };
+    case 'release':
+      return { kind: 'release', tag: ref.tag };
+    case 'branch':
+      return { kind: 'branch', name: ref.name };
+    case 'custom':
+      return { kind: 'custom', value: ref.value };
+    case 'local':
+      return { kind: 'local' };
+  }
+}
 
 /** The uct home directory: $UCT_HOME, else $HOME/.uct. */
 function uctHome(): string {

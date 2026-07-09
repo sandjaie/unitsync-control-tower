@@ -29,6 +29,7 @@ export interface DeployViewState {
   readonly failure: { readonly stage: DeployStage; readonly message: string } | null;
   readonly notes: readonly { readonly kind: NoteKind; readonly lines: readonly string[] }[];
   readonly ok: boolean | null;
+  readonly logLines: readonly string[];
 }
 
 export const STAGE_ORDER: readonly DeployStage[] = [
@@ -51,6 +52,8 @@ const TERMINAL_STAGE: DeployStage = 'prune';
 
 const DETAIL_MAX = 8;
 
+export const LOG_LINES_MAX = 500;
+
 export const INITIAL_DEPLOY_STATE: DeployViewState = {
   stages: STAGE_ORDER.map((stage) => ({ stage, label: stage, phase: 'pending' })),
   activeStage: null,
@@ -58,6 +61,7 @@ export const INITIAL_DEPLOY_STATE: DeployViewState = {
   failure: null,
   notes: [],
   ok: null,
+  logLines: [],
 };
 
 function setStage(
@@ -112,6 +116,8 @@ export function reduceDeployEvent(state: DeployViewState, event: DeployEvent): D
       };
     case 'note':
       return { ...state, notes: [...state.notes, { kind: event.kind, lines: event.lines }] };
+    case 'log':
+      return { ...state, logLines: [...state.logLines, event.line].slice(-LOG_LINES_MAX) };
     default:
       return state; // total: unknown events are no-ops
   }

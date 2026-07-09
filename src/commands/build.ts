@@ -1,17 +1,21 @@
 /**
  * File: src/commands/build.ts
  * Purpose: Build + push selected images to ECR and resolve their immutable
- *   digests. Backend + Flyway are fully wired; frontend targets (cac/platform/
- *   docs) build locally here — frontend DEPLOY (S3 sync + CloudFront invalidation)
+ *   digests. Backend + Flyway are fully wired; frontend targets (cac/platform)
+ *   build locally here — frontend DEPLOY (S3 sync + CloudFront invalidation)
  *   lives in commands/deploy-frontend.ts.
  * Consumers: index.ts, cli/args.ts and ui/wizard.ts (target types),
- *   commands/dry-run.ts (gitSha) — the build wizard + the deploy path.
+ *   commands/dry-run.ts (gitSha), commands/deploy-orchestration.ts,
+ *   ui/shell/BuildTargetsScreen.tsx (target types),
+ *   ui/shell/Shell.tsx — the build wizard + the deploy path.
  * Feature: UnitSync deploy control tower — build orchestration.
  */
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import type { AwsClients } from '../aws/clients.js';
-import type { EnvConfig } from '../config/environments.js';
+import type { EnvConfig, EnvKey, FrontendAppKey } from '../config/environments.js';
+import { frontendApp } from '../config/environments.js';
 import { ecrLogin } from '../aws/ecr.js';
 import { silentReporter, type DeployReporter } from '../ui/deploy-view/reporter.js';
 import {
@@ -20,18 +24,15 @@ import {
   buildAndPush,
   assertAppRepo,
   type BackendImage,
-  type TaggableRef,
 } from '../build/docker.js';
-import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
+import { materializeSourceRef, cleanGitEnv, taggableRefOf, type SourceRef } from '../build/source-ref.js';
 import { sourceRefToBuildEnv } from '../build/deployment-env.js';
-import {
-  buildFrontendTargets,
-  frontendLabel,
-  type FrontendBuildTarget,
-  type FrontendBuildResult,
-} from '../build/frontends.js';
+import { buildFrontendApp, frontendLabel } from '../build/frontends.js';
+import { artifactKey, artifactMetadata, packArtifact, uploadArtifact } from '../build/frontend-artifact.js';
+import { frontendStampBody } from '../build/frontend-identity.js';
+import { safeUsername } from '../audit.js';
 
-export type BuildTargetKey = BackendImage | 'cac' | 'platform' | 'docs';
+export type BuildTargetKey = BackendImage | 'cac' | 'platform';
 
 export interface BuiltImage {
   readonly target: BackendImage;
@@ -41,30 +42,23 @@ export interface BuiltImage {
   readonly ref: string;
 }
 
+export interface FrontendBuildOutput {
+  readonly target: FrontendAppKey;
+  readonly outputDir: string;
+}
+
 export interface BuildResult {
   readonly images: BuiltImage[];
-  readonly frontends: FrontendBuildResult[];
+  readonly frontends: FrontendBuildOutput[];
   /** App-repo commit the backend images were built from (audit trail). */
   readonly gitSha?: string;
   /** The resolved source ref the backend images were built from. */
   readonly sourceRef?: SourceRef;
 }
 
-/** Map a resolved SourceRef to the taggable-ref shape deployTag needs. */
-export function taggableRefOf(ref: SourceRef): TaggableRef {
-  switch (ref.kind) {
-    case 'develop':
-      return { kind: 'develop' };
-    case 'release':
-      return { kind: 'release', tag: ref.tag };
-    case 'branch':
-      return { kind: 'branch', name: ref.name };
-    case 'custom':
-      return { kind: 'custom', value: ref.value };
-    case 'local':
-      return { kind: 'local' };
-  }
-}
+// taggableRefOf moved to build/source-ref.ts (avoids an import cycle with
+// build/frontend-artifact.ts); re-exported here for existing importers.
+export { taggableRefOf };
 
 /** Resolve the current git SHA of the app repo (full 40-char). */
 export function gitSha(root: string): string {
@@ -110,7 +104,9 @@ export async function buildBackendImages(
     let tag: string;
     let digest: string;
     try {
-      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef, buildEnv));
+      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef, buildEnv, (l) =>
+        reporter.stageLog('build', l),
+      ));
     } catch (e) {
       reporter.stageFailed('build', `${key} build failed: ${(e as Error).message}`);
       throw e;
@@ -129,11 +125,12 @@ export async function buildTargetsForSelection(
   env: EnvConfig,
   targets: readonly BuildTargetKey[],
   sourceRef: SourceRef,
+  envKey: EnvKey,
   reporter: DeployReporter = silentReporter(),
 ): Promise<BuildResult> {
   const backendTargets = targets.filter((t): t is BackendImage => t === 'backend' || t === 'flyway');
-  const frontendTargets = targets.filter((t): t is FrontendBuildTarget =>
-    t === 'cac' || t === 'platform' || t === 'docs',
+  const frontendTargets = targets.filter((t): t is FrontendAppKey =>
+    t === 'cac' || t === 'platform',
   );
 
   // The SHA comes from the SAME resolution the images were tagged/built with —
@@ -146,18 +143,63 @@ export async function buildTargetsForSelection(
   const sha = backendBuild?.gitSha;
 
   const root = await materializeSourceRef(sourceRef);
-  const frontends: FrontendBuildResult[] = [];
+  const frontends: FrontendBuildOutput[] = [];
   // Frontends are the 'build' stage too. When there was no backend build to
   // open the stage, open it here so clack shows a spinner; otherwise reuse the
   // stage backend already started.
   const frontendOpensStage = frontendTargets.length > 0 && backendTargets.length === 0;
   if (frontendOpensStage) reporter.stageStart('build', 'Building frontend artifact(s) locally');
+  // Frontend builds upload to the shared artifact bucket, so the first one that
+  // will actually build must pass the same app-repo marker check backend builds
+  // run — otherwise a mistyped --repo/UNITSYNC_REPO pointing at any dir with a
+  // cac/platform build script could seed a deployable artifact from outside the
+  // app repo. Gate only when a target is genuinely provisioned (so an
+  // all-unprovisioned run still just skips), and only when backend didn't
+  // already validate `root`.
+  let appRepoAsserted = backendTargets.length > 0;
   for (const target of frontendTargets) {
+    const app = frontendApp(env, target);
+    if (!app) {
+      // Not provisioned in this env — skip with a note.
+      reporter.stageDetail('build', [`${frontendLabel(target)} not provisioned for ${env.key} — skipped`]);
+      continue;
+    }
+    if (!appRepoAsserted) {
+      assertAppRepo(root);
+      appRepoAsserted = true;
+    }
     reporter.stageProgress('build', `Building ${frontendLabel(target)} locally`);
     try {
-      const [built] = await buildFrontendTargets(root, [target], sourceRefToBuildEnv(sourceRef, root));
-      if (built) frontends.push(built);
+      const idEnv = sourceRefToBuildEnv(sourceRef, root);
+      const outputDir = await buildFrontendApp(
+        root,
+        app,
+        idEnv,
+        (l) => reporter.stageLog('build', l),
+      );
+      frontends.push({ target, outputDir });
       reporter.stageDetail('build', [`${frontendLabel(target)} built ✔`]);
+
+      // The sha comes from the SAME resolution the backend images were tagged
+      // with when one was built this run (never re-derived, so the artifact
+      // can't drift from the image); for a frontend-only run, derive it from
+      // the identity env — consistent with the #963 stamp baked into the bundle.
+      const sha = backendBuild?.gitSha ?? idEnv.UNITSYNC_COMMIT_SHA;
+      reporter.stageProgress('build', `Packing ${frontendLabel(target)} artifact`);
+      const buf = await packArtifact(outputDir);
+      // Content-address `local` refs: a dirty worktree can produce different
+      // output at the same HEAD sha, so fold a hash of the packed tar into the
+      // key (ignored for non-local refs) — see artifactKey's JSDoc.
+      const contentHash = createHash('sha256').update(buf).digest('hex').slice(0, 8);
+      const key = artifactKey(target, sourceRef, sha, envKey, contentHash);
+      reporter.stageProgress('build', `Uploading ${frontendLabel(target)} artifact → ${key}`);
+      // Full stamp (not the bare idEnv.UNITSYNC_VERSION) so this artifact's
+      // uct-version matches what a rebuild deploy later writes to live
+      // index.html — the rollback LIVE-lock match requires identical formats
+      // on both deploy paths (see frontend-artifact.ts's artifactMetadata).
+      const stamp = await frontendStampBody(idEnv, root);
+      await uploadArtifact(clients, key, buf, artifactMetadata(idEnv, new Date().toISOString(), safeUsername(), stamp));
+      reporter.stageDetail('build', [`${frontendLabel(target)} artifact uploaded (${(buf.length / 1e6).toFixed(1)} MB) ✔`]);
     } catch (e) {
       reporter.stageFailed('build', `${frontendLabel(target)} build failed: ${(e as Error).message}`);
       throw e;

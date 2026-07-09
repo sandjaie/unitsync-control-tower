@@ -20,7 +20,8 @@ Run `uct` with no arguments. It walks you through:
 3. **Targets/plan** — which images to build, or what to deploy. The deploy
    plan also lets you tick **CAC** and/or **Platform Admin** frontends; each
    ticked app runs build → sync to its S3 bucket → CloudFront invalidation.
-   (docs-site is not provisioned yet — ticking it is a no-op/SKIP.)
+   (docs-site is not part of the frontend surface — it cannot be ticked until
+   infra provisions it.)
 4. **Confirmation** — a live-environment write always asks before mutating
 
 **Status is a live view.** Selecting it opens a dashboard that refreshes
@@ -105,8 +106,7 @@ uct prune --env staging --keep 20
 Add `--dry-run` to `build`/`deploy`/`migrate`/`rollback`/`prune` to preview
 without mutating anything — including the resolved source ref, git sha, and
 what would be built/pushed/deregistered. A deploy with frontends ticked also
-previews each app as `build → sync s3://<bucket> → invalidate <distributionId>`
-(and SKIPs any app not provisioned, e.g. docs).
+previews each app as `build → sync s3://<bucket> → invalidate <distributionId>`.
 
 ## Where things live
 

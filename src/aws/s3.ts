@@ -6,12 +6,13 @@
  *   longer present (the `aws s3 sync --delete` equivalent). Pure helpers
  *   (cache/content-type/stale-set) are split out for unit tests; the SDK I/O
  *   is the thin shell.
- * Consumers: commands/deploy-frontend.ts, commands/status.ts, tests.
+ * Consumers: commands/deploy-frontend.ts, commands/status.ts, aws/artifacts.ts,
+ *   commands/rollback.ts, tests.
  * Feature: UnitSync deploy control tower — frontend S3 deploy.
  */
 import { readFile } from 'node:fs/promises';
 import { relative, join, sep, posix, extname } from 'node:path';
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import {
   PutObjectCommand,
   DeleteObjectsCommand,
@@ -63,13 +64,23 @@ export function staleKeys(existing: readonly string[], next: readonly string[]):
   return existing.filter((k) => !keep.has(k));
 }
 
-/** Recursively list files under dir as POSIX-style S3 keys (relative to dir). */
+/** Recursively list files under dir as POSIX-style S3 keys (relative to dir).
+ *  Rejects symlinks (and other non-regular entries) rather than following them:
+ *  a downloaded artifact is untrusted, and a symlink like
+ *  `assets/app.js -> /etc/passwd` would otherwise be read via its target and
+ *  its contents uploaded to a public bucket. Dirents report the link itself
+ *  (like lstat), so this never resolves one. */
 function walkKeys(dir: string, base = dir): string[] {
   const out: string[] = [];
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
-    if (statSync(full).isDirectory()) out.push(...walkKeys(full, base));
-    else out.push(relative(base, full).split(sep).join(posix.sep));
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkKeys(full, base));
+    else if (entry.isFile()) out.push(relative(base, full).split(sep).join(posix.sep));
+    else
+      throw new Error(
+        `Refusing to sync ${base}: '${relative(base, full)}' is not a regular file ` +
+          `(${entry.isSymbolicLink() ? 'symlink' : 'special file'}). Artifacts must contain only files and directories.`,
+      );
   }
   return out;
 }
@@ -107,6 +118,22 @@ export async function syncDir(
   opts: { readonly indexMetadata?: Record<string, string> } = {},
 ): Promise<{ uploaded: number; deleted: number }> {
   const keys = walkKeys(args.dir);
+  // Non-empty floor: this function deletes every live key absent from `dir`, so
+  // a partial `dir` wipes the site. Both callers feed it a built frontend — the
+  // rebuild path from vite's dist/, the artifact path from an untarred artifact
+  // of that same tree — and vite always emits a top-level index.html plus
+  // fingerprinted assets/ (cacheControlFor relies on the same assumption).
+  // `tar` exits 0 on a contentless archive, so refuse here rather than trust
+  // the producer: an index-only tree wouldn't wipe the site to nothing, but it
+  // would delete every JS/CSS asset the page needs.
+  const hasAssets = keys.some((k) => k.startsWith('assets/'));
+  if (!keys.includes('index.html') || !hasAssets) {
+    throw new Error(
+      `Refusing to sync ${args.bucket}: ${args.dir} is not a complete frontend build ` +
+        `(${keys.length} file(s); index.html=${keys.includes('index.html')}, assets/=${hasAssets}). ` +
+        `Syncing it would delete live keys.`,
+    );
+  }
   for (const key of keys) {
     const body = await readFile(join(args.dir, key));
     // Stamp deploy identity onto index.html ONLY (walkKeys yields the top-level

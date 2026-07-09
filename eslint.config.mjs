@@ -6,7 +6,9 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**'],
+    // .superpowers/ is gitignored SDD scratch (briefs/reports/workflow scripts,
+    // not repo source) — never a real lint target.
+    ignores: ['dist/**', 'node_modules/**', 'coverage/**', '.superpowers/**'],
   },
   {
     files: ['**/*.{js,mjs,cjs}'],

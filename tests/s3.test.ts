@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { join } from 'node:path';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { cacheControlFor, contentTypeFor, staleKeys, syncDir, headBucket, headObject } from '../src/aws/s3.js';
 
@@ -82,9 +82,93 @@ describe('syncDir', () => {
     assert.equal(res.deleted, 0); // stub returns no existing keys — see comment above
   });
 
+  // syncDir deletes every live key absent from dir, so an incomplete build wipes
+  // the site. tar exits 0 on a contentless archive, so the artifact deploy path
+  // can reach syncDir with one. Both halves of the floor are checked.
+  for (const [name, seed] of [
+    ['no index.html at all', (d: string) => writeFileSync(join(d, 'stray.js'), 'x')],
+    ['index.html nested, not top-level', (d: string) => {
+      mkdirSync(join(d, 'sub'));
+      writeFileSync(join(d, 'sub', 'index.html'), '<html>');
+    }],
+    ['index.html but no assets/ (would delete every JS/CSS)', (d: string) =>
+      writeFileSync(join(d, 'index.html'), '<html>')],
+  ] as const) {
+    it(`refuses to sync: ${name} — deleting nothing`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
+      seed(dir);
+
+      const sent: string[] = [];
+      const fakeSend = (cmd: { constructor: { name: string } }) => {
+        sent.push(cmd.constructor.name);
+        return Promise.resolve({});
+      };
+      const clients = { s3: { send: fakeSend } } as never;
+
+      await assert.rejects(
+        () => syncDir(clients, { dir, bucket: 'b' }),
+        (err: Error) => {
+          assert.match(err.message, /not a complete frontend build/);
+          return true;
+        },
+      );
+      // The guard must fire before any S3 call — nothing uploaded, nothing deleted.
+      assert.deepEqual(sent, []);
+    });
+  }
+
+  it('rejects a symlink in the dir, never reading its target, sending nothing', async () => {
+    // A poisoned artifact could carry assets/app.js -> /etc/passwd. tar preserves
+    // the link, and following it would upload a host file to a public bucket.
+    // walkKeys must reject the symlink rather than resolve+read it.
+    const secret = mkdtempSync(join(tmpdir(), 'uct-secret-'));
+    const secretFile = join(secret, 'secret.txt');
+    writeFileSync(secretFile, 'TOP-SECRET');
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+    mkdirSync(join(dir, 'assets'));
+    symlinkSync(secretFile, join(dir, 'assets', 'app.js'));
+
+    let uploads = 0;
+    const fakeSend = (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'PutObjectCommand') uploads += 1;
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+
+    await assert.rejects(
+      () => syncDir(clients, { dir, bucket: 'b' }),
+      (err: Error) => {
+        assert.match(err.message, /not a regular file|symlink/);
+        return true;
+      },
+    );
+    // walkKeys throws before the upload loop, so the secret is never read/uploaded.
+    assert.equal(uploads, 0);
+  });
+
+  it('rejects a symlinked directory too (not just symlinked files)', async () => {
+    // A symlink-to-dir reports isDirectory()=false under withFileTypes, so it
+    // must hit the reject branch, not get recursed into (which would re-open the
+    // traversal it closes for files).
+    const outside = mkdtempSync(join(tmpdir(), 'uct-outside-'));
+    writeFileSync(join(outside, 'file.txt'), 'x');
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+    symlinkSync(outside, join(dir, 'assets')); // assets/ is a symlink to an outside dir
+
+    const clients = { s3: { send: () => Promise.resolve({}) } } as never;
+    await assert.rejects(
+      () => syncDir(clients, { dir, bucket: 'b' }),
+      (err: Error) => (assert.match(err.message, /not a regular file|symlink/), true),
+    );
+  });
+
   it('rejects when DeleteObjects reports a per-key error', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
     writeFileSync(join(dir, 'index.html'), '<html>');
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'assets', 'app.4f2a.js'), 'x');
 
     const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
       const name = cmd.constructor.name;
@@ -135,6 +219,8 @@ describe('syncDir', () => {
   it('omits Metadata when opts is absent (backward compatible)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'uct-sync-nometa-'));
     writeFileSync(join(dir, 'index.html'), '<html>');
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'assets', 'app.4f2a.js'), 'x');
     const puts: Record<string, unknown>[] = [];
     const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
       if (cmd.constructor.name === 'PutObjectCommand') puts.push(cmd.input);
@@ -142,7 +228,8 @@ describe('syncDir', () => {
     };
     const clients = { s3: { send: fakeSend } } as never;
     await syncDir(clients, { dir, bucket: 'b' });
-    assert.equal(puts[0]!.Metadata, undefined);
+    const index = puts.find((p) => p.Key === 'index.html');
+    assert.equal(index!.Metadata, undefined);
   });
 });
 

@@ -1,6 +1,6 @@
 {
   "name": "unitsync-control-tower",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "UnitSync Control Tower (uct) — an interactive CLI for building, deploying, and operating the UnitSync backend on AWS (ECS Fargate + ECR + RDS + CloudWatch).",
   "type": "module",
   "private": true,
@@ -12,16 +12,16 @@
     "dist/"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "dev": "tsx src/index.ts",
     "prepare": "npm run build",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:typecheck": "tsc -p tsconfig.test.json --noEmit",
-    "build": "tsc -p tsconfig.json",
+    "test:typecheck": "node node_modules/typescript-7/bin/tsc -p tsconfig.test.json --noEmit",
+    "build": "node node_modules/typescript-7/bin/tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "node node_modules/typescript-7/bin/tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "verify:install": "node scripts/verify-install.mjs",
@@ -44,7 +44,8 @@
     "react": "^19.2.7",
     "@types/node": "^22.7.4",
     "@types/react": "^19.2.17",
-    "typescript": "5.9.3"
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "typescript-7": "npm:typescript@7.0.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
