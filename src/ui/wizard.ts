@@ -22,6 +22,7 @@ import { frontendApp } from '../config/environments.js';
 export type Action =
   | 'build'
   | 'deploy'
+  | 'deployArtifact'
   | 'migrate'
   | 'status'
   | 'logs'
@@ -30,7 +31,7 @@ export type Action =
   | 'doctor'
   | 'quit';
 
-export type DeployTarget = 'migrate' | 'backend' | 'cac' | 'platform' | 'docs';
+export type DeployTarget = 'migrate' | 'backend' | 'cac' | 'platform';
 
 export interface PromptOption<Value extends string> {
   value: Value;
@@ -43,7 +44,6 @@ export const BUILD_TARGET_OPTIONS: PromptOption<BuildTargetKey>[] = [
   { value: 'flyway', label: 'Flyway migrator', hint: 'DB migration image' },
   { value: 'cac', label: 'CAC (frontend)', hint: 'local artifact build' },
   { value: 'platform', label: 'Platform Admin (frontend)', hint: 'local artifact build' },
-  { value: 'docs', label: 'Docs site (frontend)', hint: 'local artifact build' },
 ];
 
 export const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [
@@ -51,10 +51,9 @@ export const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [
   { value: 'backend', label: 'Deploy backend', hint: 'register + roll + smoke' },
   { value: 'cac', label: 'CAC (frontend)', hint: 'build → S3 → CloudFront' },
   { value: 'platform', label: 'Platform Admin (frontend)', hint: 'build → S3 → CloudFront' },
-  { value: 'docs', label: 'Docs site (frontend)', hint: 'not provisioned yet' },
 ];
 
-export const FRONTEND_KEYS: readonly FrontendAppKey[] = ['cac', 'platform', 'docs'];
+export const FRONTEND_KEYS: readonly FrontendAppKey[] = ['cac', 'platform'];
 
 /** Pure: map ticked deploy rows to a plan (split out for unit tests). */
 export function toDeployPlan(targets: readonly DeployTarget[]): {

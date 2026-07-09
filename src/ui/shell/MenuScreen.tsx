@@ -15,6 +15,7 @@ import type { Action } from '../wizard.js';
 
 const ACTION_ROWS: PickerRow[] = [
   { id: 'deploy', label: 'Deploy', badges: ['build-gated rollout'], selectable: true, selected: true },
+  { id: 'deployArtifact', label: 'Deploy frontend from artifact', badges: ['no rebuild'], selectable: true, selected: false },
   { id: 'build', label: 'Build', badges: ['build + push images'], selectable: true, selected: false },
   { id: 'migrate', label: 'Migrate', badges: ['run Flyway gate only'], selectable: true, selected: false },
   { id: 'status', label: 'Status', badges: ['service · tasks · health'], selectable: true, selected: false },

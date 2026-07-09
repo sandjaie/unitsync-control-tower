@@ -13,6 +13,7 @@ import {
   shaFromImageRefTag,
   assertAppRepo,
   repoRoot,
+  tagPrefix,
 } from '../src/build/docker.js';
 import { testEnv } from './fixtures.js';
 
@@ -235,6 +236,16 @@ describe('shaFromDeployTag (recover the live commit sha, incl. bare legacy tags)
     assert.equal(shaFromDeployTag('develop-abc12'), null); // < 7 hex chars
     assert.equal(shaFromDeployTag('latest'), null);
     assert.equal(shaFromDeployTag(`sha256:${'a'.repeat(64)}`), null);
+  });
+});
+
+describe('tagPrefix (artifact key stem)', () => {
+  it('produces a greppable slug per ref kind', () => {
+    assert.equal(tagPrefix({ kind: 'develop' }), 'develop');
+    assert.equal(tagPrefix({ kind: 'release', tag: 'v1.4.0' }), 'release-v1-4-0');
+    assert.equal(tagPrefix({ kind: 'branch', name: 'feature/x' }), 'ref-feature-x');
+    assert.equal(tagPrefix({ kind: 'custom', value: 'abc123' }), 'ref-abc123');
+    assert.equal(tagPrefix({ kind: 'local' }), 'local');
   });
 });
 

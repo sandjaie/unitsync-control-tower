@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
-import { runAction, rejectsInteractiveDryRun } from '../src/index.js';
+import { runAction, rejectsInteractiveDryRun, requiresAccount } from '../src/index.js';
 import { buildBackendImages } from '../src/commands/build.js';
 import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 import { pruneCandidates } from '../src/aws/ecs.js';
@@ -176,7 +176,7 @@ describe('--dry-run previews issue no mutating calls', () => {
     }
   });
 
-  it('deployDryRun previews a frontends-only plan (provisioned build/sync/invalidate, docs skipped)', async () => {
+  it('deployDryRun previews a frontends-only plan (provisioned build/sync/invalidate, unprovisioned skipped)', async () => {
     const root = mkdtempSync(join(tmpdir(), 'uct-fedry-'));
     try {
       mkdirSync(join(root, 'backend'), { recursive: true });
@@ -220,13 +220,13 @@ describe('--dry-run previews issue no mutating calls', () => {
           clients,
           feEnv,
           { kind: 'local', path: root },
-          { deployBackend: false, runMigrate: false, frontends: ['cac', 'docs'] },
+          { deployBackend: false, runMigrate: false, frontends: ['cac', 'platform'] },
         ),
       );
       // Provisioned app previews the full build → sync → invalidate line.
       assert.match(out, /would deploy cac: build → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
-      // Unprovisioned docs is reported as SKIP, not silently dropped.
-      assert.match(out, /would SKIP docs \(not provisioned\)/);
+      // Unprovisioned platform (absent from feEnv.frontends.apps) is reported as SKIP, not silently dropped.
+      assert.match(out, /would SKIP platform \(not provisioned\)/);
       // Still read-only — no mutating AWS call slips in.
       assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
     } finally {
@@ -797,5 +797,23 @@ describe('--json red paths', () => {
     const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ name: string; ok: boolean }> };
     assert.equal(parsed.ok, false);
     assert.equal(parsed.checks.find((c) => c.name === 'ecr')?.ok, false);
+  });
+});
+
+describe('requiresAccount (account guard gates every cloud mutation)', () => {
+  // The frontend build now uploads an artifact to S3, so a command-mode
+  // `uct build --targets cac` mutates the cloud and MUST run assertAccount
+  // first — the old backend/flyway-only carve-out would have skipped it.
+  it('requires the account guard for a frontend-only build', () => {
+    assert.equal(requiresAccount('build'), true);
+  });
+  it('requires it for backend build + deploy/migrate/rollback/prune', () => {
+    for (const a of ['deploy', 'migrate', 'rollback', 'prune']) assert.equal(requiresAccount(a), true);
+  });
+  it('interactive mode (no action) always requires it', () => {
+    assert.equal(requiresAccount(undefined), true);
+  });
+  it('does not require it for help', () => {
+    assert.equal(requiresAccount('help'), false);
   });
 });

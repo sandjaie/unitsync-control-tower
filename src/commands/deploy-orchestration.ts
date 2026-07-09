@@ -3,10 +3,15 @@
  * Purpose: The shared, single-source-of-truth pieces of the gated deploy/migrate
  *   orchestration that BOTH command mode (index.ts's runAction) and interactive
  *   mode (ui/shell/Shell.tsx's runDeployOrMigrate) drive. The two entry points
- *   differ ONLY in how they run/render the backend rollout (command mode branches
+ *   differ in how they run/render the backend rollout (command mode branches
  *   clackReporter vs the Ink deploy view; interactive always uses the Ink view) —
- *   everything below (the build→deploy→audit closure, the frontend-safety gate,
- *   the result renderers) is identical and lives here so it can't drift.
+ *   the build→deploy→audit closure and the result renderers are identical and
+ *   live here so they can't drift. They also differ on frontends: command mode
+ *   (incl. `--ci`) calls deployFrontendsIfSafe here, which rebuilds via
+ *   deploy-frontend.ts's deployFrontends; interactive mode only reuses the pure
+ *   frontendsSafeToRun gate and deploys ticked frontends from an existing
+ *   artifact instead (deployFrontendFromArtifact, no rebuild — an interactive
+ *   `uct deploy` never builds inline).
  *   No deploy/migration/digest logic is reimplemented — this only assembles calls
  *   to deploy.ts / deploy-frontend.ts / audit.ts in the exact order both callers used.
  * Consumers: index.ts, ui/shell/Shell.tsx.
@@ -71,7 +76,7 @@ export function makeRunDeploy(
   const auditAction = auditActionFor(plan);
   const requiredTargets = requiredBuildTargets(plan);
   return async (reporter: DeployReporter): Promise<DeployResult> => {
-    const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, reporter);
+    const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, env.key, reporter);
     const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
     const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
     if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');

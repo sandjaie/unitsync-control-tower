@@ -8,7 +8,8 @@
  * Consumers: ui/list-picker/ListPicker.tsx, ui/list-picker/run.ts,
  *   commands/rollback.ts, commands/prune.ts, tests, ui/shell/MenuScreen.tsx,
  *   ui/shell/SourceRefScreen.tsx, ui/shell/DeployPlanScreen.tsx,
- *   ui/shell/BuildTargetsScreen.tsx, ui/shell/EnvScreen.tsx.
+ *   ui/shell/BuildTargetsScreen.tsx, ui/shell/EnvScreen.tsx, ui/shell/Shell.tsx,
+ *   aws/artifacts.ts.
  * Feature: UnitSync deploy control tower — Phase 3 list navigation.
  */
 

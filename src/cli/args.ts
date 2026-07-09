@@ -30,7 +30,7 @@ export interface ParsedArgs {
   readonly keep?: number;
 }
 
-const ALL_BUILD_TARGETS: readonly BuildTargetKey[] = ['backend', 'flyway', 'cac', 'platform', 'docs'];
+const ALL_BUILD_TARGETS: readonly BuildTargetKey[] = ['backend', 'flyway', 'cac', 'platform'];
 
 /** Minimal arg parsing for operator/CI flags; unknown flags fail clearly. */
 export function parseArgs(argv: string[]): ParsedArgs {
@@ -149,9 +149,9 @@ function parseTargets(raw: string): BuildTargetKey[] {
   const parsed: BuildTargetKey[] = [];
   for (const value of values) {
     if (value === 'all') parsed.push(...ALL_BUILD_TARGETS);
-    else if (value === 'frontends') parsed.push('cac', 'platform', 'docs');
+    else if (value === 'frontends') parsed.push('cac', 'platform');
     else if (isBuildTarget(value)) parsed.push(value);
-    else throw new Error(`Unknown build target '${value}'. Use: backend, flyway, cac, platform, docs, frontends, all.`);
+    else throw new Error(`Unknown build target '${value}'. Use: backend, flyway, cac, platform, frontends, all.`);
   }
   return parsed;
 }

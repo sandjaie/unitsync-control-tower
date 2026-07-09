@@ -1,14 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, copyFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { deployFrontends } from '../src/commands/deploy-frontend.js';
+import { deployFrontends, deployFrontendFromArtifact } from '../src/commands/deploy-frontend.js';
 import { resolveEnv } from '../src/config/environments.js';
 import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 import { sourceRefToBuildEnv } from '../src/build/deployment-env.js';
 import { frontendStampBody } from '../src/build/frontend-identity.js';
+import { packArtifact } from '../src/build/frontend-artifact.js';
+import { auditLogPath, configureAudit, type AuditRecord } from '../src/audit.js';
 
 const sourceRef = { kind: 'local', path: '/tmp/does-not-matter' } as const;
 
@@ -38,9 +40,10 @@ test('gate off → every app reported blocked, nothing built', async () => {
   assert.equal(r.failedStage, 'gate');
 });
 
-test('unconfigured app (docs) → not-provisioned refusal', async () => {
+test('unconfigured app (platform absent from env config) → not-provisioned refusal', async () => {
   const env = resolveEnv('staging');
-  const res = await deployFrontends({} as never, env, { apps: ['docs'], sourceRef });
+  const envNoPlatform = { ...env, frontends: { ...env.frontends, apps: { cac: env.frontends.apps.cac! } } };
+  const res = await deployFrontends({} as never, envNoPlatform, { apps: ['platform'], sourceRef });
   const r = res[0]!;
   assert.equal(r.ok, false);
   assert.equal(r.failedStage, 'gate');
@@ -123,4 +126,173 @@ test('preflight closes its spinner before build reuses the build stage', async (
     buildStartIdx > preflightDoneIdx,
     'build stage must start only after preflight closed its spinner',
   );
+});
+
+test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps uct-version from artifact metadata', async () => {
+  const env = resolveEnv('staging');
+  const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
+  writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
+  const artifactBuf = await packArtifact(src);
+
+  let putIndexMetadata: Record<string, string> | undefined;
+  const sends: string[] = [];
+  const clients = {
+    sts: { send: () => Promise.resolve({ Account: env.accountId }) },
+    s3: {
+      send: (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        sends.push(cmd.constructor.name);
+        if (cmd.constructor.name === 'HeadBucketCommand') return Promise.resolve({});
+        if (cmd.constructor.name === 'HeadObjectCommand') {
+          // The artifact's own S3 metadata (as headed pre-download), distinct
+          // from the index.html metadata written during sync.
+          return Promise.resolve({ Metadata: { 'uct-version': '1.9.0+artifact.abc1234' } });
+        }
+        if (cmd.constructor.name === 'GetObjectCommand') {
+          return Promise.resolve({
+            Body: { transformToByteArray: () => Promise.resolve(new Uint8Array(artifactBuf)) },
+          });
+        }
+        if (cmd.constructor.name === 'PutObjectCommand') {
+          if (cmd.input.Key === 'index.html') {
+            putIndexMetadata = cmd.input.Metadata as Record<string, string> | undefined;
+          }
+          return Promise.resolve({});
+        }
+        if (cmd.constructor.name === 'ListObjectsV2Command') {
+          return Promise.resolve({ Contents: [], IsTruncated: false });
+        }
+        if (cmd.constructor.name === 'DeleteObjectsCommand') return Promise.resolve({});
+        return Promise.resolve({});
+      },
+    },
+    cloudfront: {
+      send: (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
+        if (cmd.constructor.name === 'CreateInvalidationCommand') {
+          return Promise.resolve({ Invalidation: { Id: 'INV123' } });
+        }
+        return Promise.resolve({});
+      },
+    },
+  } as never;
+
+  // buildFrontendApp would shell to npm — proving it never runs is the point
+  // of this test, so there's nothing to stub; if the implementation called it
+  // against this fake `clients`, the run would throw well before returning ok.
+
+  const result = await deployFrontendFromArtifact(clients, env, {
+    app: 'cac',
+    artifactKey: 'frontend/cac/develop-abc1234-staging.tar.gz',
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.uploaded, 1);
+  assert.equal(result.invalidationId, 'INV123');
+  assert.deepEqual(putIndexMetadata, { 'uct-version': '1.9.0+artifact.abc1234' });
+});
+
+test('deployFrontendFromArtifact: a HeadObject throw right after a successful download does not leak the unpacked temp dir', async () => {
+  const env = resolveEnv('staging');
+  const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
+  writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
+  const artifactBuf = await packArtifact(src);
+
+  const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('uct-artifact-')));
+
+  const clients = {
+    sts: { send: () => Promise.resolve({ Account: env.accountId }) },
+    s3: {
+      send: (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'HeadBucketCommand') return Promise.resolve({});
+        if (cmd.constructor.name === 'GetObjectCommand') {
+          return Promise.resolve({
+            Body: { transformToByteArray: () => Promise.resolve(new Uint8Array(artifactBuf)) },
+          });
+        }
+        // downloadAndUnpack succeeds, then this HeadObject (reading the
+        // artifact's own uct-version) throws — the temp dir it just unpacked
+        // into must still get cleaned up (no orphaned mkdtemp).
+        if (cmd.constructor.name === 'HeadObjectCommand') {
+          return Promise.reject(new Error('ThrottlingException'));
+        }
+        return Promise.resolve({});
+      },
+    },
+    cloudfront: {
+      send: (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
+        return Promise.resolve({});
+      },
+    },
+  } as never;
+
+  const result = await deployFrontendFromArtifact(clients, env, {
+    app: 'cac',
+    artifactKey: 'frontend/cac/develop-abc1234-staging.tar.gz',
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.failedStage, 'build');
+
+  const after = readdirSync(tmpdir()).filter((n) => n.startsWith('uct-artifact-') && !before.has(n));
+  assert.deepEqual(after, [], 'no new uct-artifact- temp dir should survive the call');
+});
+
+test('deployFrontendFromArtifact: records ONE audit entry with the artifact key (UCT-5 regression guard)', async () => {
+  const auditDir = mkdtempSync(join(tmpdir(), 'uct-audit-'));
+  process.env.UCT_AUDIT_DIR = auditDir;
+  configureAudit({ echo: false });
+  try {
+    const env = resolveEnv('staging');
+    const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
+    writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
+    const artifactBuf = await packArtifact(src);
+
+    const clients = {
+      sts: { send: () => Promise.resolve({ Account: env.accountId }) },
+      s3: {
+        send: (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+          if (cmd.constructor.name === 'HeadBucketCommand') return Promise.resolve({});
+          if (cmd.constructor.name === 'HeadObjectCommand') {
+            return Promise.resolve({ Metadata: { 'uct-version': '1.9.0+artifact.abc1234' } });
+          }
+          if (cmd.constructor.name === 'GetObjectCommand') {
+            return Promise.resolve({
+              Body: { transformToByteArray: () => Promise.resolve(new Uint8Array(artifactBuf)) },
+            });
+          }
+          if (cmd.constructor.name === 'PutObjectCommand') return Promise.resolve({});
+          if (cmd.constructor.name === 'ListObjectsV2Command') {
+            return Promise.resolve({ Contents: [], IsTruncated: false });
+          }
+          if (cmd.constructor.name === 'DeleteObjectsCommand') return Promise.resolve({});
+          return Promise.resolve({});
+        },
+      },
+      cloudfront: {
+        send: (cmd: { constructor: { name: string } }) => {
+          if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
+          if (cmd.constructor.name === 'CreateInvalidationCommand') {
+            return Promise.resolve({ Invalidation: { Id: 'INV123' } });
+          }
+          return Promise.resolve({});
+        },
+      },
+    } as never;
+
+    await deployFrontendFromArtifact(clients, env, {
+      app: 'cac',
+      artifactKey: 'frontend/cac/develop-abc1234-staging.tar.gz',
+    });
+
+    const lines = readFileSync(auditLogPath(), 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1, 'exactly one audit record per from-artifact deploy');
+    const record = JSON.parse(lines[0]!) as AuditRecord;
+    assert.equal(record.action, 'deploy');
+    assert.equal(record.ok, true);
+    assert.equal(record.artifact, 'frontend/cac/develop-abc1234-staging.tar.gz');
+  } finally {
+    delete process.env.UCT_AUDIT_DIR;
+    rmSync(auditDir, { recursive: true, force: true });
+  }
 });

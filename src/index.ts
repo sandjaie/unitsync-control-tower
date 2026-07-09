@@ -111,7 +111,7 @@ async function main(): Promise<void> {
   configureAudit({ echo: opts.ci }); // CI wrapper captures audit JSON on stdout
 
   const clients = makeClients(env);
-  if (requiresAccount(action, opts)) {
+  if (requiresAccount(action)) {
     // Interactive (no command action, not --ci, real TTY) → offer to run
     // `aws sso login` on an expired session; otherwise fail fast.
     const interactive = !action && !opts.ci && Boolean(process.stdout.isTTY);
@@ -214,7 +214,7 @@ export async function runAction(
       // docker/npm line to stdout, so `uct build` still shows build output. The
       // build helpers pipe output through onLine → reporter.stageLog; with the
       // silent default those lines would be dropped (the build would go dark).
-      const built = await buildTargetsForSelection(clients, env, targets, sourceRef, clackReporter());
+      const built = await buildTargetsForSelection(clients, env, targets, sourceRef, env.key, clackReporter());
       if (built.images.length > 0) {
         p.log.success(
           `Built + pushed: ${built.images.map((b) => `${b.target}@${b.digest.slice(0, 15)}…`).join(', ')}`,
@@ -360,12 +360,12 @@ async function resolveDeployPlan(ctx: {
   return pickDeployPlan();
 }
 
-function requiresAccount(action: string | undefined, opts: ParsedArgs): boolean {
+export function requiresAccount(action: string | undefined): boolean {
   if (!action) return true; // interactive mode can pick any AWS-backed action
   if (action === 'help') return false;
-  if (action === 'build' && opts.targets) {
-    return opts.targets.some((target) => target === 'backend' || target === 'flyway');
-  }
+  // Every build now mutates the cloud: backend/flyway push to ECR, frontends
+  // upload an artifact to S3 — so `build` always needs the account guard first.
+  // (Previously frontend-only builds were purely local; that carve-out is gone.)
   return ['deploy', 'migrate', 'build', 'status', 'logs', 'doctor', 'rollback', 'prune'].includes(action);
 }
 
@@ -387,7 +387,7 @@ Options:
   --repo PATH                      Local app repo path, as-is (default: ~/dev/unitsync); no fetch
   --ref VALUE                      unitsync-core ref to build: develop, latest, a tag, branch, or sha
                                     (fetched via a managed clone; mutually exclusive with --repo)
-  --targets LIST                   Build targets: backend,flyway,cac,platform,docs,frontends,all
+  --targets LIST                   Build targets: backend,flyway,cac,platform,frontends,all
   --yes, -y                        Skip confirmation gates for write commands
   --ci                             Noninteractive mode; implies --yes
   --skip-migrate, --no-migrate     Deploy backend without running Flyway

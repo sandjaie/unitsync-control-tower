@@ -67,7 +67,7 @@ export interface EnvConfig {
 
 export type EnvKey = 'staging' | 'production';
 
-export type FrontendAppKey = 'cac' | 'platform' | 'docs';
+export type FrontendAppKey = 'cac' | 'platform';
 
 export interface FrontendApp {
   /** App dir under the repo root, e.g. 'community-admin'. */
@@ -168,7 +168,6 @@ const STAGING: EnvConfig = {
           VITE_BASE_DOMAIN: 'stg.unitsync.one',
         },
       },
-      // docs: not provisioned yet (no bucket/distribution) — intentionally absent.
     },
   },
 };
