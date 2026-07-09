@@ -90,7 +90,7 @@ async function frontendStatuses(clients: AwsClients, env: EnvConfig): Promise<Fr
   const out: FrontendStatus[] = [];
   for (const key of FRONTEND_KEYS) {
     const app = frontendApp(env, key);
-    if (!app) continue; // unprovisioned (e.g. docs) — not shown
+    if (!app) continue; // unprovisioned in this env — not shown
     try {
       const [head, cf] = await Promise.all([
         headObject(clients, app.bucket, 'index.html'),

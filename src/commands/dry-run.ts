@@ -99,7 +99,7 @@ export async function deployDryRun(
     lines.push('would then  register fresh flyway revision → RunTask → gate on exit 0');
   }
   // Frontends deploy through S3/CloudFront, not ECS — preview them from config
-  // (an app absent from env.frontends.apps, e.g. docs, is not provisioned).
+  // (an app absent from env.frontends.apps is not provisioned).
   for (const key of frontends) {
     const app = frontendApp(env, key);
     lines.push(
@@ -129,7 +129,7 @@ export async function buildDryRun(
   const sha = gitSha(root);
   const all = buildTargets(env);
   const wanted = targets.filter((t): t is 'backend' | 'flyway' => t === 'backend' || t === 'flyway');
-  const frontends = targets.filter((t) => t === 'cac' || t === 'platform' || t === 'docs');
+  const frontends = targets.filter((t) => t === 'cac' || t === 'platform');
   const lines = [
     `source ref  ${sourceRefLabel(sourceRef)}`,
     `repo        ${root}`,

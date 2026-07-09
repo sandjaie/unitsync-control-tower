@@ -16,7 +16,7 @@ import { createInterface } from 'node:readline';
 import { join, resolve } from 'node:path';
 import type { FrontendApp, FrontendAppKey } from '../config/environments.js';
 
-const FRONTEND_LABELS: Record<FrontendAppKey, string> = { cac: 'CAC', platform: 'Platform Admin', docs: 'Docs' };
+const FRONTEND_LABELS: Record<FrontendAppKey, string> = { cac: 'CAC', platform: 'Platform Admin' };
 
 /** Run npm, streaming output; reject on non-zero exit. When `onLine` is given,
  * stdout/stderr are piped (instead of inherited) and each line is forwarded to

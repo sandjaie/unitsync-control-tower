@@ -1,8 +1,8 @@
 /**
  * File: src/commands/build.ts
  * Purpose: Build + push selected images to ECR and resolve their immutable
- *   digests. Backend + Flyway are fully wired; frontend targets (cac/platform/
- *   docs) build locally here — frontend DEPLOY (S3 sync + CloudFront invalidation)
+ *   digests. Backend + Flyway are fully wired; frontend targets (cac/platform)
+ *   build locally here — frontend DEPLOY (S3 sync + CloudFront invalidation)
  *   lives in commands/deploy-frontend.ts.
  * Consumers: index.ts, cli/args.ts and ui/wizard.ts (target types),
  *   commands/dry-run.ts (gitSha), commands/deploy-orchestration.ts,
@@ -30,7 +30,7 @@ import { buildFrontendApp, frontendLabel } from '../build/frontends.js';
 import { artifactKey, artifactMetadata, packArtifact, uploadArtifact } from '../build/frontend-artifact.js';
 import { safeUsername } from '../audit.js';
 
-export type BuildTargetKey = BackendImage | 'cac' | 'platform' | 'docs';
+export type BuildTargetKey = BackendImage | 'cac' | 'platform';
 
 export interface BuiltImage {
   readonly target: BackendImage;
@@ -128,7 +128,7 @@ export async function buildTargetsForSelection(
 ): Promise<BuildResult> {
   const backendTargets = targets.filter((t): t is BackendImage => t === 'backend' || t === 'flyway');
   const frontendTargets = targets.filter((t): t is FrontendAppKey =>
-    t === 'cac' || t === 'platform' || t === 'docs',
+    t === 'cac' || t === 'platform',
   );
 
   // The SHA comes from the SAME resolution the images were tagged/built with —
@@ -150,7 +150,7 @@ export async function buildTargetsForSelection(
   for (const target of frontendTargets) {
     const app = frontendApp(env, target);
     if (!app) {
-      // Not provisioned in this env (e.g. docs on staging) — skip with a note.
+      // Not provisioned in this env — skip with a note.
       reporter.stageDetail('build', [`${frontendLabel(target)} not provisioned for ${env.key} — skipped`]);
       continue;
     }

@@ -35,17 +35,18 @@ describe('taggableRefOf (maps a resolved SourceRef to deployTag\'s narrower Tagg
 });
 
 describe('buildTargetsForSelection (frontend routing)', () => {
-  it('skips an unprovisioned frontend target (docs on staging) without building or throwing', async () => {
+  it('skips an unprovisioned frontend target (platform when absent from env config) without building or throwing', async () => {
     const env = resolveEnv('staging');
+    const envNoPlatform = { ...env, frontends: { ...env.frontends, apps: { cac: env.frontends.apps.cac! } } };
     const sourceRef: SourceRef = { kind: 'local', path: '/some/path' };
     const { reporter, events } = captureReporter();
 
     const result = await buildTargetsForSelection(
       null as unknown as AwsClients, // unused: no backend targets selected
-      env,
-      ['docs'],
+      envNoPlatform,
+      ['platform'],
       sourceRef,
-      env.key,
+      envNoPlatform.key,
       reporter,
     );
 
@@ -53,7 +54,7 @@ describe('buildTargetsForSelection (frontend routing)', () => {
     const detail = events.find(
       (e) => e.t === 'detail' && e.lines.some((l) => l.includes('not provisioned')),
     );
-    assert.ok(detail, 'expected a "not provisioned" detail event for docs on staging');
+    assert.ok(detail, 'expected a "not provisioned" detail event for the unprovisioned target');
     assert.ok(!events.some((e) => e.t === 'failed'), 'must not fail/throw for an unprovisioned target');
   });
 

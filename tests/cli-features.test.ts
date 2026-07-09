@@ -176,7 +176,7 @@ describe('--dry-run previews issue no mutating calls', () => {
     }
   });
 
-  it('deployDryRun previews a frontends-only plan (provisioned build/sync/invalidate, docs skipped)', async () => {
+  it('deployDryRun previews a frontends-only plan (provisioned build/sync/invalidate, unprovisioned skipped)', async () => {
     const root = mkdtempSync(join(tmpdir(), 'uct-fedry-'));
     try {
       mkdirSync(join(root, 'backend'), { recursive: true });
@@ -220,13 +220,13 @@ describe('--dry-run previews issue no mutating calls', () => {
           clients,
           feEnv,
           { kind: 'local', path: root },
-          { deployBackend: false, runMigrate: false, frontends: ['cac', 'docs'] },
+          { deployBackend: false, runMigrate: false, frontends: ['cac', 'platform'] },
         ),
       );
       // Provisioned app previews the full build → sync → invalidate line.
       assert.match(out, /would deploy cac: build → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
-      // Unprovisioned docs is reported as SKIP, not silently dropped.
-      assert.match(out, /would SKIP docs \(not provisioned\)/);
+      // Unprovisioned platform (absent from feEnv.frontends.apps) is reported as SKIP, not silently dropped.
+      assert.match(out, /would SKIP platform \(not provisioned\)/);
       // Still read-only — no mutating AWS call slips in.
       assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
     } finally {

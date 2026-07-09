@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveEnv, frontendApp } from '../src/config/environments.js';
 
-test('staging CAC + Platform frontends are configured; docs is not', () => {
+test('staging CAC + Platform frontends are configured', () => {
   const env = resolveEnv('staging');
   assert.equal(env.frontends.deployEnabled, true);
   const cac = frontendApp(env, 'cac');
@@ -13,5 +13,4 @@ test('staging CAC + Platform frontends are configured; docs is not', () => {
   // platform-admin's HandoffStep reads VITE_BASE_DOMAIN → must be baked for staging
   // (else it falls back to the prod domain unitsync.one).
   assert.equal(frontendApp(env, 'platform')?.viteEnv.VITE_BASE_DOMAIN, 'stg.unitsync.one');
-  assert.equal(frontendApp(env, 'docs'), undefined);
 });

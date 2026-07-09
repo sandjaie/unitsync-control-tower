@@ -102,8 +102,8 @@ interface FlowState {
   readonly artifactApp?: FrontendAppKey;
 }
 
-/** The app choices offered by the deploy-from-artifact flow — docs is EXCLUDED
- * (artifacts are cac/platform only, per the artifact-split plan). */
+/** The app choices offered by the deploy-from-artifact flow (cac/platform —
+ * the only apps in FrontendAppKey, per the artifact-split plan). */
 const ARTIFACT_APP_ROWS: PickerRow[] = [
   { id: 'cac', label: 'CAC', badges: [], selectable: true, selected: true },
   { id: 'platform', label: 'Platform Admin', badges: [], selectable: true, selected: false },

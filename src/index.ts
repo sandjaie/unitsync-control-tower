@@ -387,7 +387,7 @@ Options:
   --repo PATH                      Local app repo path, as-is (default: ~/dev/unitsync); no fetch
   --ref VALUE                      unitsync-core ref to build: develop, latest, a tag, branch, or sha
                                     (fetched via a managed clone; mutually exclusive with --repo)
-  --targets LIST                   Build targets: backend,flyway,cac,platform,docs,frontends,all
+  --targets LIST                   Build targets: backend,flyway,cac,platform,frontends,all
   --yes, -y                        Skip confirmation gates for write commands
   --ci                             Noninteractive mode; implies --yes
   --skip-migrate, --no-migrate     Deploy backend without running Flyway

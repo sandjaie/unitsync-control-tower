@@ -192,11 +192,11 @@ describe('buildFrontendDeployAuditRecord', () => {
   it('reports ok:false and the failed stage when any app failed', () => {
     const results: FrontendDeployResult[] = [
       { key: 'cac', ok: true, bucket: 'b1', distributionId: 'd1', invalidationId: 'i1' },
-      { key: 'docs', ok: false, failedStage: 'sync', bucket: 'b2', reason: 'AccessDenied' },
+      { key: 'platform', ok: false, failedStage: 'sync', bucket: 'b2', reason: 'AccessDenied' },
     ];
     const record = buildFrontendDeployAuditRecord({ envKey: 'staging', results });
     assert.equal(record.ok, false);
     assert.equal(record.action, 'deploy');
-    assert.match(record.detail ?? '', /docs:sync bucket=b2 dist=- inv=-/);
+    assert.match(record.detail ?? '', /platform:sync bucket=b2 dist=- inv=-/);
   });
 });

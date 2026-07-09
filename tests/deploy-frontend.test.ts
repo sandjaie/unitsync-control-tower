@@ -39,9 +39,10 @@ test('gate off → every app reported blocked, nothing built', async () => {
   assert.equal(r.failedStage, 'gate');
 });
 
-test('unconfigured app (docs) → not-provisioned refusal', async () => {
+test('unconfigured app (platform absent from env config) → not-provisioned refusal', async () => {
   const env = resolveEnv('staging');
-  const res = await deployFrontends({} as never, env, { apps: ['docs'], sourceRef });
+  const envNoPlatform = { ...env, frontends: { ...env.frontends, apps: { cac: env.frontends.apps.cac! } } };
+  const res = await deployFrontends({} as never, envNoPlatform, { apps: ['platform'], sourceRef });
   const r = res[0]!;
   assert.equal(r.ok, false);
   assert.equal(r.failedStage, 'gate');
