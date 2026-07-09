@@ -31,6 +31,7 @@ import type { PickerRow } from '../ui/list-picker/list-picker-state.js';
 import { headObject } from '../aws/s3.js';
 import { listArtifacts, rollbackArtifactRows, liveArtifactKey } from '../aws/artifacts.js';
 import { deployFrontendFromArtifact } from './deploy-frontend.js';
+import { clackReporter } from '../ui/deploy-view/reporter.js';
 
 /** Roll the service back one revision, with a confirm gate unless assumeYes. */
 export async function rollbackBackend(
@@ -146,7 +147,7 @@ export async function rollbackFrontendInteractive(
     p.cancel('Rollback cancelled.');
     return;
   }
-  const result = await deployFrontendFromArtifact(clients, env, { app, artifactKey });
+  const result = await deployFrontendFromArtifact(clients, env, { app, artifactKey }, { reporter: clackReporter() });
   if (result.ok) {
     p.log.success(`Rolled back ${app} to ${artifactKey} ✔`);
   } else {
