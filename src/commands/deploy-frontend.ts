@@ -7,7 +7,7 @@
  *   /index.html invalidation. Structured result per app; throws only on
  *   unexpected AWS errors. Reported through the shared DeployReporter.
  * Consumers: commands/deploy-orchestration.ts (the shared deploy leaf),
- *   audit.ts (FrontendDeployResult type), tests.
+ *   audit.ts (FrontendDeployResult type), ui/shell/Shell.tsx, tests.
  * Feature: UnitSync deploy control tower — frontend deploy orchestration.
  */
 import { rm } from 'node:fs/promises';

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listArtifacts, downloadAndUnpack } from '../src/aws/artifacts.js';
+import { listArtifacts, downloadAndUnpack, artifactPickerRows, type ArtifactRow } from '../src/aws/artifacts.js';
 import { packArtifact } from '../src/build/frontend-artifact.js';
 
 describe('listArtifacts', () => {
@@ -54,5 +54,38 @@ describe('downloadAndUnpack', () => {
     assert.ok(existsSync(join(outDir, 'index.html')));
     assert.equal(readFileSync(join(outDir, 'index.html'), 'utf8'), '<html>art</html>');
     assert.ok(existsSync(join(outDir, 'assets', 'a.js')));
+  });
+});
+
+describe('artifactPickerRows', () => {
+  const older = new Date('2026-07-01T00:00:00Z').toISOString();
+  const newer = new Date('2026-07-08T00:00:00Z').toISOString();
+  const now = new Date('2026-07-08T01:00:00Z').getTime();
+
+  it('newest-first, legible label with version, no bare hash, all selectable, first selected', () => {
+    const rows: ArtifactRow[] = [
+      { key: 'frontend/platform/develop-aaa1111-staging.tar.gz', app: 'platform', version: '1.3.0', builtAt: new Date(older), env: 'staging' },
+      { key: 'frontend/platform/develop-bbb2222-staging.tar.gz', app: 'platform', version: '1.4.0', builtAt: new Date(newer), env: 'staging' },
+    ];
+    const picked = artifactPickerRows(rows, now);
+    assert.equal(picked.length, 2);
+    assert.equal(picked[0]!.id, 'frontend/platform/develop-bbb2222-staging.tar.gz'); // newest first
+    assert.equal(picked[0]!.label, 'platform · 1.4.0 (bbb2222)');
+    assert.match(picked[0]!.badges[0]!, /^built /);
+    assert.equal(picked[0]!.badges[1], 'staging');
+    assert.equal(picked[0]!.selectable, true);
+    assert.equal(picked[0]!.selected, true);
+    assert.equal(picked[1]!.selected, false);
+    assert.equal(picked[1]!.selectable, true);
+    // no bare hash: label always carries the app/version context around the sha
+    for (const row of picked) assert.doesNotMatch(row.label, /^[0-9a-f]{7}$/);
+  });
+
+  it('falls back to the key stem when version is null (still no bare hash)', () => {
+    const rows: ArtifactRow[] = [
+      { key: 'frontend/cac/develop-ccc3333-staging.tar.gz', app: 'cac', version: null, builtAt: new Date(older), env: 'staging' },
+    ];
+    const picked = artifactPickerRows(rows, now);
+    assert.equal(picked[0]!.label, 'cac · develop-ccc3333-staging (ccc3333)');
   });
 });

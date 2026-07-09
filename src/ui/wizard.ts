@@ -22,6 +22,7 @@ import { frontendApp } from '../config/environments.js';
 export type Action =
   | 'build'
   | 'deploy'
+  | 'deployArtifact'
   | 'migrate'
   | 'status'
   | 'logs'

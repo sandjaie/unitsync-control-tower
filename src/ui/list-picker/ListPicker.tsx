@@ -4,7 +4,7 @@
  *   one line per row (cursor caret, multi-select checkbox, badges, locked rows
  *   dimmed), an optional passive footer note, and the shared HelpBar.
  *   no test imports this file (UCT-12) — rendering is manually TTY-verified.
- * Consumers: ui/list-picker/run.ts.
+ * Consumers: ui/list-picker/run.ts, ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — Phase 3 list navigation.
  */
 import React, { useReducer } from 'react';

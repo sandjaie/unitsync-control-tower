@@ -5,19 +5,22 @@
  *   tars, sort newest-first, and head each surviving key for its provenance
  *   metadata (version, built-at); then GetObject + untar a chosen key to a
  *   fresh temp dir for the deploy step. Read-only counterpart to
- *   build/frontend-artifact.ts's uploadArtifact.
- * Consumers: commands/deploy-frontend.ts, tests.
+ *   build/frontend-artifact.ts's uploadArtifact. Also maps listed rows to
+ *   list-picker rows for the shell's deploy-from-artifact screen.
+ * Consumers: commands/deploy-frontend.ts, ui/shell/Shell.tsx, tests.
  * Feature: UnitSync deploy control tower — artifact split.
  */
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import type { AwsClients } from './clients.js';
 import { headObject } from './s3.js';
 import { ARTIFACTS_BUCKET } from '../config/shared.js';
 import type { FrontendAppKey, EnvKey } from '../config/environments.js';
+import { relativeAge } from '../ui/dashboard/snapshot-diff.js';
+import type { PickerRow } from '../ui/list-picker/list-picker-state.js';
 
 export interface ArtifactRow {
   readonly key: string;
@@ -62,6 +65,36 @@ export async function listArtifacts(
     rows.push({ key, app, version: metadata['uct-version'] ?? null, builtAt: lastModified, env });
   }
   return rows;
+}
+
+/** The key's basename minus the `.tar.gz` extension, e.g.
+ *  `develop-bbb2222-staging` — used as the label fallback when no version is
+ *  stamped. */
+function keyStem(key: string): string {
+  return basename(key).replace(/\.tar\.gz$/, '');
+}
+
+/** sha7 out of an artifact key's stem `<slug>-<sha7>-<env>.tar.gz` — the
+ *  second-to-last dash segment before the trailing env (matches artifactKey's
+ *  own `${tagPrefix}-${sha.slice(0,7)}-${env}` shape in frontend-artifact.ts). */
+function sha7(key: string): string {
+  const parts = keyStem(key).split('-');
+  return parts.length >= 2 ? (parts[parts.length - 2] as string) : keyStem(key);
+}
+
+/** Map listed artifact rows to picker rows: newest-first, a legible label
+ *  (version when stamped, else the key stem — never a bare hash alone), a
+ *  "built <age>"/env badge pair, all selectable (the rollback LIVE-lock does
+ *  not apply to artifacts), newest row pre-selected. */
+export function artifactPickerRows(rows: ArtifactRow[], nowMs: number): PickerRow[] {
+  const sorted = [...rows].sort((a, b) => (b.builtAt?.getTime() ?? 0) - (a.builtAt?.getTime() ?? 0));
+  return sorted.map((r, i) => ({
+    id: r.key,
+    label: `${r.app} · ${r.version ?? keyStem(r.key)} (${sha7(r.key)})`,
+    badges: [`built ${r.builtAt ? relativeAge(r.builtAt.toISOString(), nowMs) : '—'}`, r.env],
+    selectable: true,
+    selected: i === 0,
+  }));
 }
 
 /** GetObject `key` from the shared artifacts bucket and untar it into a fresh

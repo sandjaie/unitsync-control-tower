@@ -37,6 +37,11 @@ import { TextInputScreen } from './TextInputScreen.js';
 import { ConfirmQuitScreen } from './ConfirmQuitScreen.js';
 import { HINT, type KeyHint } from '../help-bar.js';
 import type { Action, SourceRefPickValue } from '../wizard.js';
+import { ListPicker } from '../list-picker/ListPicker.js';
+import type { PickerRow } from '../list-picker/list-picker-state.js';
+import { runListPicker } from '../list-picker/run.js';
+import { listArtifacts, artifactPickerRows } from '../../aws/artifacts.js';
+import { deployFrontendFromArtifact } from '../../commands/deploy-frontend.js';
 import { frontendApp } from '../../config/environments.js';
 import type { AwsClients } from '../../aws/clients.js';
 import { ENVIRONMENTS, resolveEnv, type EnvConfig, type EnvKey, type FrontendAppKey } from '../../config/environments.js';
@@ -80,16 +85,29 @@ type ResolvedAction =
       readonly kind: 'deploy' | 'migrate';
       readonly sourceRef: SourceRef;
       readonly plan: { deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] };
+    }
+  | {
+      readonly kind: 'deployArtifact';
+      readonly app: FrontendAppKey;
+      readonly envKey: EnvKey;
     };
 
 /** In-flight selection data threaded across screen pushes (the sourceRef
  * chosen so far, which leaf it feeds, and the deploy plan once gathered). */
 interface FlowState {
   readonly sourceRef?: SourceRef;
-  readonly next?: 'build' | 'deploy' | 'migrate';
+  readonly next?: 'build' | 'deploy' | 'migrate' | 'deployArtifact';
   readonly envKey?: EnvKey;
   readonly plan?: { deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] };
+  readonly artifactApp?: FrontendAppKey;
 }
+
+/** The app choices offered by the deploy-from-artifact flow — docs is EXCLUDED
+ * (artifacts are cac/platform only, per the artifact-split plan). */
+const ARTIFACT_APP_ROWS: PickerRow[] = [
+  { id: 'cac', label: 'CAC', badges: [], selectable: true, selected: true },
+  { id: 'platform', label: 'Platform Admin', badges: [], selectable: true, selected: false },
+];
 
 const ENV_KEYS: readonly EnvKey[] = ['staging', 'production'];
 
@@ -163,6 +181,7 @@ const HINTS: Record<Screen['kind'], readonly KeyHint[]> = {
   confirm: [HINT.confirm, HINT.back],
   textInput: [HINT.confirm, HINT.back],
   confirmQuit: [HINT.confirm, HINT.back],
+  artifactApp: [HINT.move, HINT.open, HINT.back],
 };
 
 function SelectionApp({
@@ -247,6 +266,11 @@ function SelectionApp({
       return;
     }
     if (action === 'quit') return; // MenuScreen routes quit through onQuit
+    if (action === 'deployArtifact') {
+      setFlow({ next: 'deployArtifact' });
+      dispatch({ kind: 'push', screen: { kind: 'artifactApp' } });
+      return;
+    }
     const next = action === 'migrate' ? 'migrate' : action === 'build' ? 'build' : 'deploy';
     setFlow({ next });
     // --repo/UNITSYNC_REPO short-circuits to the local working copy with no
@@ -282,11 +306,22 @@ function SelectionApp({
   const pickToRequest = (value: Exclude<SourceRefPickValue, { kind: 'custom' }>): SourceRefRequest =>
     value.kind === 'local' ? { kind: 'local', path: localPath } : value;
 
+  /** "Deploy frontend from artifact" picks app then env, with no sourceRef or
+   * build step — resolve straight to the leaf once both are chosen. */
+  const onArtifactAppPick = (id: string): void => {
+    setFlow((f) => ({ ...f, artifactApp: id as FrontendAppKey }));
+    dispatch({ kind: 'push', screen: { kind: 'env' } });
+  };
+
   const onEnvPick = (key: string): void => {
     // Only staging is provisioned (production rows render disabled); the
     // ternary already narrows to EnvKey, no cast needed.
     const envKey: EnvKey = key === 'production' ? 'production' : 'staging';
     setFlow((f) => ({ ...f, envKey }));
+    if (flow.next === 'deployArtifact') {
+      if (flow.artifactApp) onResolve({ kind: 'deployArtifact', app: flow.artifactApp, envKey });
+      return;
+    }
     if (flow.next === 'build') dispatch({ kind: 'push', screen: { kind: 'buildTargets' } });
     else if (flow.next === 'migrate') dispatch({ kind: 'push', screen: { kind: 'confirm' } });
     else dispatch({ kind: 'push', screen: { kind: 'deployPlan' } });
@@ -355,6 +390,20 @@ function SelectionApp({
       break;
     case 'env':
       body = <EnvScreen envs={envRows(env)} onPick={onEnvPick} onBack={() => dispatch({ kind: 'pop' })} />;
+      break;
+    case 'artifactApp':
+      body = (
+        <ListPicker
+          title="Which app? (deploy from artifact — no rebuild)"
+          rows={ARTIFACT_APP_ROWS}
+          mode="single"
+          onConfirm={(ids) => {
+            const id = ids[0];
+            if (id) onArtifactAppPick(id);
+          }}
+          onBack={goMenu}
+        />
+      );
       break;
     case 'deployPlan':
       body = <DeployPlanScreen onPick={onDeployPlanPick} onBack={() => dispatch({ kind: 'pop' })} />;
@@ -473,6 +522,39 @@ async function runBuild(
   }
 }
 
+/** Deploy-from-artifact leaf: list the app's env-filtered artifacts, let the
+ * operator pick one via the shared list-picker, then deploy it — no build.
+ * Empty list gets a clear message (the "Go to Build" hand-off is a later
+ * step; here we just tell the operator to run build first). */
+async function runDeployFromArtifact(
+  clients: AwsClients,
+  env: EnvConfig,
+  app: FrontendAppKey,
+): Promise<void> {
+  const rows = await listArtifacts(clients, app, env.key);
+  if (rows.length === 0) {
+    p.log.error(`No artifacts found for ${app}/${env.key} — run build first.`);
+    return;
+  }
+  const picked = await runListPicker({
+    title: `Deploy ${app} from artifact → ${env.label}`,
+    rows: artifactPickerRows(rows, Date.now()),
+    mode: 'single',
+  });
+  const artifactKey = picked.confirmed ? picked.ids[0] : undefined;
+  if (!artifactKey) {
+    p.cancel('Deploy from artifact cancelled.');
+    return;
+  }
+  const result = await deployFrontendFromArtifact(clients, env, { app, artifactKey }, { reporter: clackReporter() });
+  if (result.ok) {
+    p.log.success(`Deployed ${app} from ${artifactKey} ✔`);
+  } else {
+    p.log.error(`Deploy from artifact failed at ${result.failedStage}: ${result.reason ?? 'unknown error'}`);
+    process.exitCode = 1;
+  }
+}
+
 /** The interactive session loop: mount the selection screens, resolve to an
  * action, unmount, run the EXISTING run* mount verbatim, remount. */
 export async function runShell(
@@ -510,6 +592,9 @@ export async function runShell(
         case 'deploy':
         case 'migrate':
           await runDeployOrMigrate(clients, env, action.sourceRef, action.plan, deps.opts);
+          break;
+        case 'deployArtifact':
+          await runDeployFromArtifact(clients, resolveEnv(action.envKey), action.app);
           break;
       }
     } catch (err) {
