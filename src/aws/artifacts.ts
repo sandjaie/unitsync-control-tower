@@ -1,14 +1,19 @@
 /**
  * File: src/aws/artifacts.ts
- * Purpose: The frontend artifact CONSUMER-side listing — page through the
- *   shared artifacts bucket under frontend/<app>/, keep only the requested
- *   env's tars, sort newest-first, and head each surviving key for its
- *   provenance metadata (version, built-at). Read-only counterpart to
+ * Purpose: The frontend artifact CONSUMER side — page through the shared
+ *   artifacts bucket under frontend/<app>/, keep only the requested env's
+ *   tars, sort newest-first, and head each surviving key for its provenance
+ *   metadata (version, built-at); then GetObject + untar a chosen key to a
+ *   fresh temp dir for the deploy step. Read-only counterpart to
  *   build/frontend-artifact.ts's uploadArtifact.
- * Consumers: none yet (next task wires this into the deploy/rollback picker).
+ * Consumers: tests (next task wires this into the deploy/rollback picker).
  * Feature: UnitSync deploy control tower — artifact split.
  */
-import { ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { spawn } from 'node:child_process';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import type { AwsClients } from './clients.js';
 import { headObject } from './s3.js';
 import { ARTIFACTS_BUCKET } from '../config/shared.js';
@@ -57,4 +62,24 @@ export async function listArtifacts(
     rows.push({ key, app, version: metadata['uct-version'] ?? null, builtAt: lastModified, env });
   }
   return rows;
+}
+
+/** GetObject `key` from the shared artifacts bucket and untar it into a fresh
+ *  `mkdtemp` dir, returning that dir. Mirrors docker.ts's mkdtemp+spawn shape.
+ *  Caller owns cleanup (rm the returned dir once done with it). */
+export async function downloadAndUnpack(clients: AwsClients, key: string): Promise<string> {
+  const out = await clients.s3.send(new GetObjectCommand({ Bucket: ARTIFACTS_BUCKET, Key: key }));
+  const bytes = await out.Body!.transformToByteArray();
+
+  const workDir = await mkdtemp(join(tmpdir(), 'uct-artifact-'));
+  const tarFile = join(workDir, 'artifact.tar.gz');
+  await writeFile(tarFile, bytes);
+
+  const outDir = await mkdtemp(join(tmpdir(), 'uct-artifact-'));
+  await new Promise<void>((res, rej) => {
+    const child = spawn('tar', ['-xzf', tarFile, '-C', outDir], { stdio: 'inherit' });
+    child.on('error', rej);
+    child.on('close', (code) => (code === 0 ? res() : rej(new Error(`tar exited ${code}`))));
+  });
+  return outDir;
 }
