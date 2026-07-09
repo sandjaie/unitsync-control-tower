@@ -28,6 +28,7 @@ import {
 import { Frame } from './Frame.js';
 import { MenuScreen } from './MenuScreen.js';
 import { SourceRefScreen } from './SourceRefScreen.js';
+import { LoadingScreen } from './LoadingScreen.js';
 import { EnvScreen } from './EnvScreen.js';
 import { DeployPlanScreen } from './DeployPlanScreen.js';
 import { BuildTargetsScreen } from './BuildTargetsScreen.js';
@@ -171,7 +172,12 @@ function SelectionApp({
   const [flow, setFlow] = React.useState<FlowState>({});
   const [catalog, setCatalog] = React.useState<RefCatalog | null>(null);
   const [latestRelease, setLatestRelease] = React.useState<string | null>(null);
-  const [materializedPath, setMaterializedPath] = React.useState<string | null>(null);
+  // The materialized path is stored TOGETHER WITH the ref it belongs to, so a
+  // path materialized for ref A can never be mistaken as ready for ref B (the
+  // operator backs up and picks a different ref). `ready` compares the stored
+  // ref against the current one — a stale pairing simply doesn't match, which
+  // closes the first-render race that a plain `path | null` had.
+  const [materialized, setMaterialized] = React.useState<{ ref: SourceRef; path: string } | null>(null);
   const localPath = repoRoot(repo);
   const usingLocalOverride = repo !== undefined || process.env.UNITSYNC_REPO !== undefined;
 
@@ -181,16 +187,13 @@ function SelectionApp({
 
   // Materialize the chosen sourceRef's real repo path for the confirm summary
   // (mirrors wizard.confirmDeploy's `await materializeSourceRef(sourceRef)`).
-  // Clear any prior path first so a ref change (back up, pick a different ref)
-  // never shows a stale path, and the confirm screen renders "resolving…" until
-  // the CURRENT ref materializes.
   React.useEffect(() => {
     if (top.kind !== 'confirm' || !flow.sourceRef) return;
     let cancelled = false;
-    setMaterializedPath(null);
-    void materializeSourceRef(flow.sourceRef)
+    const ref = flow.sourceRef;
+    void materializeSourceRef(ref)
       .then((path) => {
-        if (!cancelled) setMaterializedPath(path);
+        if (!cancelled) setMaterialized({ ref, path });
       })
       .catch((err: unknown) => {
         // materializeSourceRef can reject (e.g. `git worktree add` fails on a
@@ -326,7 +329,10 @@ function SelectionApp({
           onBack={goMenu}
         />
       ) : (
-        <MenuScreen onPick={onMenuPick} onQuit={onQuitRequest} />
+        // Catalog still fetching: render an INERT loading screen (Esc = back to
+        // menu), never a live MenuScreen — a keypress during the fetch must not
+        // start a second action or push quit-confirm onto the source-ref stack.
+        <LoadingScreen message="Loading source refs…" onBack={goMenu} />
       );
       break;
     case 'textInput':
@@ -349,16 +355,19 @@ function SelectionApp({
       break;
     case 'confirm': {
       // For a local-override ref the displayed localPath is already correct; for
-      // a managed ref, the path only becomes final once materializeSourceRef
-      // resolves. Gate confirm (and show the real path) until then so the
-      // operator never approves a deploy against a stale/placeholder path.
-      const pathReady = usingLocalOverride || materializedPath !== null;
+      // a managed ref, the path is final only once materializeSourceRef resolves
+      // FOR THE CURRENT ref. Comparing the stored pairing's ref to flow.sourceRef
+      // means a path materialized for a previously-chosen ref is never treated as
+      // ready — no stale-path confirm, even on the first render after a ref swap.
+      const pathForCurrentRef =
+        materialized && materialized.ref === flow.sourceRef ? materialized.path : null;
+      const pathReady = usingLocalOverride || pathForCurrentRef !== null;
       body = (
         <ConfirmScreen
           summary={deployPlanSummary(
             env,
             flow.next === 'migrate' ? { deployBackend: false, runMigrate: true, frontends: [] } : flow.plan,
-            materializedPath ?? localPath,
+            pathForCurrentRef ?? localPath,
           )}
           ready={pathReady}
           onConfirm={onConfirm}
