@@ -4,14 +4,17 @@
  *   task-def revision (operator escape hatch — distinct from the automatic
  *   circuit-breaker + smoke-failure reverts in the deploy path). Also offers
  *   an interactive single-select picker over ANY ACTIVE revision (Phase 3),
- *   not just the immediately-previous one.
+ *   not just the immediately-previous one. rollbackFrontendInteractive is the
+ *   frontend counterpart: rollback IS deploying an older artifact, so it picks
+ *   an artifact and hands off to the existing deployFrontendFromArtifact.
  * Consumers: index.ts (interactive menu + `rollback` command), ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — manual rollback.
  */
 
 import * as p from '@clack/prompts';
 import type { AwsClients } from '../aws/clients.js';
-import type { EnvConfig } from '../config/environments.js';
+import type { EnvConfig, FrontendAppKey } from '../config/environments.js';
+import { frontendApp } from '../config/environments.js';
 import {
   liveTaskDef,
   previousBackendRevision,
@@ -25,6 +28,9 @@ import { recordAudit } from '../audit.js';
 import { relativeAge } from '../ui/dashboard/snapshot-diff.js';
 import { runListPicker } from '../ui/list-picker/run.js';
 import type { PickerRow } from '../ui/list-picker/list-picker-state.js';
+import { headObject } from '../aws/s3.js';
+import { listArtifacts, rollbackArtifactRows, liveArtifactKey } from '../aws/artifacts.js';
+import { deployFrontendFromArtifact } from './deploy-frontend.js';
 
 /** Roll the service back one revision, with a confirm gate unless assumeYes. */
 export async function rollbackBackend(
@@ -101,6 +107,52 @@ export async function rollbackBackendInteractive(
   }
   const live = revs.find((r) => r.isLive)?.arn ?? (await liveTaskDef(clients, env));
   await rollToTarget(clients, env, live, target);
+}
+
+/** Interactive frontend rollback: list this app+env's artifacts, lock the
+ *  currently-live one (read back from the live index.html's `uct-version`
+ *  metadata), let the operator pick an older one, then deploy it — rollback
+ *  IS deploying an older artifact, so this calls the exact same
+ *  deployFrontendFromArtifact the artifact-deploy flow uses. */
+export async function rollbackFrontendInteractive(
+  clients: AwsClients,
+  env: EnvConfig,
+  app: FrontendAppKey,
+): Promise<void> {
+  const rows = await listArtifacts(clients, app, env.key);
+  if (rows.length === 0) {
+    p.log.error(`No artifacts for ${app}/${env.key} — run build first.`);
+    return;
+  }
+  const cfg = frontendApp(env, app);
+  let liveVersion: string | null = null;
+  if (cfg) {
+    try {
+      const { metadata } = await headObject(clients, cfg.bucket, 'index.html');
+      liveVersion = metadata['uct-version'] ?? null;
+    } catch {
+      liveVersion = null; // no live index.html yet (fresh bucket) — nothing locked
+    }
+  }
+  const liveKey = liveArtifactKey(rows, liveVersion);
+
+  const picked = await runListPicker({
+    title: `Rollback → ${app} (${env.label})`,
+    rows: rollbackArtifactRows(rows, liveKey, Date.now()),
+    mode: 'single',
+  });
+  const artifactKey = picked.confirmed ? picked.ids[0] : undefined;
+  if (!artifactKey) {
+    p.cancel('Rollback cancelled.');
+    return;
+  }
+  const result = await deployFrontendFromArtifact(clients, env, { app, artifactKey });
+  if (result.ok) {
+    p.log.success(`Rolled back ${app} to ${artifactKey} ✔`);
+  } else {
+    p.log.error(`Rollback failed at ${result.failedStage}: ${result.reason ?? 'unknown error'}`);
+    process.exitCode = 1;
+  }
 }
 
 /** Confirm (unless already gated by the picker), then roll + verify + audit. */

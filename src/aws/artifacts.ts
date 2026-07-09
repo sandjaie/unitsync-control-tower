@@ -7,7 +7,7 @@
  *   fresh temp dir for the deploy step. Read-only counterpart to
  *   build/frontend-artifact.ts's uploadArtifact. Also maps listed rows to
  *   list-picker rows for the shell's deploy-from-artifact screen.
- * Consumers: commands/deploy-frontend.ts, ui/shell/Shell.tsx, tests.
+ * Consumers: commands/deploy-frontend.ts, commands/rollback.ts, ui/shell/Shell.tsx, tests.
  * Feature: UnitSync deploy control tower — artifact split.
  */
 import { spawn } from 'node:child_process';

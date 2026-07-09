@@ -66,7 +66,7 @@ import {
 import { configureAudit } from '../../audit.js';
 import { showLogs } from '../../commands/logs.js';
 import { runDoctor } from '../../commands/doctor.js';
-import { rollbackBackendInteractive } from '../../commands/rollback.js';
+import { rollbackBackendInteractive, rollbackFrontendInteractive } from '../../commands/rollback.js';
 import { pruneTaskDefinitionsInteractive } from '../../commands/prune.js';
 import { confirmMigrationSafety } from '../../commands/migration-safety.js';
 import { runDashboard } from '../dashboard/Dashboard.js';
@@ -87,7 +87,7 @@ type ResolvedAction =
       readonly plan: { deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] };
     }
   | {
-      readonly kind: 'deployArtifact';
+      readonly kind: 'deployArtifact' | 'rollbackFrontend';
       readonly app: FrontendAppKey;
       readonly envKey: EnvKey;
     };
@@ -96,7 +96,7 @@ type ResolvedAction =
  * chosen so far, which leaf it feeds, and the deploy plan once gathered). */
 interface FlowState {
   readonly sourceRef?: SourceRef;
-  readonly next?: 'build' | 'deploy' | 'migrate' | 'deployArtifact';
+  readonly next?: 'build' | 'deploy' | 'migrate' | 'deployArtifact' | 'rollbackFrontend';
   readonly envKey?: EnvKey;
   readonly plan?: { deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] };
   readonly artifactApp?: FrontendAppKey;
@@ -107,6 +107,12 @@ interface FlowState {
 const ARTIFACT_APP_ROWS: PickerRow[] = [
   { id: 'cac', label: 'CAC', badges: [], selectable: true, selected: true },
   { id: 'platform', label: 'Platform Admin', badges: [], selectable: true, selected: false },
+];
+
+/** Rollback's first choice: backend task-def revision vs a frontend artifact. */
+const ROLLBACK_KIND_ROWS: PickerRow[] = [
+  { id: 'backend', label: 'Backend', badges: ['ECS task-def revision'], selectable: true, selected: true },
+  { id: 'frontend', label: 'Frontend', badges: ['older deployed artifact'], selectable: true, selected: false },
 ];
 
 const ENV_KEYS: readonly EnvKey[] = ['staging', 'production'];
@@ -182,6 +188,7 @@ const HINTS: Record<Screen['kind'], readonly KeyHint[]> = {
   textInput: [HINT.confirm, HINT.back],
   confirmQuit: [HINT.confirm, HINT.back],
   artifactApp: [HINT.move, HINT.open, HINT.back],
+  rollbackKind: [HINT.move, HINT.open, HINT.back],
 };
 
 function SelectionApp({
@@ -261,11 +268,15 @@ function SelectionApp({
   }, [top.kind, catalog, usingLocalOverride]);
 
   const onMenuPick = (action: Action): void => {
-    if (action === 'status' || action === 'logs' || action === 'doctor' || action === 'rollback' || action === 'prune') {
+    if (action === 'status' || action === 'logs' || action === 'doctor' || action === 'prune') {
       onResolve({ kind: action });
       return;
     }
     if (action === 'quit') return; // MenuScreen routes quit through onQuit
+    if (action === 'rollback') {
+      dispatch({ kind: 'push', screen: { kind: 'rollbackKind' } });
+      return;
+    }
     if (action === 'deployArtifact') {
       setFlow({ next: 'deployArtifact' });
       dispatch({ kind: 'push', screen: { kind: 'artifactApp' } });
@@ -306,8 +317,21 @@ function SelectionApp({
   const pickToRequest = (value: Exclude<SourceRefPickValue, { kind: 'custom' }>): SourceRefRequest =>
     value.kind === 'local' ? { kind: 'local', path: localPath } : value;
 
-  /** "Deploy frontend from artifact" picks app then env, with no sourceRef or
-   * build step — resolve straight to the leaf once both are chosen. */
+  /** Rollback's first screen: backend resolves immediately (its own picker
+   * lives inside rollbackBackendInteractive); frontend reuses the app/env
+   * pickers already built for deploy-from-artifact. */
+  const onRollbackKindPick = (id: string): void => {
+    if (id === 'backend') {
+      onResolve({ kind: 'rollback' });
+      return;
+    }
+    setFlow({ next: 'rollbackFrontend' });
+    dispatch({ kind: 'push', screen: { kind: 'artifactApp' } });
+  };
+
+  /** "Deploy frontend from artifact" and "Rollback → frontend" both pick app
+   * then env, with no sourceRef or build step — resolve straight to the leaf
+   * once both are chosen. */
   const onArtifactAppPick = (id: string): void => {
     setFlow((f) => ({ ...f, artifactApp: id as FrontendAppKey }));
     dispatch({ kind: 'push', screen: { kind: 'env' } });
@@ -318,8 +342,8 @@ function SelectionApp({
     // ternary already narrows to EnvKey, no cast needed.
     const envKey: EnvKey = key === 'production' ? 'production' : 'staging';
     setFlow((f) => ({ ...f, envKey }));
-    if (flow.next === 'deployArtifact') {
-      if (flow.artifactApp) onResolve({ kind: 'deployArtifact', app: flow.artifactApp, envKey });
+    if (flow.next === 'deployArtifact' || flow.next === 'rollbackFrontend') {
+      if (flow.artifactApp) onResolve({ kind: flow.next, app: flow.artifactApp, envKey });
       return;
     }
     if (flow.next === 'build') dispatch({ kind: 'push', screen: { kind: 'buildTargets' } });
@@ -391,10 +415,24 @@ function SelectionApp({
     case 'env':
       body = <EnvScreen envs={envRows(env)} onPick={onEnvPick} onBack={() => dispatch({ kind: 'pop' })} />;
       break;
+    case 'rollbackKind':
+      body = (
+        <ListPicker
+          title="Rollback what?"
+          rows={ROLLBACK_KIND_ROWS}
+          mode="single"
+          onConfirm={(ids) => {
+            const id = ids[0];
+            if (id) onRollbackKindPick(id);
+          }}
+          onBack={goMenu}
+        />
+      );
+      break;
     case 'artifactApp':
       body = (
         <ListPicker
-          title="Which app? (deploy from artifact — no rebuild)"
+          title={flow.next === 'rollbackFrontend' ? 'Which app? (rollback)' : 'Which app? (deploy from artifact — no rebuild)'}
           rows={ARTIFACT_APP_ROWS}
           mode="single"
           onConfirm={(ids) => {
@@ -595,6 +633,9 @@ export async function runShell(
           break;
         case 'deployArtifact':
           await runDeployFromArtifact(clients, resolveEnv(action.envKey), action.app);
+          break;
+        case 'rollbackFrontend':
+          await rollbackFrontendInteractive(clients, resolveEnv(action.envKey), action.app);
           break;
       }
     } catch (err) {
