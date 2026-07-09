@@ -9,7 +9,7 @@
  *   NEVER break the operation it records — every write/echo failure warns and
  *   continues.
  * Consumers: index.ts, commands/deploy-orchestration.ts, commands/rollback.ts,
- *   commands/prune.ts, ui/shell/Shell.tsx.
+ *   commands/prune.ts, ui/shell/Shell.tsx, commands/build.ts.
  * Feature: UnitSync deploy control tower — deploy audit trail (UCT-5).
  */
 
@@ -151,7 +151,10 @@ export function recordAudit(input: AuditInput): void {
   }
 }
 
-function safeUsername(): string {
+/** Local username, or '(unknown)' if unavailable — never throws. Exported for
+ * reuse by build/frontend-artifact provenance (`built-by`), so both audit
+ * records and artifact metadata agree on "who". */
+export function safeUsername(): string {
   try {
     return userInfo().username;
   } catch {

@@ -13,7 +13,7 @@
 
 import { execFileSync } from 'node:child_process';
 import type { AwsClients } from '../aws/clients.js';
-import type { EnvConfig, FrontendAppKey } from '../config/environments.js';
+import type { EnvConfig, EnvKey, FrontendAppKey } from '../config/environments.js';
 import { frontendApp } from '../config/environments.js';
 import { ecrLogin } from '../aws/ecr.js';
 import { silentReporter, type DeployReporter } from '../ui/deploy-view/reporter.js';
@@ -27,6 +27,8 @@ import {
 import { materializeSourceRef, cleanGitEnv, taggableRefOf, type SourceRef } from '../build/source-ref.js';
 import { sourceRefToBuildEnv } from '../build/deployment-env.js';
 import { buildFrontendApp, frontendLabel } from '../build/frontends.js';
+import { artifactKey, artifactMetadata, packArtifact, uploadArtifact } from '../build/frontend-artifact.js';
+import { safeUsername } from '../audit.js';
 
 export type BuildTargetKey = BackendImage | 'cac' | 'platform' | 'docs';
 
@@ -121,6 +123,7 @@ export async function buildTargetsForSelection(
   env: EnvConfig,
   targets: readonly BuildTargetKey[],
   sourceRef: SourceRef,
+  envKey: EnvKey,
   reporter: DeployReporter = silentReporter(),
 ): Promise<BuildResult> {
   const backendTargets = targets.filter((t): t is BackendImage => t === 'backend' || t === 'flyway');
@@ -153,14 +156,26 @@ export async function buildTargetsForSelection(
     }
     reporter.stageProgress('build', `Building ${frontendLabel(target)} locally`);
     try {
+      const idEnv = sourceRefToBuildEnv(sourceRef, root);
       const outputDir = await buildFrontendApp(
         root,
         app,
-        sourceRefToBuildEnv(sourceRef, root),
+        idEnv,
         (l) => reporter.stageLog('build', l),
       );
       frontends.push({ target, outputDir });
       reporter.stageDetail('build', [`${frontendLabel(target)} built ✔`]);
+
+      // The sha comes from the SAME resolution the backend images were tagged
+      // with when one was built this run (never re-derived, so the artifact
+      // can't drift from the image); for a frontend-only run, derive it from
+      // the identity env — consistent with the #963 stamp baked into the bundle.
+      const sha = backendBuild?.gitSha ?? idEnv.UNITSYNC_COMMIT_SHA;
+      const key = artifactKey(target, sourceRef, sha, envKey);
+      reporter.stageProgress('build', `Packing ${frontendLabel(target)} artifact → ${key}`);
+      const buf = await packArtifact(outputDir);
+      await uploadArtifact(clients, key, buf, artifactMetadata(idEnv, new Date().toISOString(), safeUsername()));
+      reporter.stageDetail('build', [`${frontendLabel(target)} artifact uploaded (${(buf.length / 1e6).toFixed(1)} MB) ✔`]);
     } catch (e) {
       reporter.stageFailed('build', `${frontendLabel(target)} build failed: ${(e as Error).message}`);
       throw e;

@@ -459,7 +459,7 @@ async function runBuild(
   // clackReporter (not the silent default) so docker/npm output stays visible:
   // its stageLog writes each line to stdout. The build leaf runs after the
   // selection Ink app has unmounted, so plain clack output is correct here.
-  const built = await buildTargetsForSelection(clients, buildEnv, targets, sourceRef, clackReporter());
+  const built = await buildTargetsForSelection(clients, buildEnv, targets, sourceRef, envKey, clackReporter());
   if (built.images.length > 0) {
     p.log.success(
       `Built + pushed: ${built.images.map((b) => `${b.target}@${b.digest.slice(0, 15)}…`).join(', ')}`,

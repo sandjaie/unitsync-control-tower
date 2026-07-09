@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { taggableRefOf, buildTargetsForSelection } from '../src/commands/build.js';
 import type { SourceRef } from '../src/build/source-ref.js';
-import { resolveEnv } from '../src/config/environments.js';
+import { resolveEnv, type EnvConfig } from '../src/config/environments.js';
 import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 import type { AwsClients } from '../src/aws/clients.js';
+import { ARTIFACTS_BUCKET } from '../src/config/shared.js';
 
 describe('taggableRefOf (maps a resolved SourceRef to deployTag\'s narrower TaggableRef)', () => {
   it('maps every SourceRef kind to its correct TaggableRef, dropping sha/label but keeping the identifying field', () => {
@@ -41,6 +45,7 @@ describe('buildTargetsForSelection (frontend routing)', () => {
       env,
       ['docs'],
       sourceRef,
+      env.key,
       reporter,
     );
 
@@ -50,5 +55,56 @@ describe('buildTargetsForSelection (frontend routing)', () => {
     );
     assert.ok(detail, 'expected a "not provisioned" detail event for docs on staging');
     assert.ok(!events.some((e) => e.t === 'failed'), 'must not fail/throw for an unprovisioned target');
+  });
+
+  it('packs and uploads a PutObject to ARTIFACTS_BUCKET after a frontend build', async () => {
+    // A minimal real npm project (no deps — `npm install` is instant) whose
+    // build script just materializes a dist dir, so buildFrontendApp's real
+    // npm shell-out stays fast + deterministic without stubbing it.
+    const fixtureRoot = mkdtempSync(join(tmpdir(), 'uct-build-fe-'));
+    writeFileSync(
+      join(fixtureRoot, 'package.json'),
+      JSON.stringify({
+        name: 'fixture-app',
+        version: '0.0.0',
+        scripts: { build: 'node -e "require(\'fs\').mkdirSync(\'dist\',{recursive:true});require(\'fs\').writeFileSync(\'dist/index.html\',\'hi\')"' },
+      }),
+    );
+    const sourceRef: SourceRef = { kind: 'local', path: fixtureRoot };
+
+    const env: EnvConfig = {
+      ...resolveEnv('staging'),
+      frontends: {
+        deployEnabled: true,
+        apps: {
+          platform: {
+            buildDir: '.',
+            outputDir: 'dist',
+            bucket: 'unused-in-this-test',
+            distributionId: 'unused-in-this-test',
+            viteEnv: {},
+          },
+        },
+      },
+    };
+
+    let putKey: string | undefined;
+    let putBucket: string | undefined;
+    const fakeSend = (cmd: { constructor: { name: string }; input: { Key?: string; Bucket?: string } }) => {
+      if (cmd.constructor.name === 'PutObjectCommand') {
+        putKey = cmd.input.Key;
+        putBucket = cmd.input.Bucket;
+      }
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never as AwsClients;
+    const { reporter } = captureReporter();
+
+    const result = await buildTargetsForSelection(clients, env, ['platform'], sourceRef, env.key, reporter);
+
+    assert.equal(result.frontends.length, 1);
+    assert.ok(putKey, 'expected a PutObjectCommand to have been sent');
+    assert.equal(putBucket, ARTIFACTS_BUCKET);
+    assert.match(putKey, /^frontend\/platform\/.*-staging\.tar\.gz$/);
   });
 });

@@ -4,7 +4,7 @@
  *   provenance metadata, tar the built output dir, and upload it to the shared
  *   artifacts bucket. Immutable, per (app, ref, env); reuses docker.ts's
  *   tagPrefix for a legible, greppable key stem shared with the sibling image.
- * Consumers: none yet — wired into the build command's frontend loop next.
+ * Consumers: commands/build.ts.
  * Feature: UnitSync deploy control tower — artifact split.
  */
 import { spawn } from 'node:child_process';

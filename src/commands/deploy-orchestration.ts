@@ -71,7 +71,7 @@ export function makeRunDeploy(
   const auditAction = auditActionFor(plan);
   const requiredTargets = requiredBuildTargets(plan);
   return async (reporter: DeployReporter): Promise<DeployResult> => {
-    const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, reporter);
+    const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, env.key, reporter);
     const backendRef = built.images.find((b) => b.target === 'backend')?.ref;
     const migrateRef = built.images.find((b) => b.target === 'flyway')?.ref;
     if (plan.deployBackend && !backendRef) throw new Error('build did not produce a backend image');

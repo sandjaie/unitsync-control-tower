@@ -214,7 +214,7 @@ export async function runAction(
       // docker/npm line to stdout, so `uct build` still shows build output. The
       // build helpers pipe output through onLine → reporter.stageLog; with the
       // silent default those lines would be dropped (the build would go dark).
-      const built = await buildTargetsForSelection(clients, env, targets, sourceRef, clackReporter());
+      const built = await buildTargetsForSelection(clients, env, targets, sourceRef, env.key, clackReporter());
       if (built.images.length > 0) {
         p.log.success(
           `Built + pushed: ${built.images.map((b) => `${b.target}@${b.digest.slice(0, 15)}…`).join(', ')}`,
