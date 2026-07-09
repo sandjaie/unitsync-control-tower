@@ -212,26 +212,33 @@ async function deployFrontendFromArtifactImpl(
   }
 
   // ── download + unpack (replaces build) ──
-  let outDir: string;
-  let stamp: string | null;
+  // outDir is assigned by downloadAndUnpack and then used all the way through
+  // sync/invalidate below — the outer try/finally now STARTS here (rather than
+  // after this block) so any throw between a successful downloadAndUnpack and
+  // the end of the function (e.g. headObject throwing right after unpack) still
+  // hits the finally and rm's outDir. Previously headObject's catch returned
+  // before that finally existed, leaking the unpacked temp dir.
+  let outDir: string | undefined;
   try {
-    reporter.stageStart('build', `Downloading artifact ${artifactKey}`);
-    outDir = await downloadAndUnpack(clients, artifactKey);
-    const { metadata } = await headObject(clients, ARTIFACTS_BUCKET, artifactKey);
-    stamp = metadata['uct-version'] ?? null;
-    reporter.stageDone('build', `Unpacked ${artifactKey}`);
-  } catch (e) {
-    reporter.stageFailed('build', (e as Error).message);
-    return { key, ok: false, failedStage: 'build', reason: (e as Error).message };
-  }
+    let stamp: string | null;
+    try {
+      reporter.stageStart('build', `Downloading artifact ${artifactKey}`);
+      outDir = await downloadAndUnpack(clients, artifactKey);
+      const { metadata } = await headObject(clients, ARTIFACTS_BUCKET, artifactKey);
+      stamp = metadata['uct-version'] ?? null;
+      reporter.stageDone('build', `Unpacked ${artifactKey}`);
+    } catch (e) {
+      reporter.stageFailed('build', (e as Error).message);
+      return { key, ok: false, failedStage: 'build', reason: (e as Error).message };
+    }
+    const unpackedDir = outDir;
 
-  try {
     // ── sync ──
     let synced: { uploaded: number; deleted: number };
     try {
       reporter.stageStart('sync', `Syncing ${key} → ${app.bucket}`);
       const syncOpts = stamp ? { indexMetadata: { 'uct-version': stamp } } : {};
-      synced = await syncDir(clients, { dir: outDir, bucket: app.bucket }, syncOpts);
+      synced = await syncDir(clients, { dir: unpackedDir, bucket: app.bucket }, syncOpts);
       reporter.stageDone('sync', `${synced.uploaded} up · ${synced.deleted} stale deleted`);
     } catch (e) {
       reporter.stageFailed('sync', (e as Error).message);
@@ -258,6 +265,6 @@ async function deployFrontendFromArtifactImpl(
       return { key, ok: false, failedStage: 'invalidate', bucket: app.bucket, reason: (e as Error).message };
     }
   } finally {
-    await rm(outDir, { recursive: true, force: true });
+    if (outDir) await rm(outDir, { recursive: true, force: true });
   }
 }

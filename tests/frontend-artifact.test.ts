@@ -18,6 +18,34 @@ describe('artifactKey', () => {
       'frontend/cac/release-v1-4-0-9f2b1c0-staging.tar.gz',
     );
   });
+
+  it('local ref without a contentHash stays backward-compatible', () => {
+    assert.equal(
+      artifactKey('platform', { kind: 'local', path: '/repo' }, 'abc123f0000', 'staging'),
+      'frontend/platform/local-abc123f-staging.tar.gz',
+    );
+  });
+
+  it('local ref with a contentHash inserts it before the env segment', () => {
+    assert.equal(
+      artifactKey('platform', { kind: 'local', path: '/repo' }, 'abc123f0000', 'staging', 'deadbeef'),
+      'frontend/platform/local-abc123f-deadbeef-staging.tar.gz',
+    );
+  });
+
+  it('different contentHashes on the same local ref/sha yield different keys', () => {
+    const a = artifactKey('platform', { kind: 'local', path: '/repo' }, 'abc123f0000', 'staging', 'deadbeef');
+    const b = artifactKey('platform', { kind: 'local', path: '/repo' }, 'abc123f0000', 'staging', 'cafef00d');
+    assert.notEqual(a, b);
+  });
+
+  it('non-local refs ignore contentHash entirely', () => {
+    const ref = { kind: 'develop' as const, sha: 'abc123f0000', label: 'develop (tip)' };
+    const withoutHash = artifactKey('platform', ref, 'abc123f0000', 'staging');
+    const withHash = artifactKey('platform', ref, 'abc123f0000', 'staging', 'deadbeef');
+    assert.equal(withoutHash, withHash);
+    assert.equal(withoutHash, 'frontend/platform/develop-abc123f-staging.tar.gz');
+  });
 });
 
 describe('artifactMetadata', () => {

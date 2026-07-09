@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -189,6 +189,53 @@ test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps
   assert.equal(result.uploaded, 1);
   assert.equal(result.invalidationId, 'INV123');
   assert.deepEqual(putIndexMetadata, { 'uct-version': '1.9.0+artifact.abc1234' });
+});
+
+test('deployFrontendFromArtifact: a HeadObject throw right after a successful download does not leak the unpacked temp dir', async () => {
+  const env = resolveEnv('staging');
+  const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
+  writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
+  const artifactBuf = await packArtifact(src);
+
+  const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('uct-artifact-')));
+
+  const clients = {
+    sts: { send: () => Promise.resolve({ Account: env.accountId }) },
+    s3: {
+      send: (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'HeadBucketCommand') return Promise.resolve({});
+        if (cmd.constructor.name === 'GetObjectCommand') {
+          return Promise.resolve({
+            Body: { transformToByteArray: () => Promise.resolve(new Uint8Array(artifactBuf)) },
+          });
+        }
+        // downloadAndUnpack succeeds, then this HeadObject (reading the
+        // artifact's own uct-version) throws — the temp dir it just unpacked
+        // into must still get cleaned up (no orphaned mkdtemp).
+        if (cmd.constructor.name === 'HeadObjectCommand') {
+          return Promise.reject(new Error('ThrottlingException'));
+        }
+        return Promise.resolve({});
+      },
+    },
+    cloudfront: {
+      send: (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
+        return Promise.resolve({});
+      },
+    },
+  } as never;
+
+  const result = await deployFrontendFromArtifact(clients, env, {
+    app: 'cac',
+    artifactKey: 'frontend/cac/develop-abc1234-staging.tar.gz',
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.failedStage, 'build');
+
+  const after = readdirSync(tmpdir()).filter((n) => n.startsWith('uct-artifact-') && !before.has(n));
+  assert.deepEqual(after, [], 'no new uct-artifact- temp dir should survive the call');
 });
 
 test('deployFrontendFromArtifact: records ONE audit entry with the artifact key (UCT-5 regression guard)', async () => {

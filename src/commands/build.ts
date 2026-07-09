@@ -12,6 +12,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig, EnvKey, FrontendAppKey } from '../config/environments.js';
 import { frontendApp } from '../config/environments.js';
@@ -172,9 +173,14 @@ export async function buildTargetsForSelection(
       // can't drift from the image); for a frontend-only run, derive it from
       // the identity env — consistent with the #963 stamp baked into the bundle.
       const sha = backendBuild?.gitSha ?? idEnv.UNITSYNC_COMMIT_SHA;
-      const key = artifactKey(target, sourceRef, sha, envKey);
-      reporter.stageProgress('build', `Packing ${frontendLabel(target)} artifact → ${key}`);
+      reporter.stageProgress('build', `Packing ${frontendLabel(target)} artifact`);
       const buf = await packArtifact(outputDir);
+      // Content-address `local` refs: a dirty worktree can produce different
+      // output at the same HEAD sha, so fold a hash of the packed tar into the
+      // key (ignored for non-local refs) — see artifactKey's JSDoc.
+      const contentHash = createHash('sha256').update(buf).digest('hex').slice(0, 8);
+      const key = artifactKey(target, sourceRef, sha, envKey, contentHash);
+      reporter.stageProgress('build', `Uploading ${frontendLabel(target)} artifact → ${key}`);
       // Full stamp (not the bare idEnv.UNITSYNC_VERSION) so this artifact's
       // uct-version matches what a rebuild deploy later writes to live
       // index.html — the rollback LIVE-lock match requires identical formats

@@ -61,6 +61,8 @@ describe('downloadAndUnpack', () => {
     assert.ok(existsSync(join(outDir, 'index.html')));
     assert.equal(readFileSync(join(outDir, 'index.html'), 'utf8'), '<html>art</html>');
     assert.ok(existsSync(join(outDir, 'assets', 'a.js')));
+    // the downloaded tarball must be cleaned up, not left leaking in outDir
+    assert.ok(!existsSync(join(outDir, 'artifact.tar.gz')));
   });
 });
 

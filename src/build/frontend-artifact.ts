@@ -19,9 +19,26 @@ import { ARTIFACTS_BUCKET } from '../config/shared.js';
 
 /** The S3 key for a frontend artifact: frontend/<app>/<slug>-<sha7>-<env>.tar.gz.
  *  The <slug>-<sha7> stem matches the sibling backend image tag (tagPrefix + the
- *  same 7-char sha) so an artifact and its image share a greppable identity. */
-export function artifactKey(app: FrontendAppKey, ref: SourceRef, sha: string, env: EnvKey): string {
-  return `frontend/${app}/${tagPrefix(taggableRefOf(ref))}-${sha.slice(0, 7)}-${env}.tar.gz`;
+ *  same 7-char sha) so an artifact and its image share a greppable identity.
+ *
+ *  For a `local` ref, `sha` alone doesn't disambiguate builds — the worktree can
+ *  be dirty, so two builds from the same HEAD sha can have different content.
+ *  When `contentHash` (an 8-char hex hash of the packed tar) is given for a
+ *  `local` ref, it's inserted before the env segment:
+ *  frontend/<app>/local-<sha7>-<contenthash8>-<env>.tar.gz — so identical
+ *  content reuses the same key (deterministic) but different dirty content
+ *  gets its own key (no silent overwrite). Non-local refs ignore `contentHash`
+ *  entirely; their key shape is unchanged. */
+export function artifactKey(
+  app: FrontendAppKey,
+  ref: SourceRef,
+  sha: string,
+  env: EnvKey,
+  contentHash?: string,
+): string {
+  const slug = tagPrefix(taggableRefOf(ref));
+  const hashSegment = ref.kind === 'local' && contentHash ? `-${contentHash}` : '';
+  return `frontend/${app}/${slug}-${sha.slice(0, 7)}${hashSegment}-${env}.tar.gz`;
 }
 
 export interface ArtifactMetadata {

@@ -11,7 +11,7 @@
  * Feature: UnitSync deploy control tower — artifact split.
  */
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
@@ -76,7 +76,11 @@ function keyStem(key: string): string {
 
 /** sha7 out of an artifact key's stem `<slug>-<sha7>-<env>.tar.gz` — the
  *  second-to-last dash segment before the trailing env (matches artifactKey's
- *  own `${tagPrefix}-${sha.slice(0,7)}-${env}` shape in frontend-artifact.ts). */
+ *  own `${tagPrefix}-${sha.slice(0,7)}-${env}` shape in frontend-artifact.ts).
+ *  For a `local` key with a content hash (`local-<sha7>-<contenthash8>-<env>`)
+ *  this segment is the content hash, not the sha7 — intentional: it's only used
+ *  for the picker label suffix, and showing the content hash there disambiguates
+ *  dirty local builds sharing one HEAD sha (see artifactKey's JSDoc). */
 function sha7(key: string): string {
   const parts = keyStem(key).split('-');
   return parts.length >= 2 ? (parts[parts.length - 2] as string) : keyStem(key);
@@ -134,15 +138,17 @@ export async function downloadAndUnpack(clients: AwsClients, key: string): Promi
   const out = await clients.s3.send(new GetObjectCommand({ Bucket: ARTIFACTS_BUCKET, Key: key }));
   const bytes = await out.Body!.transformToByteArray();
 
-  const workDir = await mkdtemp(join(tmpdir(), 'uct-artifact-'));
-  const tarFile = join(workDir, 'artifact.tar.gz');
+  const outDir = await mkdtemp(join(tmpdir(), 'uct-artifact-'));
+  const tarFile = join(outDir, 'artifact.tar.gz');
   await writeFile(tarFile, bytes);
 
-  const outDir = await mkdtemp(join(tmpdir(), 'uct-artifact-'));
   await new Promise<void>((res, rej) => {
     const child = spawn('tar', ['-xzf', tarFile, '-C', outDir], { stdio: 'inherit' });
     child.on('error', rej);
     child.on('close', (code) => (code === 0 ? res() : rej(new Error(`tar exited ${code}`))));
   });
+  // Drop the tarball now that it's unpacked — only the extracted tree should
+  // remain under the single dir the caller cleans up (no second leaked mkdtemp).
+  await rm(tarFile, { force: true });
   return outDir;
 }
