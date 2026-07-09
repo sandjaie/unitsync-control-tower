@@ -56,6 +56,8 @@ pre-commit run --all-files
 
 Use `npm run verify` for the full npm-only gate: lint, tests, typecheck (src and tests), and build.
 
+Always typecheck through the npm scripts above, never `tsc` or `npx tsc` directly. TypeScript 7 (the Go compiler) ships no compiler API, so `typescript` is aliased to the `@typescript/typescript6` shim that `typescript-eslint` needs, and bare `tsc` resolves to that TS6 shim. The real TS7 compiler lives at `node_modules/typescript-7/bin/tsc`, which is what `build`/`typecheck`/`test:typecheck` invoke.
+
 ## Pre-Commit Hooks
 
 The repo uses local pre-commit hooks in `.pre-commit-config.yaml` and `scripts/pre-commit/`.

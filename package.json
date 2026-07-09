@@ -44,8 +44,8 @@
     "react": "^19.2.7",
     "@types/node": "^22.7.4",
     "@types/react": "^19.2.17",
-    "typescript": "npm:@typescript/typescript6@~6.0.2",
-    "typescript-7": "npm:typescript@~7.0.2"
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "typescript-7": "npm:typescript@7.0.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
