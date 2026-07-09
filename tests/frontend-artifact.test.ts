@@ -4,7 +4,8 @@ import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { artifactKey, artifactMetadata, packArtifact } from '../src/build/frontend-artifact.js';
+import { artifactKey, artifactMetadata, packArtifact, uploadArtifact } from '../src/build/frontend-artifact.js';
+import { ARTIFACTS_BUCKET } from '../src/config/shared.js';
 
 describe('artifactKey', () => {
   it('builds the per-env key with the tagPrefix + sha7 stem', () => {
@@ -50,5 +51,28 @@ describe('packArtifact', () => {
     const listed = spawnSync('tar', ['-tzf', '-'], { input: buf, encoding: 'utf8' }).stdout;
     assert.match(listed, /(^|\n)\.?\/?index\.html(\n|$)/);
     assert.match(listed, /assets\/app\.js/);
+  });
+});
+
+describe('uploadArtifact', () => {
+  it('PutObjects the tar to the shared artifacts bucket with metadata', async () => {
+    let captured: Record<string, unknown> | null = null;
+    const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      if (cmd.constructor.name === 'PutObjectCommand') captured = cmd.input;
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+    const md = {
+      'uct-source-ref': 'develop',
+      'uct-commit-sha': 'abc123f',
+      'uct-version': '1.4.0',
+      'uct-built-at': '2026-07-09T00:00:00.000Z',
+      'uct-built-by': 'sandjaie',
+    };
+    await uploadArtifact(clients, 'frontend/platform/develop-abc123f-staging.tar.gz', Buffer.from('x'), md);
+    assert.ok(captured);
+    assert.equal((captured as Record<string, unknown>).Bucket, ARTIFACTS_BUCKET);
+    assert.equal((captured as Record<string, unknown>).Key, 'frontend/platform/develop-abc123f-staging.tar.gz');
+    assert.deepEqual((captured as Record<string, unknown>).Metadata, md);
   });
 });

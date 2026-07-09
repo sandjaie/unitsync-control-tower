@@ -8,11 +8,14 @@
  * Feature: UnitSync deploy control tower — artifact split.
  */
 import { spawn } from 'node:child_process';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { tagPrefix } from './docker.js';
 import { taggableRefOf } from './source-ref.js'; // moved here in this task (see plan note)
 import type { SourceRef } from './source-ref.js';
 import type { FrontendAppKey, EnvKey } from '../config/environments.js';
 import type { BuildIdentityEnv } from './deployment-env.js';
+import type { AwsClients } from '../aws/clients.js';
+import { ARTIFACTS_BUCKET } from '../config/shared.js';
 
 /** The S3 key for a frontend artifact: frontend/<app>/<slug>-<sha7>-<env>.tar.gz.
  *  The <slug>-<sha7> stem matches the sibling backend image tag (tagPrefix + the
@@ -60,4 +63,24 @@ export function packArtifact(outDir: string): Promise<Buffer> {
       code === 0 ? res(Buffer.concat(chunks)) : rej(new Error(`tar exited ${code}`)),
     );
   });
+}
+
+/** Upload the tar to the shared artifacts bucket. Reached by name via the env's
+ *  own S3 client — cross-account access is gated by the bucket resource policy
+ *  (the ECR-push analog), no AssumeRole. */
+export async function uploadArtifact(
+  clients: AwsClients,
+  key: string,
+  body: Buffer,
+  metadata: ArtifactMetadata,
+): Promise<void> {
+  await clients.s3.send(
+    new PutObjectCommand({
+      Bucket: ARTIFACTS_BUCKET,
+      Key: key,
+      Body: body,
+      ContentType: 'application/gzip',
+      Metadata: { ...metadata },
+    }),
+  );
 }
