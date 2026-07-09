@@ -178,6 +178,13 @@ export const ENVIRONMENTS: Partial<Record<EnvKey, EnvConfig>> = {
   // production: filled in when the prod stack is applied (Epic 62 Phase E).
 };
 
+/** The shared-account S3 bucket holding frontend build artifacts (per-env tars
+ *  under frontend/<app>/<slug>-<sha7>-<env>.tar.gz). Account-level, not per-env:
+ *  one bucket in the shared account (`ecr.registryAccountId`) serves every env,
+ *  reached by name from that env's own S3 client; access is gated by the bucket
+ *  resource policy. Lives here so every AWS resource name stays in one file. */
+export const ARTIFACTS_BUCKET = 'us-shared-ap-south-1-s3-artifacts-reg-01';
+
 /** Resolve an environment or throw a clear, actionable error. */
 export function resolveEnv(key: EnvKey): EnvConfig {
   const env = ENVIRONMENTS[key];

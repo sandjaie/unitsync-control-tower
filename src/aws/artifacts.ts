@@ -17,8 +17,7 @@ import { basename, join } from 'node:path';
 import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import type { AwsClients } from './clients.js';
 import { headObject } from './s3.js';
-import { ARTIFACTS_BUCKET } from '../config/shared.js';
-import type { FrontendAppKey, EnvKey } from '../config/environments.js';
+import { ARTIFACTS_BUCKET, type FrontendAppKey, type EnvKey } from '../config/environments.js';
 import { relativeAge } from '../ui/dashboard/snapshot-diff.js';
 import type { PickerRow } from '../ui/list-picker/list-picker-state.js';
 

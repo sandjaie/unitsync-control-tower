@@ -67,6 +67,18 @@ the changelog and are not backfilled beyond the summary below.
 - `isSsoExpired` cause-walk is bounded against cyclic error chains.
 - Unstamped frontend versions report clearly instead of a bare `unknown`.
 
+### Security
+
+- **Frontend S3 sync refuses to follow symlinks in an artifact.** A poisoned
+  artifact carrying `assets/x -> /etc/passwd` could otherwise have uploaded a
+  host file's contents to the public frontend bucket; `walkKeys` now rejects any
+  non-regular entry before reading it.
+- **The app-repo marker is required before uploading a frontend artifact.** A
+  frontend-only build with a mistyped `--repo`/`UNITSYNC_REPO` can no longer seed
+  a deployable artifact from a directory that isn't the UnitSync app repo.
+- `ARTIFACTS_BUCKET` moved into `config/environments.ts` so every AWS resource
+  name lives in one file (was in a separate `config/shared.ts`).
+
 ## [0.3.0] - 2026-07-08
 
 ### Added

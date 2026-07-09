@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { join } from 'node:path';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { cacheControlFor, contentTypeFor, staleKeys, syncDir, headBucket, headObject } from '../src/aws/s3.js';
 
@@ -116,6 +116,36 @@ describe('syncDir', () => {
       assert.deepEqual(sent, []);
     });
   }
+
+  it('rejects a symlink in the dir, never reading its target, sending nothing', async () => {
+    // A poisoned artifact could carry assets/app.js -> /etc/passwd. tar preserves
+    // the link, and following it would upload a host file to a public bucket.
+    // walkKeys must reject the symlink rather than resolve+read it.
+    const secret = mkdtempSync(join(tmpdir(), 'uct-secret-'));
+    const secretFile = join(secret, 'secret.txt');
+    writeFileSync(secretFile, 'TOP-SECRET');
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+    mkdirSync(join(dir, 'assets'));
+    symlinkSync(secretFile, join(dir, 'assets', 'app.js'));
+
+    let uploads = 0;
+    const fakeSend = (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'PutObjectCommand') uploads += 1;
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+
+    await assert.rejects(
+      () => syncDir(clients, { dir, bucket: 'b' }),
+      (err: Error) => {
+        assert.match(err.message, /not a regular file|symlink/);
+        return true;
+      },
+    );
+    // walkKeys throws before the upload loop, so the secret is never read/uploaded.
+    assert.equal(uploads, 0);
+  });
 
   it('rejects when DeleteObjects reports a per-key error', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));

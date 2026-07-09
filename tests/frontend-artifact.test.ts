@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { artifactKey, artifactMetadata, packArtifact, uploadArtifact } from '../src/build/frontend-artifact.js';
-import { ARTIFACTS_BUCKET } from '../src/config/shared.js';
+import { ARTIFACTS_BUCKET } from '../src/config/environments.js';
 
 describe('artifactKey', () => {
   it('builds the per-env key with the tagPrefix + sha7 stem', () => {

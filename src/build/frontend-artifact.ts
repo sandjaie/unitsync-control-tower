@@ -12,10 +12,9 @@ import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { tagPrefix } from './docker.js';
 import { taggableRefOf } from './source-ref.js';
 import type { SourceRef } from './source-ref.js';
-import type { FrontendAppKey, EnvKey } from '../config/environments.js';
+import { ARTIFACTS_BUCKET, type FrontendAppKey, type EnvKey } from '../config/environments.js';
 import type { BuildIdentityEnv } from './deployment-env.js';
 import type { AwsClients } from '../aws/clients.js';
-import { ARTIFACTS_BUCKET } from '../config/shared.js';
 
 /** The S3 key for a frontend artifact: frontend/<app>/<slug>-<sha7>-<env>.tar.gz.
  *  The <slug>-<sha7> stem matches the sibling backend image tag (tagPrefix + the

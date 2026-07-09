@@ -149,12 +149,24 @@ export async function buildTargetsForSelection(
   // stage backend already started.
   const frontendOpensStage = frontendTargets.length > 0 && backendTargets.length === 0;
   if (frontendOpensStage) reporter.stageStart('build', 'Building frontend artifact(s) locally');
+  // Frontend builds upload to the shared artifact bucket, so the first one that
+  // will actually build must pass the same app-repo marker check backend builds
+  // run — otherwise a mistyped --repo/UNITSYNC_REPO pointing at any dir with a
+  // cac/platform build script could seed a deployable artifact from outside the
+  // app repo. Gate only when a target is genuinely provisioned (so an
+  // all-unprovisioned run still just skips), and only when backend didn't
+  // already validate `root`.
+  let appRepoAsserted = backendTargets.length > 0;
   for (const target of frontendTargets) {
     const app = frontendApp(env, target);
     if (!app) {
       // Not provisioned in this env — skip with a note.
       reporter.stageDetail('build', [`${frontendLabel(target)} not provisioned for ${env.key} — skipped`]);
       continue;
+    }
+    if (!appRepoAsserted) {
+      assertAppRepo(root);
+      appRepoAsserted = true;
     }
     reporter.stageProgress('build', `Building ${frontendLabel(target)} locally`);
     try {

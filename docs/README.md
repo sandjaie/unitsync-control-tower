@@ -41,8 +41,7 @@ src/
 ├── cli/
 │   └── args.ts           argv parsing (flags, targets, validation) — no side effects
 ├── config/
-│   ├── environments.ts   SINGLE SOURCE OF TRUTH for every AWS resource name (from infra outputs)
-│   └── shared.ts         account-level constant: ARTIFACTS_BUCKET (one per account, not per env)
+│   └── environments.ts   SINGLE SOURCE OF TRUTH for every AWS resource name (from infra outputs); ARTIFACTS_BUCKET too (account-level)
 ├── aws/                  thin, typed SDK wrappers — one concern each
 │   ├── clients.ts        profile-pinned SDK client factory + assertAccount() guard
 │   ├── ecs.ts            register-revision, migrate gate, roll, waiters, previous-revision, prune

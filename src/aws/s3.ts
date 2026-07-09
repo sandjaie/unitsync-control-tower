@@ -12,7 +12,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { relative, join, sep, posix, extname } from 'node:path';
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import {
   PutObjectCommand,
   DeleteObjectsCommand,
@@ -64,13 +64,23 @@ export function staleKeys(existing: readonly string[], next: readonly string[]):
   return existing.filter((k) => !keep.has(k));
 }
 
-/** Recursively list files under dir as POSIX-style S3 keys (relative to dir). */
+/** Recursively list files under dir as POSIX-style S3 keys (relative to dir).
+ *  Rejects symlinks (and other non-regular entries) rather than following them:
+ *  a downloaded artifact is untrusted, and a symlink like
+ *  `assets/app.js -> /etc/passwd` would otherwise be read via its target and
+ *  its contents uploaded to a public bucket. Dirents report the link itself
+ *  (like lstat), so this never resolves one. */
 function walkKeys(dir: string, base = dir): string[] {
   const out: string[] = [];
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
-    if (statSync(full).isDirectory()) out.push(...walkKeys(full, base));
-    else out.push(relative(base, full).split(sep).join(posix.sep));
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkKeys(full, base));
+    else if (entry.isFile()) out.push(relative(base, full).split(sep).join(posix.sep));
+    else
+      throw new Error(
+        `Refusing to sync ${base}: '${relative(base, full)}' is not a regular file ` +
+          `(${entry.isSymbolicLink() ? 'symlink' : 'special file'}). Artifacts must contain only files and directories.`,
+      );
   }
   return out;
 }

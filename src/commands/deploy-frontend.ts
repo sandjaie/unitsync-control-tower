@@ -23,7 +23,7 @@ import { materializeSourceRef, type SourceRef } from '../build/source-ref.js';
 import { sourceRefToBuildEnv } from '../build/deployment-env.js';
 import { frontendStampBody } from '../build/frontend-identity.js';
 import { downloadAndUnpack } from '../aws/artifacts.js';
-import { ARTIFACTS_BUCKET } from '../config/shared.js';
+import { ARTIFACTS_BUCKET } from '../config/environments.js';
 import { silentReporter, type DeployReporter } from '../ui/deploy-view/reporter.js';
 import { recordAudit, buildFrontendDeployAuditRecord } from '../audit.js';
 
