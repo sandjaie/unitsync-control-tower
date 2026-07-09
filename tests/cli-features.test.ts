@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
-import { runAction, rejectsInteractiveDryRun } from '../src/index.js';
+import { runAction, rejectsInteractiveDryRun, requiresAccount } from '../src/index.js';
 import { buildBackendImages } from '../src/commands/build.js';
 import { captureReporter } from '../src/ui/deploy-view/reporter.js';
 import { pruneCandidates } from '../src/aws/ecs.js';
@@ -797,5 +797,23 @@ describe('--json red paths', () => {
     const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ name: string; ok: boolean }> };
     assert.equal(parsed.ok, false);
     assert.equal(parsed.checks.find((c) => c.name === 'ecr')?.ok, false);
+  });
+});
+
+describe('requiresAccount (account guard gates every cloud mutation)', () => {
+  // The frontend build now uploads an artifact to S3, so a command-mode
+  // `uct build --targets cac` mutates the cloud and MUST run assertAccount
+  // first — the old backend/flyway-only carve-out would have skipped it.
+  it('requires the account guard for a frontend-only build', () => {
+    assert.equal(requiresAccount('build'), true);
+  });
+  it('requires it for backend build + deploy/migrate/rollback/prune', () => {
+    for (const a of ['deploy', 'migrate', 'rollback', 'prune']) assert.equal(requiresAccount(a), true);
+  });
+  it('interactive mode (no action) always requires it', () => {
+    assert.equal(requiresAccount(undefined), true);
+  });
+  it('does not require it for help', () => {
+    assert.equal(requiresAccount('help'), false);
   });
 });

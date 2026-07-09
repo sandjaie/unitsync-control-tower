@@ -111,7 +111,7 @@ async function main(): Promise<void> {
   configureAudit({ echo: opts.ci }); // CI wrapper captures audit JSON on stdout
 
   const clients = makeClients(env);
-  if (requiresAccount(action, opts)) {
+  if (requiresAccount(action)) {
     // Interactive (no command action, not --ci, real TTY) → offer to run
     // `aws sso login` on an expired session; otherwise fail fast.
     const interactive = !action && !opts.ci && Boolean(process.stdout.isTTY);
@@ -360,12 +360,12 @@ async function resolveDeployPlan(ctx: {
   return pickDeployPlan();
 }
 
-function requiresAccount(action: string | undefined, opts: ParsedArgs): boolean {
+export function requiresAccount(action: string | undefined): boolean {
   if (!action) return true; // interactive mode can pick any AWS-backed action
   if (action === 'help') return false;
-  if (action === 'build' && opts.targets) {
-    return opts.targets.some((target) => target === 'backend' || target === 'flyway');
-  }
+  // Every build now mutates the cloud: backend/flyway push to ECR, frontends
+  // upload an artifact to S3 — so `build` always needs the account guard first.
+  // (Previously frontend-only builds were purely local; that carve-out is gone.)
   return ['deploy', 'migrate', 'build', 'status', 'logs', 'doctor', 'rollback', 'prune'].includes(action);
 }
 
