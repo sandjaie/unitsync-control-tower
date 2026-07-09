@@ -82,6 +82,31 @@ describe('syncDir', () => {
     assert.equal(res.deleted, 0); // stub returns no existing keys — see comment above
   });
 
+  it('refuses to sync a dir with no top-level index.html, deleting nothing', async () => {
+    // An empty (or index-less) dir would otherwise upload zero keys and then
+    // delete every live key — a full site wipe. tar exits 0 on a contentless
+    // archive, so the artifact deploy path can reach syncDir with one.
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
+    writeFileSync(join(dir, 'stray.js'), 'console.log(1)');
+
+    const sent: string[] = [];
+    const fakeSend = (cmd: { constructor: { name: string } }) => {
+      sent.push(cmd.constructor.name);
+      return Promise.resolve({});
+    };
+    const clients = { s3: { send: fakeSend } } as never;
+
+    await assert.rejects(
+      () => syncDir(clients, { dir, bucket: 'b' }),
+      (err: Error) => {
+        assert.match(err.message, /no top-level index\.html/);
+        return true;
+      },
+    );
+    // The guard must fire before any S3 call — nothing uploaded, nothing deleted.
+    assert.deepEqual(sent, []);
+  });
+
   it('rejects when DeleteObjects reports a per-key error', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
     writeFileSync(join(dir, 'index.html'), '<html>');

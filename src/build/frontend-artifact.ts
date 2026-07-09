@@ -10,7 +10,7 @@
 import { spawn } from 'node:child_process';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { tagPrefix } from './docker.js';
-import { taggableRefOf } from './source-ref.js'; // moved here in this task (see plan note)
+import { taggableRefOf } from './source-ref.js';
 import type { SourceRef } from './source-ref.js';
 import type { FrontendAppKey, EnvKey } from '../config/environments.js';
 import type { BuildIdentityEnv } from './deployment-env.js';

@@ -136,19 +136,30 @@ export function rollbackArtifactRows(rows: ArtifactRow[], liveKey: string | null
  *  Caller owns cleanup (rm the returned dir once done with it). */
 export async function downloadAndUnpack(clients: AwsClients, key: string): Promise<string> {
   const out = await clients.s3.send(new GetObjectCommand({ Bucket: ARTIFACTS_BUCKET, Key: key }));
-  const bytes = await out.Body!.transformToByteArray();
+  if (!out.Body) throw new Error(`Artifact ${key} has no body in ${ARTIFACTS_BUCKET}.`);
+  const bytes = await out.Body.transformToByteArray();
 
   const outDir = await mkdtemp(join(tmpdir(), 'uct-artifact-'));
-  const tarFile = join(outDir, 'artifact.tar.gz');
-  await writeFile(tarFile, bytes);
+  try {
+    const tarFile = join(outDir, 'artifact.tar.gz');
+    await writeFile(tarFile, bytes);
 
-  await new Promise<void>((res, rej) => {
-    const child = spawn('tar', ['-xzf', tarFile, '-C', outDir], { stdio: 'inherit' });
-    child.on('error', rej);
-    child.on('close', (code) => (code === 0 ? res() : rej(new Error(`tar exited ${code}`))));
-  });
-  // Drop the tarball now that it's unpacked — only the extracted tree should
-  // remain under the single dir the caller cleans up (no second leaked mkdtemp).
-  await rm(tarFile, { force: true });
-  return outDir;
+    // No -P: every tar we support (GNU, bsdtar, busybox) strips a leading '/'
+    // and refuses '..' members by default, so a crafted artifact cannot escape
+    // outDir. The non-zero exit below is what enforces that — don't drop it.
+    await new Promise<void>((res, rej) => {
+      const child = spawn('tar', ['-xzf', tarFile, '-C', outDir], { stdio: 'inherit' });
+      child.on('error', rej);
+      child.on('close', (code) => (code === 0 ? res() : rej(new Error(`tar exited ${code}`))));
+    });
+    // Drop the tarball now that it's unpacked — only the extracted tree should
+    // remain under the single dir the caller cleans up (no second leaked mkdtemp).
+    await rm(tarFile, { force: true });
+    return outDir;
+  } catch (err) {
+    // We created outDir but never handed it back, so the caller's cleanup can't
+    // see it. Own it here rather than leaking a temp dir per failed unpack.
+    await rm(outDir, { recursive: true, force: true });
+    throw err;
+  }
 }

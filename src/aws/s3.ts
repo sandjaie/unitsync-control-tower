@@ -108,6 +108,17 @@ export async function syncDir(
   opts: { readonly indexMetadata?: Record<string, string> } = {},
 ): Promise<{ uploaded: number; deleted: number }> {
   const keys = walkKeys(args.dir);
+  // Non-empty floor: this function deletes every live key absent from `dir`, so
+  // an empty or index-less `dir` would wipe the site. Both callers feed it a
+  // built frontend (which always has a top-level index.html) — the rebuild path
+  // from vite's dist/, the artifact path from an untarred artifact. `tar` exits
+  // 0 on a contentless archive, so refuse here rather than trust the producer.
+  if (!keys.includes('index.html')) {
+    throw new Error(
+      `Refusing to sync ${args.bucket}: ${args.dir} has no top-level index.html ` +
+        `(${keys.length} file(s) found). Syncing it would delete every live key.`,
+    );
+  }
   for (const key of keys) {
     const body = await readFile(join(args.dir, key));
     // Stamp deploy identity onto index.html ONLY (walkKeys yields the top-level
