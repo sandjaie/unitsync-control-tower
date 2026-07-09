@@ -9,6 +9,64 @@ the changelog and are not backfilled beyond the summary below.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-07-09
+
+### Added
+
+- **Unified Ink navigation shell.** Interactive mode is now a single
+  screen-stack shell instead of a chain of one-shot `clack` prompts. Menu,
+  source-ref, env, build-targets, deploy-plan, confirm, text-input, and
+  confirm-quit are all Ink screens behind a persistent header/footer `Frame`,
+  with `←` for back on every selection screen. Command-mode `clack` fallbacks
+  are retained.
+- **Live build/deploy log pane.** Build output (npm and docker) is piped
+  line-by-line through `reporter.stageLog` into a scrollable `LogPane` backed
+  by a ring buffer, so long builds stay visible and no longer freeze past
+  ~500 lines.
+- **Frontend build/deploy artifact split.** Frontend builds are packed
+  (`tar+gzip`), stamped with provenance metadata, and uploaded to a shared
+  per-env S3 artifact bucket. Deploy and rollback can then pull an existing
+  artifact and sync+invalidate from it without rebuilding:
+  - `listArtifacts` / `downloadAndUnpack` / `deployFrontendFromArtifact`.
+  - Artifact picker UI with LIVE-artifact detection and locked rollback rows.
+  - Interactive frontend deploy defaults to the artifact path; an empty picker
+    hands off to Build rather than building inline.
+- **SSO expiry preflight.** Expired AWS SSO sessions are classified up front on
+  an interactive preflight and offer `aws sso login`, instead of failing deep
+  in a command.
+
+### Changed
+
+- **TypeScript 7.0.2** (the native Go compiler) now performs all builds and
+  typechecks. Because TS7 ships no compiler API, `typescript` is aliased to the
+  `@typescript/typescript6` shim that `typescript-eslint` requires, and the TS7
+  binary lives at `node_modules/typescript-7/bin/tsc`. Both are pinned exact.
+  Bare `tsc`/`npx tsc` therefore resolves to the TS6 shim — always typecheck
+  through the npm scripts (documented in `AGENTS.md`).
+- CI and `engines` aligned on Node 24.
+- Frontend builds route through `buildFrontendApp`; dead `TARGETS` /
+  `buildFrontendTargets` removed.
+- Deploy orchestration extracted into a shared helper used by both command and
+  interactive modes.
+- Docs removed from the control tower frontend surface (the doc-site app does
+  not exist yet).
+
+### Fixed
+
+- Artifact keys for dirty local trees are content-addressed, and the leaked
+  temp tarball is cleaned up.
+- Artifacts are stamped with the full `uct-version` so the rollback LIVE-lock
+  matches across both deploy paths.
+- The account guard is now required for every build (frontends upload to S3).
+- `recordAudit` is wired into `deployFrontendFromArtifact`.
+- `clackReporter` is wired into the frontend rollback deploy call.
+- Interactive `--dry-run` is rejected; shell async paths are guarded with an
+  `unhandledRejection` net.
+- Empty-selection confirm is blocked on multiselect screens; the confirm path
+  is gated until the source ref materializes.
+- `isSsoExpired` cause-walk is bounded against cyclic error chains.
+- Unstamped frontend versions report clearly instead of a bare `unknown`.
+
 ## [0.3.0] - 2026-07-08
 
 ### Added
@@ -79,7 +137,8 @@ the changelog and are not backfilled beyond the summary below.
 
 - Initial release.
 
-[Unreleased]: https://github.com/sandjaie/unitsync-control-tower/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/sandjaie/unitsync-control-tower/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/sandjaie/unitsync-control-tower/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/sandjaie/unitsync-control-tower/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/sandjaie/unitsync-control-tower/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/sandjaie/unitsync-control-tower/compare/v0.2.0...v0.2.1
