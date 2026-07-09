@@ -39,7 +39,7 @@ import { HINT, type KeyHint } from '../help-bar.js';
 import type { Action, SourceRefPickValue } from '../wizard.js';
 import { frontendApp } from '../../config/environments.js';
 import type { AwsClients } from '../../aws/clients.js';
-import { ENVIRONMENTS, type EnvConfig, type EnvKey, type FrontendAppKey } from '../../config/environments.js';
+import { ENVIRONMENTS, resolveEnv, type EnvConfig, type EnvKey, type FrontendAppKey } from '../../config/environments.js';
 import type { ParsedArgs } from '../../cli/args.js';
 import type { BuildTargetKey } from '../../commands/build.js';
 import { buildTargetsForSelection, frontendDeployBlockedReason } from '../../commands/build.js';
@@ -70,7 +70,12 @@ import { runDashboard } from '../dashboard/Dashboard.js';
 type ResolvedAction =
   | { readonly kind: 'quit' }
   | { readonly kind: 'status' | 'logs' | 'doctor' | 'rollback' | 'prune' }
-  | { readonly kind: 'build'; readonly sourceRef: SourceRef; readonly targets: BuildTargetKey[] }
+  | {
+      readonly kind: 'build';
+      readonly sourceRef: SourceRef;
+      readonly targets: BuildTargetKey[];
+      readonly envKey: EnvKey;
+    }
   | {
       readonly kind: 'deploy' | 'migrate';
       readonly sourceRef: SourceRef;
@@ -82,6 +87,7 @@ type ResolvedAction =
 interface FlowState {
   readonly sourceRef?: SourceRef;
   readonly next?: 'build' | 'deploy' | 'migrate';
+  readonly envKey?: EnvKey;
   readonly plan?: { deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] };
 }
 
@@ -248,7 +254,7 @@ function SelectionApp({
     // sourceRef screen entirely and go straight to the next step.
     if (usingLocalOverride) {
       setFlow({ next, sourceRef: { kind: 'local', path: localPath } });
-      dispatch({ kind: 'push', screen: next === 'build' ? { kind: 'buildTargets' } : { kind: 'env' } });
+      dispatch({ kind: 'push', screen: { kind: 'env' } }); // env for build AND deploy now
       return;
     }
     dispatch({ kind: 'push', screen: { kind: 'sourceRef', next: action === 'build' ? 'build' : 'deploy' } });
@@ -266,8 +272,7 @@ function SelectionApp({
     try {
       const ref = usingLocalOverride ? { kind: 'local' as const, path: localPath } : await resolveSourceRef(request);
       setFlow((f) => ({ ...f, sourceRef: ref }));
-      if (flow.next === 'build') dispatch({ kind: 'push', screen: { kind: 'buildTargets' } });
-      else dispatch({ kind: 'push', screen: { kind: 'env' } });
+      dispatch({ kind: 'push', screen: { kind: 'env' } }); // both build and deploy go to env now
     } catch (err) {
       p.log.error(err instanceof Error ? err.message : String(err));
       goMenu();
@@ -277,9 +282,13 @@ function SelectionApp({
   const pickToRequest = (value: Exclude<SourceRefPickValue, { kind: 'custom' }>): SourceRefRequest =>
     value.kind === 'local' ? { kind: 'local', path: localPath } : value;
 
-  const onEnvPick = (): void => {
-    // Only staging is provisioned; picking it just confirms — no client swap.
-    if (flow.next === 'migrate') dispatch({ kind: 'push', screen: { kind: 'confirm' } });
+  const onEnvPick = (key: string): void => {
+    // Only staging is provisioned (production rows render disabled); the
+    // ternary already narrows to EnvKey, no cast needed.
+    const envKey: EnvKey = key === 'production' ? 'production' : 'staging';
+    setFlow((f) => ({ ...f, envKey }));
+    if (flow.next === 'build') dispatch({ kind: 'push', screen: { kind: 'buildTargets' } });
+    else if (flow.next === 'migrate') dispatch({ kind: 'push', screen: { kind: 'confirm' } });
     else dispatch({ kind: 'push', screen: { kind: 'deployPlan' } });
   };
 
@@ -289,8 +298,8 @@ function SelectionApp({
   };
 
   const onBuildTargetsPick = (targets: BuildTargetKey[]): void => {
-    if (!flow.sourceRef) return; // unreachable: buildTargets only follows sourceRef resolution
-    onResolve({ kind: 'build', sourceRef: flow.sourceRef, targets });
+    if (!flow.sourceRef || !flow.envKey) return; // unreachable: buildTargets only follows env resolution
+    onResolve({ kind: 'build', sourceRef: flow.sourceRef, targets, envKey: flow.envKey });
   };
 
   const onConfirm = (): void => {
@@ -431,21 +440,26 @@ async function runDeployOrMigrate(
   await deployFrontendsIfSafe(clients, env, plan, sourceRef, backendOk, clackReporter());
 }
 
-/** The build leaf — mirrors index.ts's runAction 'build' case verbatim. */
+/** The build leaf — mirrors index.ts's runAction 'build' case verbatim. Takes
+ * the envKey chosen on the (now build-routed) env screen and resolves it so
+ * the produced artifact is keyed by the chosen env (Steps 0–2: staging is the
+ * only env stood up, so resolveEnv returns the same config the shell already
+ * runs under — but future envs thread correctly from here). */
 async function runBuild(
   clients: AwsClients,
-  env: EnvConfig,
   sourceRef: SourceRef,
   targets: BuildTargetKey[],
+  envKey: EnvKey,
 ): Promise<void> {
   if (targets.length === 0) {
     p.log.info('No build targets selected.');
     return;
   }
+  const buildEnv = resolveEnv(envKey);
   // clackReporter (not the silent default) so docker/npm output stays visible:
   // its stageLog writes each line to stdout. The build leaf runs after the
   // selection Ink app has unmounted, so plain clack output is correct here.
-  const built = await buildTargetsForSelection(clients, env, targets, sourceRef, clackReporter());
+  const built = await buildTargetsForSelection(clients, buildEnv, targets, sourceRef, clackReporter());
   if (built.images.length > 0) {
     p.log.success(
       `Built + pushed: ${built.images.map((b) => `${b.target}@${b.digest.slice(0, 15)}…`).join(', ')}`,
@@ -455,7 +469,7 @@ async function runBuild(
     p.log.success(
       `Built local frontend artifact(s): ${built.frontends.map((b) => `${b.target} → ${b.outputDir}`).join(', ')}`,
     );
-    if (!env.frontends.deployEnabled) p.log.info(frontendDeployBlockedReason(env));
+    if (!buildEnv.frontends.deployEnabled) p.log.info(frontendDeployBlockedReason(buildEnv));
   }
 }
 
@@ -491,7 +505,7 @@ export async function runShell(
           await pruneTaskDefinitionsInteractive(clients, env, deps.opts.keep ?? DEFAULT_PRUNE_KEEP);
           break;
         case 'build':
-          await runBuild(clients, env, action.sourceRef, action.targets);
+          await runBuild(clients, action.sourceRef, action.targets, action.envKey);
           break;
         case 'deploy':
         case 'migrate':
