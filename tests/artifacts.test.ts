@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listArtifacts, downloadAndUnpack, artifactPickerRows, type ArtifactRow } from '../src/aws/artifacts.js';
+import {
+  listArtifacts,
+  downloadAndUnpack,
+  artifactPickerRows,
+  liveArtifactKey,
+  rollbackArtifactRows,
+  type ArtifactRow,
+} from '../src/aws/artifacts.js';
 import { packArtifact } from '../src/build/frontend-artifact.js';
 
 describe('listArtifacts', () => {
@@ -87,5 +94,22 @@ describe('artifactPickerRows', () => {
     ];
     const picked = artifactPickerRows(rows, now);
     assert.equal(picked[0]!.label, 'cac · develop-ccc3333-staging (ccc3333)');
+  });
+});
+
+describe('rollback artifact rows', () => {
+  const rows: ArtifactRow[] = [
+    { key: 'k-new', app: 'platform' as const, version: '1.4.0', builtAt: new Date('2026-07-08'), env: 'staging' },
+    { key: 'k-old', app: 'platform' as const, version: '1.3.0', builtAt: new Date('2026-07-01'), env: 'staging' },
+  ];
+  it('locks the LIVE row and preselects the newest non-live', () => {
+    assert.equal(liveArtifactKey(rows, '1.4.0'), 'k-new');
+    const picker = rollbackArtifactRows(rows, 'k-new', Date.parse('2026-07-09'));
+    const live = picker.find((r) => r.id === 'k-new')!;
+    const other = picker.find((r) => r.id === 'k-old')!;
+    assert.equal(live.selectable, false);
+    assert.ok(live.badges.includes('LIVE'));
+    assert.equal(other.selectable, true);
+    assert.equal(other.selected, true); // newest non-live preselected
   });
 });

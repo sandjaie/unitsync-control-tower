@@ -97,6 +97,36 @@ export function artifactPickerRows(rows: ArtifactRow[], nowMs: number): PickerRo
   }));
 }
 
+/** The key of the row whose `version` matches the currently-live `index.html`
+ *  `uct-version` metadata, or null if no row matches (or there is no live
+ *  version yet). */
+export function liveArtifactKey(rows: ArtifactRow[], liveVersion: string | null): string | null {
+  if (liveVersion === null) return null;
+  return rows.find((r) => r.version === liveVersion)?.key ?? null;
+}
+
+/** Like artifactPickerRows, but the row matching `liveKey` gets a LIVE badge
+ *  and is locked (you cannot roll back to what is already live) — mirrors
+ *  rollbackPickerRows's badge/lock/preselect logic in rollback.ts. */
+export function rollbackArtifactRows(rows: ArtifactRow[], liveKey: string | null, nowMs: number): PickerRow[] {
+  const sorted = [...rows].sort((a, b) => (b.builtAt?.getTime() ?? 0) - (a.builtAt?.getTime() ?? 0));
+  const firstNonLive = sorted.find((r) => r.key !== liveKey)?.key;
+  return sorted.map((r) => {
+    const isLive = r.key === liveKey;
+    return {
+      id: r.key,
+      label: `${r.app} · ${r.version ?? keyStem(r.key)} (${sha7(r.key)})`,
+      badges: [
+        ...(isLive ? ['LIVE'] : []),
+        `built ${r.builtAt ? relativeAge(r.builtAt.toISOString(), nowMs) : '—'}`,
+        r.env,
+      ],
+      selectable: !isLive,
+      selected: r.key === firstNonLive,
+    };
+  });
+}
+
 /** GetObject `key` from the shared artifacts bucket and untar it into a fresh
  *  `mkdtemp` dir, returning that dir. Mirrors docker.ts's mkdtemp+spawn shape.
  *  Caller owns cleanup (rm the returned dir once done with it). */
