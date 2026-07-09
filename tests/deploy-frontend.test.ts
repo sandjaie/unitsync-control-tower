@@ -132,6 +132,8 @@ test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps
   const env = resolveEnv('staging');
   const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
   writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
+  mkdirSync(join(src, 'assets'));
+  writeFileSync(join(src, 'assets', 'app.4f2a.js'), 'console.log(1)');
   const artifactBuf = await packArtifact(src);
 
   let putIndexMetadata: Record<string, string> | undefined;
@@ -186,7 +188,8 @@ test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps
   });
 
   assert.equal(result.ok, true);
-  assert.equal(result.uploaded, 1);
+  // index.html + assets/app.4f2a.js — the artifact tree syncDir's floor requires.
+  assert.equal(result.uploaded, 2);
   assert.equal(result.invalidationId, 'INV123');
   assert.deepEqual(putIndexMetadata, { 'uct-version': '1.9.0+artifact.abc1234' });
 });
@@ -195,6 +198,8 @@ test('deployFrontendFromArtifact: a HeadObject throw right after a successful do
   const env = resolveEnv('staging');
   const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
   writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
+  mkdirSync(join(src, 'assets'));
+  writeFileSync(join(src, 'assets', 'app.4f2a.js'), 'console.log(1)');
   const artifactBuf = await packArtifact(src);
 
   const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('uct-artifact-')));
@@ -246,6 +251,8 @@ test('deployFrontendFromArtifact: records ONE audit entry with the artifact key 
     const env = resolveEnv('staging');
     const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
     writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
+    mkdirSync(join(src, 'assets'));
+    writeFileSync(join(src, 'assets', 'app.4f2a.js'), 'console.log(1)');
     const artifactBuf = await packArtifact(src);
 
     const clients = {

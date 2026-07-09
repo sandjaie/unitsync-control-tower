@@ -82,34 +82,46 @@ describe('syncDir', () => {
     assert.equal(res.deleted, 0); // stub returns no existing keys — see comment above
   });
 
-  it('refuses to sync a dir with no top-level index.html, deleting nothing', async () => {
-    // An empty (or index-less) dir would otherwise upload zero keys and then
-    // delete every live key — a full site wipe. tar exits 0 on a contentless
-    // archive, so the artifact deploy path can reach syncDir with one.
-    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
-    writeFileSync(join(dir, 'stray.js'), 'console.log(1)');
+  // syncDir deletes every live key absent from dir, so an incomplete build wipes
+  // the site. tar exits 0 on a contentless archive, so the artifact deploy path
+  // can reach syncDir with one. Both halves of the floor are checked.
+  for (const [name, seed] of [
+    ['no index.html at all', (d: string) => writeFileSync(join(d, 'stray.js'), 'x')],
+    ['index.html nested, not top-level', (d: string) => {
+      mkdirSync(join(d, 'sub'));
+      writeFileSync(join(d, 'sub', 'index.html'), '<html>');
+    }],
+    ['index.html but no assets/ (would delete every JS/CSS)', (d: string) =>
+      writeFileSync(join(d, 'index.html'), '<html>')],
+  ] as const) {
+    it(`refuses to sync: ${name} — deleting nothing`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
+      seed(dir);
 
-    const sent: string[] = [];
-    const fakeSend = (cmd: { constructor: { name: string } }) => {
-      sent.push(cmd.constructor.name);
-      return Promise.resolve({});
-    };
-    const clients = { s3: { send: fakeSend } } as never;
+      const sent: string[] = [];
+      const fakeSend = (cmd: { constructor: { name: string } }) => {
+        sent.push(cmd.constructor.name);
+        return Promise.resolve({});
+      };
+      const clients = { s3: { send: fakeSend } } as never;
 
-    await assert.rejects(
-      () => syncDir(clients, { dir, bucket: 'b' }),
-      (err: Error) => {
-        assert.match(err.message, /no top-level index\.html/);
-        return true;
-      },
-    );
-    // The guard must fire before any S3 call — nothing uploaded, nothing deleted.
-    assert.deepEqual(sent, []);
-  });
+      await assert.rejects(
+        () => syncDir(clients, { dir, bucket: 'b' }),
+        (err: Error) => {
+          assert.match(err.message, /not a complete frontend build/);
+          return true;
+        },
+      );
+      // The guard must fire before any S3 call — nothing uploaded, nothing deleted.
+      assert.deepEqual(sent, []);
+    });
+  }
 
   it('rejects when DeleteObjects reports a per-key error', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
     writeFileSync(join(dir, 'index.html'), '<html>');
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'assets', 'app.4f2a.js'), 'x');
 
     const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
       const name = cmd.constructor.name;
@@ -160,6 +172,8 @@ describe('syncDir', () => {
   it('omits Metadata when opts is absent (backward compatible)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'uct-sync-nometa-'));
     writeFileSync(join(dir, 'index.html'), '<html>');
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'assets', 'app.4f2a.js'), 'x');
     const puts: Record<string, unknown>[] = [];
     const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
       if (cmd.constructor.name === 'PutObjectCommand') puts.push(cmd.input);
@@ -167,7 +181,8 @@ describe('syncDir', () => {
     };
     const clients = { s3: { send: fakeSend } } as never;
     await syncDir(clients, { dir, bucket: 'b' });
-    assert.equal(puts[0]!.Metadata, undefined);
+    const index = puts.find((p) => p.Key === 'index.html');
+    assert.equal(index!.Metadata, undefined);
   });
 });
 

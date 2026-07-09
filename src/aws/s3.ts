@@ -109,14 +109,19 @@ export async function syncDir(
 ): Promise<{ uploaded: number; deleted: number }> {
   const keys = walkKeys(args.dir);
   // Non-empty floor: this function deletes every live key absent from `dir`, so
-  // an empty or index-less `dir` would wipe the site. Both callers feed it a
-  // built frontend (which always has a top-level index.html) — the rebuild path
-  // from vite's dist/, the artifact path from an untarred artifact. `tar` exits
-  // 0 on a contentless archive, so refuse here rather than trust the producer.
-  if (!keys.includes('index.html')) {
+  // a partial `dir` wipes the site. Both callers feed it a built frontend — the
+  // rebuild path from vite's dist/, the artifact path from an untarred artifact
+  // of that same tree — and vite always emits a top-level index.html plus
+  // fingerprinted assets/ (cacheControlFor relies on the same assumption).
+  // `tar` exits 0 on a contentless archive, so refuse here rather than trust
+  // the producer: an index-only tree wouldn't wipe the site to nothing, but it
+  // would delete every JS/CSS asset the page needs.
+  const hasAssets = keys.some((k) => k.startsWith('assets/'));
+  if (!keys.includes('index.html') || !hasAssets) {
     throw new Error(
-      `Refusing to sync ${args.bucket}: ${args.dir} has no top-level index.html ` +
-        `(${keys.length} file(s) found). Syncing it would delete every live key.`,
+      `Refusing to sync ${args.bucket}: ${args.dir} is not a complete frontend build ` +
+        `(${keys.length} file(s); index.html=${keys.includes('index.html')}, assets/=${hasAssets}). ` +
+        `Syncing it would delete live keys.`,
     );
   }
   for (const key of keys) {
