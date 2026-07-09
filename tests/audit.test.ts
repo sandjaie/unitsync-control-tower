@@ -199,4 +199,20 @@ describe('buildFrontendDeployAuditRecord', () => {
     assert.equal(record.action, 'deploy');
     assert.match(record.detail ?? '', /platform:sync bucket=b2 dist=- inv=-/);
   });
+
+  it('records the deployed artifact key when given (from-artifact deploy, no rebuild)', () => {
+    const results: FrontendDeployResult[] = [{ key: 'cac', ok: true, bucket: 'b1', distributionId: 'd1' }];
+    const record = buildFrontendDeployAuditRecord({
+      envKey: 'staging',
+      results,
+      artifact: 'frontend/cac/develop-abc1234-staging.tar.gz',
+    });
+    assert.equal(record.artifact, 'frontend/cac/develop-abc1234-staging.tar.gz');
+  });
+
+  it('omits artifact entirely (never a literal undefined prop) when not given', () => {
+    const results: FrontendDeployResult[] = [{ key: 'cac', ok: true, bucket: 'b1', distributionId: 'd1' }];
+    const record = buildFrontendDeployAuditRecord({ envKey: 'staging', results });
+    assert.equal('artifact' in record, false);
+  });
 });

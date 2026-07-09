@@ -14,10 +14,16 @@ import {
 import { DEPLOY_TARGET_OPTIONS, toDeployPlan, type DeployTarget } from '../wizard.js';
 import type { FrontendAppKey } from '../../config/environments.js';
 
+// cac/platform reuse the shared DEPLOY_TARGET_OPTIONS (also used by command
+// mode's rebuild-based prompt in wizard.ts), but interactively they deploy
+// from an existing artifact — no rebuild — so the badge is overridden here
+// rather than forking the shared option list.
+const FRONTEND_HINT = 'artifact → S3 → CloudFront (no rebuild)';
+
 const DEPLOY_ROWS: PickerRow[] = DEPLOY_TARGET_OPTIONS.map((o) => ({
   id: o.value,
   label: o.label,
-  badges: o.hint ? [o.hint] : [],
+  badges: [o.value === 'cac' || o.value === 'platform' ? FRONTEND_HINT : (o.hint ?? '')].filter(Boolean),
   selectable: true,
   selected: false,
 }));

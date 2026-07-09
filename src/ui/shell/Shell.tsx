@@ -12,10 +12,13 @@
  *   selection app back at the menu. Two Ink render() roots cannot coexist and
  *   two useInput hooks both fire on the same key — so the heavy views are
  *   never nested inside this one; they get their own mount/unmount cycle.
- *   The deploy/migrate/build leaf mirrors (does not alter) the gated sequence
- *   in index.ts's runAction: build → (migration safety gate) → deployBackend/
- *   migrateOnly via runDeployView → frontends, using the exact same exported
- *   functions in the exact same order.
+ *   The deploy/migrate/build leaf mirrors (does not alter) the gated backend
+ *   sequence in index.ts's runAction: build → (migration safety gate) →
+ *   deployBackend/migrateOnly via runDeployView. Frontends diverge from command
+ *   mode on purpose: any app ticked on the deploy plan deploys via the artifact
+ *   path (deployFrontendFromArtifact, same picker as the standalone "Deploy
+ *   frontend from artifact" menu action) instead of a rebuild — interactive
+ *   deploy never builds inline; no artifact yet hands off to Go-to-Build.
  * Consumers: index.ts.
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
@@ -53,7 +56,7 @@ import { DEFAULT_PRUNE_KEEP } from '../../commands/deploy.js';
 import {
   makeRunDeploy,
   renderDeployResult,
-  deployFrontendsIfSafe,
+  frontendsSafeToRun,
   type DeployPlan,
 } from '../../commands/deploy-orchestration.js';
 import { clackReporter } from '../deploy-view/reporter.js';
@@ -139,17 +142,22 @@ function envRows(current: EnvConfig): { key: string; label: string; hint: string
 
 function deployPlanSummary(env: EnvConfig, plan: FlowState['plan'], repoPath: string): string[] {
   if (!plan) return [];
+  const buildsSomething = plan.deployBackend || plan.runMigrate;
   const actions = [
     ...(plan.runMigrate ? ['run Flyway migrations'] : []),
     ...(plan.deployBackend ? ['roll the backend service'] : []),
     ...plan.frontends.map((key) => {
       const app = frontendApp(env, key);
       return app
-        ? `deploy ${key} (${app.buildDir} → ${app.bucket} → ${app.distributionId})`
+        ? `deploy ${key} from an existing artifact (→ ${app.bucket} → ${app.distributionId})`
         : `deploy ${key} (not provisioned)`;
     }),
   ];
-  return [`Deploy to ${env.label} (live)?`, `This will build ${repoPath},`, ...actions.map((a) => `  ${a}`)];
+  return [
+    `Deploy to ${env.label} (live)?`,
+    buildsSomething ? `This will build ${repoPath}, and:` : 'This will:',
+    ...actions.map((a) => `  ${a}`),
+  ];
 }
 
 /** Lets a caller outside Ink (runShell, once it already knows an artifact
@@ -540,17 +548,26 @@ function SelectionApp({
 
 /** The gated deploy/migrate sequence for interactive mode. The migration-safety
  * gate + the reporter/Ink-view selection live here (interactive always uses the
- * live Ink deploy view); the build→deploy→audit closure, the frontend-safety
- * gate, and the result renderers come from the shared
- * commands/deploy-orchestration module that command mode (index.ts) also uses —
- * so the gated sequence has one source of truth and can't drift. */
+ * live Ink deploy view); the build→deploy→audit closure and the result
+ * renderers come from the shared commands/deploy-orchestration module that
+ * command mode (index.ts) also uses — so the backend/migrate sequence has one
+ * source of truth and can't drift.
+ *
+ * Frontends are the one place interactive mode diverges from command mode: any
+ * app ticked on the deploy plan is deployed via the artifact path (pick
+ * artifact → deployFrontendFromArtifact, the same flow the standalone "Deploy
+ * frontend from artifact" menu action uses) rather than a rebuild — the
+ * operator never wants an interactive `uct deploy` to build inline. Command
+ * mode's `--ci` still rebuilds via deployFrontendsIfSafe (index.ts, untouched).
+ * Returns the first app with no artifact (if any), so runShell can seed the
+ * empty-artifact → Go-to-Build hand-off exactly like the deployArtifact leaf. */
 async function runDeployOrMigrate(
   clients: AwsClients,
   env: EnvConfig,
   sourceRef: SourceRef,
   plan: DeployPlan,
   opts: ParsedArgs,
-): Promise<void> {
+): Promise<{ readonly emptyArtifactApp?: FrontendAppKey }> {
   const pruneKeep = opts.keep ?? DEFAULT_PRUNE_KEEP;
   let backendOk = true;
 
@@ -563,7 +580,7 @@ async function runDeployOrMigrate(
       if (!safety.ok) {
         p.cancel('Deploy cancelled by migration safety preflight.');
         process.exitCode = 1;
-        return;
+        return {};
       }
     }
 
@@ -579,7 +596,19 @@ async function runDeployOrMigrate(
     }
   }
 
-  await deployFrontendsIfSafe(clients, env, plan, sourceRef, backendOk, clackReporter());
+  if (plan.frontends.length === 0) return {};
+  if (!frontendsSafeToRun(plan, backendOk)) {
+    p.log.warn(
+      'Skipping frontend deploy — backend deploy did not complete successfully (or was detached). Re-run frontends after the backend succeeds.',
+    );
+    if (process.exitCode === undefined) process.exitCode = 1;
+    return {};
+  }
+  for (const app of plan.frontends) {
+    const outcome = await runDeployFromArtifact(clients, env, app);
+    if (outcome === 'empty') return { emptyArtifactApp: app };
+  }
+  return {};
 }
 
 /** The build leaf — mirrors index.ts's runAction 'build' case verbatim. Takes
@@ -687,9 +716,16 @@ export async function runShell(
           await runBuild(clients, action.sourceRef, action.targets, action.envKey);
           break;
         case 'deploy':
-        case 'migrate':
-          await runDeployOrMigrate(clients, env, action.sourceRef, action.plan, deps.opts);
+        case 'migrate': {
+          const outcome = await runDeployOrMigrate(clients, env, action.sourceRef, action.plan, deps.opts);
+          if (outcome.emptyArtifactApp) {
+            seed = {
+              screen: { kind: 'emptyArtifact' },
+              flow: { artifactApp: outcome.emptyArtifactApp, envKey: env.key },
+            };
+          }
           break;
+        }
         case 'deployArtifact': {
           const outcome = await runDeployFromArtifact(clients, resolveEnv(action.envKey), action.app);
           if (outcome === 'empty') {
