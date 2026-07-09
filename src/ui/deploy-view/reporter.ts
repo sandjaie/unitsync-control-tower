@@ -8,8 +8,9 @@
  *   panel (inkDeployReporter, ui/deploy-view/run.ts). silentReporter is the
  *   no-op test/headless default; captureReporter records events for tests.
  * Consumers: commands/deploy.ts, commands/build.ts,
- *   commands/deploy-frontend.ts, index.ts,
- *   ui/deploy-view/deploy-state.ts, ui/deploy-view/run.ts, tests.
+ *   commands/deploy-frontend.ts, commands/deploy-orchestration.ts, index.ts,
+ *   ui/deploy-view/deploy-state.ts, ui/deploy-view/run.ts, tests,
+ *   ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).
  */
 
@@ -25,6 +26,7 @@ export interface DeployReporter {
   stageDone(stage: DeployStage, summary: string): void;
   stageFailed(stage: DeployStage, message: string): void;
   note(kind: NoteKind, lines: readonly string[]): void;
+  stageLog(stage: DeployStage, line: string): void;
 }
 
 export type DeployEvent =
@@ -33,7 +35,8 @@ export type DeployEvent =
   | { readonly t: 'detail'; readonly stage: DeployStage; readonly lines: readonly string[] }
   | { readonly t: 'done'; readonly stage: DeployStage; readonly summary: string }
   | { readonly t: 'failed'; readonly stage: DeployStage; readonly message: string }
-  | { readonly t: 'note'; readonly kind: NoteKind; readonly lines: readonly string[] };
+  | { readonly t: 'note'; readonly kind: NoteKind; readonly lines: readonly string[] }
+  | { readonly t: 'log'; readonly stage: DeployStage; readonly line: string };
 
 export function silentReporter(): DeployReporter {
   return {
@@ -43,6 +46,7 @@ export function silentReporter(): DeployReporter {
     stageDone() {},
     stageFailed() {},
     note() {},
+    stageLog() {},
   };
 }
 
@@ -55,6 +59,7 @@ export function captureReporter(): { reporter: DeployReporter; events: DeployEve
     stageDone: (stage, summary) => events.push({ t: 'done', stage, summary }),
     stageFailed: (stage, message) => events.push({ t: 'failed', stage, message }),
     note: (kind, lines) => events.push({ t: 'note', kind, lines }),
+    stageLog(stage, line) { events.push({ t: 'log', stage, line }); },
   };
   return { reporter, events };
 }
@@ -147,5 +152,6 @@ export function clackReporter(clack: ClackSurface = defaultClack): DeployReporte
       if (kind === 'warn') clack.log.warn(lines.join('\n'));
       else clack.note(lines.join('\n'), NOTE_TITLE[kind]);
     },
+    stageLog(_stage, line) { process.stdout.write(line + '\n'); },
   };
 }

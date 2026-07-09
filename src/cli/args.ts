@@ -1,7 +1,7 @@
 /**
  * File: src/cli/args.ts
  * Purpose: Parse `uct` command-line arguments without triggering CLI side effects.
- * Consumers: index.ts, tests.
+ * Consumers: index.ts, tests, ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — CLI entrypoint.
  */
 

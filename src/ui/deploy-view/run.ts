@@ -8,7 +8,7 @@
  *   resolves { detached: true, deploy } and leaves the deploy promise
  *   running (index.ts still awaits it for the audit record). Ctrl+C is the
  *   OS interrupt; nothing here can stop the ECS rollout.
- * Consumers: index.ts.
+ * Consumers: index.ts, ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).
  */
 
@@ -38,6 +38,7 @@ export async function runDeployView(
     stageDone: (stage, summary) => push({ t: 'done', stage, summary }),
     stageFailed: (stage, message) => push({ t: 'failed', stage, message }),
     note: (kind, lines) => push({ t: 'note', kind, lines }),
+    stageLog: (stage, line) => push({ t: 'log', stage, line }),
   };
   function push(event: DeployEvent): void {
     state = reduceDeployEvent(state, event);

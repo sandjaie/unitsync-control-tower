@@ -8,7 +8,8 @@
  *   for CI so the future GitHub Actions wrapper can capture it. Auditing must
  *   NEVER break the operation it records — every write/echo failure warns and
  *   continues.
- * Consumers: index.ts, commands/rollback.ts, commands/prune.ts.
+ * Consumers: index.ts, commands/deploy-orchestration.ts, commands/rollback.ts,
+ *   commands/prune.ts, ui/shell/Shell.tsx.
  * Feature: UnitSync deploy control tower — deploy audit trail (UCT-5).
  */
 

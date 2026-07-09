@@ -5,7 +5,9 @@
  *   docs) build locally here — frontend DEPLOY (S3 sync + CloudFront invalidation)
  *   lives in commands/deploy-frontend.ts.
  * Consumers: index.ts, cli/args.ts and ui/wizard.ts (target types),
- *   commands/dry-run.ts (gitSha) — the build wizard + the deploy path.
+ *   commands/dry-run.ts (gitSha), commands/deploy-orchestration.ts,
+ *   ui/shell/BuildTargetsScreen.tsx (target types),
+ *   ui/shell/Shell.tsx — the build wizard + the deploy path.
  * Feature: UnitSync deploy control tower — build orchestration.
  */
 
@@ -110,7 +112,9 @@ export async function buildBackendImages(
     let tag: string;
     let digest: string;
     try {
-      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef, buildEnv));
+      ({ tag, digest } = await buildAndPush(target, env, root, sha, taggableRef, buildEnv, (l) =>
+        reporter.stageLog('build', l),
+      ));
     } catch (e) {
       reporter.stageFailed('build', `${key} build failed: ${(e as Error).message}`);
       throw e;
@@ -155,7 +159,12 @@ export async function buildTargetsForSelection(
   for (const target of frontendTargets) {
     reporter.stageProgress('build', `Building ${frontendLabel(target)} locally`);
     try {
-      const [built] = await buildFrontendTargets(root, [target], sourceRefToBuildEnv(sourceRef, root));
+      const [built] = await buildFrontendTargets(
+        root,
+        [target],
+        sourceRefToBuildEnv(sourceRef, root),
+        (l) => reporter.stageLog('build', l),
+      );
       if (built) frontends.push(built);
       reporter.stageDetail('build', [`${frontendLabel(target)} built ✔`]);
     } catch (e) {

@@ -12,6 +12,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { join, resolve } from 'node:path';
 import type { FrontendApp } from '../config/environments.js';
 
@@ -51,13 +52,25 @@ const TARGETS: Record<FrontendBuildTarget, FrontendTarget> = {
   },
 };
 
+/** Run npm, streaming output; reject on non-zero exit. When `onLine` is given,
+ * stdout/stderr are piped (instead of inherited) and each line is forwarded to
+ * it — the seam that lets the Ink LogPane capture build output instead of it
+ * spilling raw to the terminal. */
 function runNpm(
   args: readonly string[],
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
+  onLine?: (line: string) => void,
 ): Promise<void> {
   return new Promise((res, rej) => {
-    const child = spawn('npm', [...args], { cwd, stdio: 'inherit', env });
+    const std = onLine ? 'pipe' : 'inherit';
+    const child = spawn('npm', [...args], { cwd, stdio: ['inherit', std, std], env });
+    if (onLine) {
+      for (const stream of [child.stdout, child.stderr]) {
+        if (!stream) continue;
+        createInterface({ input: stream }).on('line', (line) => onLine(line));
+      }
+    }
     child.on('error', rej);
     child.on('close', (code) =>
       code === 0 ? res() : rej(new Error(`npm ${args.join(' ')} exited ${code}`)),
@@ -99,12 +112,18 @@ export async function buildFrontendApp(
   root: string,
   app: FrontendApp,
   extraEnv: Readonly<Record<string, string>> = {},
+  onLine?: (line: string) => void,
 ): Promise<string> {
   const appDir = resolve(root, app.buildDir);
   // Install into the worktree's app dir before building — a fresh checkout has
   // no node_modules, so `npm run build` would hit `vite: command not found`.
-  await runNpm(['--prefix', app.buildDir, ...installArgsFor(appDir)], root);
-  await runNpm(['--prefix', app.buildDir, 'run', 'build'], root, buildEnvFor(app.viteEnv, { ...process.env, ...extraEnv }));
+  await runNpm(['--prefix', app.buildDir, ...installArgsFor(appDir)], root, process.env, onLine);
+  await runNpm(
+    ['--prefix', app.buildDir, 'run', 'build'],
+    root,
+    buildEnvFor(app.viteEnv, { ...process.env, ...extraEnv }),
+    onLine,
+  );
   return resolve(appDir, app.outputDir);
 }
 
@@ -121,6 +140,7 @@ export async function buildFrontendTargets(
   root: string,
   targets: readonly FrontendBuildTarget[],
   extraEnv: Readonly<Record<string, string>> = {},
+  onLine?: (line: string) => void,
 ): Promise<FrontendBuildResult[]> {
   const built: FrontendBuildResult[] = [];
   const buildEnv = { ...process.env, ...extraEnv };
@@ -129,9 +149,16 @@ export async function buildFrontendTargets(
     // Install deps first — uct builds inside a fresh worktree of the picked ref
     // with no node_modules, so the build script would hit `vite: command not
     // found` (exit 127) without this.
-    await runNpm(['--prefix', cfg.buildDir, ...installArgsFor(resolve(root, cfg.buildDir))], root);
-    await runNpm(cfg.args, root, buildEnv);
+    await runNpm(
+      ['--prefix', cfg.buildDir, ...installArgsFor(resolve(root, cfg.buildDir))],
+      root,
+      process.env,
+      onLine,
+    );
+    await runNpm(cfg.args, root, buildEnv, onLine);
     built.push({ target, outputDir: resolve(root, cfg.outputDir) });
   }
   return built;
 }
+
+export const runNpmForTest = runNpm;

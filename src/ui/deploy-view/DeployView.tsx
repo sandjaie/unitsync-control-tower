@@ -4,16 +4,25 @@
  *   deploy-state's pure reducer — the stage row, the active roll/build
  *   sub-pane, the failure block, the framed Migration-Safety notice, a
  *   state-reactive border, and the shared HelpBar. Esc returns to the menu
- *   (detaches a live deploy; it runs on). Render-only by design: no test
- *   imports this file (UCT-12).
+ *   (detaches a live deploy; it runs on). Renders state.logLines — the single,
+ *   already-capped source of truth from deploy-state.ts — directly through a
+ *   local log-buffer ScrollState (useReducer) and wires ↑↓/PgUp/PgDn to it.
+ *   No mirrored second buffer: a length-keyed diff-feed against a front-capped
+ *   array can freeze forever past the cap, so DeployView never owns line
+ *   history, only a scroll offset over the caller-owned lines.
+ *   Render-only by design: no test imports this file (UCT-12).
  * Consumers: ui/deploy-view/run.ts.
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).
  */
 
-import React from 'react';
+import React, { useReducer } from 'react';
 import { Box, Text, useInput, Static } from 'ink';
 import { HelpBar, HINT } from '../help-bar.js';
+import { LogPane } from '../shell/LogPane.js';
+import { makeScroll, reduceScroll, visibleWindow } from '../shell/log-buffer.js';
 import { deployTone, type DeployViewState, type StagePhase } from './deploy-state.js';
+
+const LOG_HEIGHT = 8;
 
 const TONE_COLOR = { good: 'green', deploying: 'yellow', alarm: 'red' } as const;
 const STAGE_GLYPH: Record<StagePhase, { glyph: string; color: string }> = {
@@ -32,9 +41,24 @@ export function DeployView({
   envLabel: string;
   onBack: () => void;
 }): React.ReactElement {
+  // Scroll offset only — line history lives solely in state.logLines (the
+  // already-capped tail from deploy-state.ts). The viewport is rebuilt from
+  // it fresh every render via visibleWindow, so there's no second buffer to
+  // desync or freeze past LOG_LINES_MAX.
+  const [scroll, dispatchScroll] = useReducer(
+    (s: ReturnType<typeof makeScroll>, e: Parameters<typeof reduceScroll>[1]) =>
+      reduceScroll(s, e, state.logLines.length, LOG_HEIGHT),
+    makeScroll(),
+  );
+
   useInput((_input, key) => {
     if (key.escape) onBack();
+    else if (key.upArrow) dispatchScroll({ kind: 'scrollUp' });
+    else if (key.downArrow) dispatchScroll({ kind: 'scrollDown' });
+    else if (key.pageUp) dispatchScroll({ kind: 'pageUp' });
+    else if (key.pageDown) dispatchScroll({ kind: 'pageDown' });
   });
+  const viewport = visibleWindow(state.logLines, scroll, LOG_HEIGHT);
   const tone = TONE_COLOR[deployTone(state)];
   const activeStage = state.stages.find((s) => s.stage === state.activeStage);
 
@@ -67,6 +91,8 @@ export function DeployView({
           ))}
         </Box>
       )}
+
+      {state.logLines.length > 0 && <LogPane viewport={viewport} live={state.ok === null} />}
 
       {state.failure && (
         <Box flexDirection="column" marginTop={1}>
