@@ -147,6 +147,23 @@ describe('syncDir', () => {
     assert.equal(uploads, 0);
   });
 
+  it('rejects a symlinked directory too (not just symlinked files)', async () => {
+    // A symlink-to-dir reports isDirectory()=false under withFileTypes, so it
+    // must hit the reject branch, not get recursed into (which would re-open the
+    // traversal it closes for files).
+    const outside = mkdtempSync(join(tmpdir(), 'uct-outside-'));
+    writeFileSync(join(outside, 'file.txt'), 'x');
+    const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
+    writeFileSync(join(dir, 'index.html'), '<html>');
+    symlinkSync(outside, join(dir, 'assets')); // assets/ is a symlink to an outside dir
+
+    const clients = { s3: { send: () => Promise.resolve({}) } } as never;
+    await assert.rejects(
+      () => syncDir(clients, { dir, bucket: 'b' }),
+      (err: Error) => (assert.match(err.message, /not a regular file|symlink/), true),
+    );
+  });
+
   it('rejects when DeleteObjects reports a per-key error', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'uct-sync-'));
     writeFileSync(join(dir, 'index.html'), '<html>');
