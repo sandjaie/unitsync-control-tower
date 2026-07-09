@@ -35,6 +35,48 @@ describe('silentReporter', () => {
 });
 
 /**
+ * Regression guard (PR #34, Codex P2): the build helpers now always pipe
+ * docker/npm output through onLine → reporter.stageLog. `uct build` and the
+ * shell's Build leaf must therefore pass a reporter whose stageLog is VISIBLE
+ * (clackReporter → stdout) — the silent default would drop every build line and
+ * a failing build would go dark. These pin the two reporters' stageLog contract.
+ */
+describe('stageLog visibility contract', () => {
+  it('clackReporter.stageLog writes the line to stdout (build output stays visible)', () => {
+    const written: string[] = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    (process.stdout as unknown as { write: (s: string) => boolean }).write = (s: string) => {
+      written.push(s);
+      return true;
+    };
+    try {
+      clackReporter().stageLog('build', '=> [build 3/5] npm ci');
+    } finally {
+      (process.stdout as unknown as { write: typeof orig }).write = orig;
+    }
+    assert.ok(
+      written.some((s) => s.includes('=> [build 3/5] npm ci')),
+      'clackReporter.stageLog must write build lines to stdout',
+    );
+  });
+
+  it('silentReporter.stageLog drops the line (so it must NOT be used for uct build)', () => {
+    const written: string[] = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    (process.stdout as unknown as { write: (s: string) => boolean }).write = (s: string) => {
+      written.push(s);
+      return true;
+    };
+    try {
+      silentReporter().stageLog('build', 'this line is dropped');
+    } finally {
+      (process.stdout as unknown as { write: typeof orig }).write = orig;
+    }
+    assert.equal(written.length, 0);
+  });
+});
+
+/**
  * clackReporter is the ONLY reporter used for command-mode / --ci / non-TTY —
  * the byte-for-byte safety boundary the spec calls sacred. These tests pin its
  * output as a sequence of semantic clack calls (spinner start/stop/message,

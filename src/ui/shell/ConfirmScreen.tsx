@@ -13,21 +13,26 @@ export function ConfirmScreen({
   summary,
   onConfirm,
   onBack,
+  ready = true,
 }: {
   readonly summary: readonly string[];
   readonly onConfirm: () => void;
   readonly onBack: () => void;
+  // False while the chosen source ref is still materializing — the summary path
+  // isn't final yet, so Enter is blocked until it resolves (prevents confirming
+  // a deploy against a stale/placeholder build path).
+  readonly ready?: boolean;
 }): React.ReactElement {
   useInput((_input, key) => {
     if (key.escape) onBack();
-    else if (key.return) onConfirm();
+    else if (key.return && ready) onConfirm();
   });
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor="green" paddingX={1}>
+    <Box flexDirection="column" borderStyle="round" borderColor={ready ? 'green' : 'yellow'} paddingX={1}>
       {summary.map((line, i) => (
         <Text key={i}>{line}</Text>
       ))}
-      <Text dimColor>Enter deploy · Esc back</Text>
+      <Text dimColor>{ready ? 'Enter deploy · Esc back' : 'resolving source ref… · Esc back'}</Text>
     </Box>
   );
 }

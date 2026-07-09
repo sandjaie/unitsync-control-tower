@@ -192,9 +192,13 @@ function SelectionApp({
 
   // Materialize the chosen sourceRef's real repo path for the confirm summary
   // (mirrors wizard.confirmDeploy's `await materializeSourceRef(sourceRef)`).
+  // Clear any prior path first so a ref change (back up, pick a different ref)
+  // never shows a stale path, and the confirm screen renders "resolving…" until
+  // the CURRENT ref materializes.
   React.useEffect(() => {
     if (top.kind !== 'confirm' || !flow.sourceRef) return;
     let cancelled = false;
+    setMaterializedPath(null);
     void materializeSourceRef(flow.sourceRef)
       .then((path) => {
         if (!cancelled) setMaterializedPath(path);
@@ -354,7 +358,12 @@ function SelectionApp({
     case 'buildTargets':
       body = <BuildTargetsScreen onPick={onBuildTargetsPick} onBack={() => dispatch({ kind: 'pop' })} />;
       break;
-    case 'confirm':
+    case 'confirm': {
+      // For a local-override ref the displayed localPath is already correct; for
+      // a managed ref, the path only becomes final once materializeSourceRef
+      // resolves. Gate confirm (and show the real path) until then so the
+      // operator never approves a deploy against a stale/placeholder path.
+      const pathReady = usingLocalOverride || materializedPath !== null;
       body = (
         <ConfirmScreen
           summary={deployPlanSummary(
@@ -362,11 +371,13 @@ function SelectionApp({
             flow.next === 'migrate' ? { deployBackend: false, runMigrate: true, frontends: [] } : flow.plan,
             materializedPath ?? localPath,
           )}
+          ready={pathReady}
           onConfirm={onConfirm}
           onBack={() => dispatch({ kind: 'pop' })}
         />
       );
       break;
+    }
     default:
       body = <MenuScreen onPick={onMenuPick} onQuit={onQuitRequest} />;
   }
@@ -433,7 +444,10 @@ async function runBuild(
     p.log.info('No build targets selected.');
     return;
   }
-  const built = await buildTargetsForSelection(clients, env, targets, sourceRef);
+  // clackReporter (not the silent default) so docker/npm output stays visible:
+  // its stageLog writes each line to stdout. The build leaf runs after the
+  // selection Ink app has unmounted, so plain clack output is correct here.
+  const built = await buildTargetsForSelection(clients, env, targets, sourceRef, clackReporter());
   if (built.images.length > 0) {
     p.log.success(
       `Built + pushed: ${built.images.map((b) => `${b.target}@${b.digest.slice(0, 15)}…`).join(', ')}`,
