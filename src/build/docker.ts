@@ -162,7 +162,7 @@ function slugify(value: string): string {
   return value.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
 }
 
-function tagPrefix(ref: TaggableRef): string {
+export function tagPrefix(ref: TaggableRef): string {
   switch (ref.kind) {
     case 'develop':
       return 'develop';
