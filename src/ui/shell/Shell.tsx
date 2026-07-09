@@ -2,8 +2,9 @@
  * File: src/ui/shell/Shell.tsx
  * Purpose: The screen-stack selection loop that ties the unified nav shell
  *   together. Renders ONLY the selection screens (menu / sourceRef / env /
- *   deployPlan / buildTargets / confirm / textInput / confirmQuit) under one
- *   Ink `render()`, sharing one `ScreenStack`. When the flow resolves to an
+ *   deployPlan / buildTargets / confirm / textInput / confirmQuit /
+ *   artifactApp / rollbackKind / emptyArtifact) under one Ink `render()`,
+ *   sharing one `ScreenStack`. When the flow resolves to an
  *   action (deploy/migrate/build/status/logs/doctor/rollback/prune), the
  *   Shell unmounts its Ink app, awaits the EXISTING `run*` mount verbatim
  *   (`runDashboard`, `showLogs`, `runDoctor`, `rollbackBackendInteractive`,
@@ -115,6 +116,13 @@ const ROLLBACK_KIND_ROWS: PickerRow[] = [
   { id: 'frontend', label: 'Frontend', badges: ['older deployed artifact'], selectable: true, selected: false },
 ];
 
+/** The empty-artifact hand-off's two choices — deploy never builds inline,
+ * so the only ways forward are into the Build flow or back to the menu. */
+const EMPTY_ARTIFACT_ROWS: PickerRow[] = [
+  { id: 'build', label: 'Go to Build', badges: [], selectable: true, selected: true },
+  { id: 'cancel', label: 'Cancel', badges: [], selectable: true, selected: false },
+];
+
 const ENV_KEYS: readonly EnvKey[] = ['staging', 'production'];
 
 function envRows(current: EnvConfig): { key: string; label: string; hint: string; enabled: boolean }[] {
@@ -144,15 +152,25 @@ function deployPlanSummary(env: EnvConfig, plan: FlowState['plan'], repoPath: st
   return [`Deploy to ${env.label} (live)?`, `This will build ${repoPath},`, ...actions.map((a) => `  ${a}`)];
 }
 
+/** Lets a caller outside Ink (runShell, once it already knows an artifact
+ * picker came back empty) start the next runSelection round somewhere other
+ * than the root menu — e.g. straight into the empty-artifact hand-off screen
+ * with the app+env already known. */
+interface SelectionSeed {
+  readonly screen: Screen;
+  readonly flow: FlowState;
+}
+
 /** One Ink render() of the selection screens; resolves + unmounts when the
  * flow reaches an action leaf or confirmQuit affirms. Takes no AwsClients —
  * the selection screens never touch AWS directly, only env label/region. */
-function runSelection(env: EnvConfig, repo: string | undefined): Promise<ResolvedAction> {
+function runSelection(env: EnvConfig, repo: string | undefined, seed?: SelectionSeed): Promise<ResolvedAction> {
   return new Promise((resolve) => {
     const app = render(
       <SelectionApp
         env={env}
         repo={repo}
+        {...(seed ? { seed } : {})}
         onResolve={(action) => {
           resolve(action);
           app.unmount();
@@ -189,19 +207,22 @@ const HINTS: Record<Screen['kind'], readonly KeyHint[]> = {
   confirmQuit: [HINT.confirm, HINT.back],
   artifactApp: [HINT.move, HINT.open, HINT.back],
   rollbackKind: [HINT.move, HINT.open, HINT.back],
+  emptyArtifact: [HINT.confirm, HINT.back],
 };
 
 function SelectionApp({
   env,
   repo,
+  seed,
   onResolve,
 }: {
   readonly env: EnvConfig;
   readonly repo: string | undefined;
+  readonly seed?: SelectionSeed;
   readonly onResolve: (action: ResolvedAction) => void;
 }): React.ReactElement {
-  const [stack, dispatch] = useReducer(reduceStack, ROOT);
-  const [flow, setFlow] = React.useState<FlowState>({});
+  const [stack, dispatch] = useReducer(reduceStack, seed ? pushScreen(ROOT, seed.screen) : ROOT);
+  const [flow, setFlow] = React.useState<FlowState>(seed?.flow ?? {});
   const [catalog, setCatalog] = React.useState<RefCatalog | null>(null);
   const [latestRelease, setLatestRelease] = React.useState<string | null>(null);
   // The materialized path is stored TOGETHER WITH the ref it belongs to, so a
@@ -267,6 +288,22 @@ function SelectionApp({
     };
   }, [top.kind, catalog, usingLocalOverride]);
 
+  /** Enter the build flow: sourceRef (or straight to env under a local
+   * override) with `next: 'build'` — shared by the menu's Build row and the
+   * empty-artifact screen's "Go to Build" hand-off. */
+  const goBuild = (): void => {
+    setFlow({ next: 'build' });
+    // --repo/UNITSYNC_REPO short-circuits to the local working copy with no
+    // prompt at all (mirrors index.ts's resolveActionSourceRef) — skip the
+    // sourceRef screen entirely and go straight to the next step.
+    if (usingLocalOverride) {
+      setFlow({ next: 'build', sourceRef: { kind: 'local', path: localPath } });
+      dispatch({ kind: 'push', screen: { kind: 'env' } });
+      return;
+    }
+    dispatch({ kind: 'push', screen: { kind: 'sourceRef', next: 'build' } });
+  };
+
   const onMenuPick = (action: Action): void => {
     if (action === 'status' || action === 'logs' || action === 'doctor' || action === 'prune') {
       onResolve({ kind: action });
@@ -282,7 +319,11 @@ function SelectionApp({
       dispatch({ kind: 'push', screen: { kind: 'artifactApp' } });
       return;
     }
-    const next = action === 'migrate' ? 'migrate' : action === 'build' ? 'build' : 'deploy';
+    if (action === 'build') {
+      goBuild();
+      return;
+    }
+    const next = action === 'migrate' ? 'migrate' : 'deploy';
     setFlow({ next });
     // --repo/UNITSYNC_REPO short-circuits to the local working copy with no
     // prompt at all (mirrors index.ts's resolveActionSourceRef) — skip the
@@ -292,7 +333,7 @@ function SelectionApp({
       dispatch({ kind: 'push', screen: { kind: 'env' } }); // env for build AND deploy now
       return;
     }
-    dispatch({ kind: 'push', screen: { kind: 'sourceRef', next: action === 'build' ? 'build' : 'deploy' } });
+    dispatch({ kind: 'push', screen: { kind: 'sourceRef', next: 'deploy' } });
   };
 
   const onQuitRequest = (): void => dispatch({ kind: 'push', screen: { kind: 'confirmQuit' } });
@@ -443,6 +484,20 @@ function SelectionApp({
         />
       );
       break;
+    case 'emptyArtifact':
+      body = (
+        <ListPicker
+          title={`No artifacts found for ${flow.artifactApp ?? 'this app'}/${flow.envKey ?? env.key} — build one first?`}
+          rows={EMPTY_ARTIFACT_ROWS}
+          mode="single"
+          onConfirm={(ids) => {
+            if (ids[0] === 'build') goBuild();
+            else goMenu();
+          }}
+          onBack={goMenu}
+        />
+      );
+      break;
     case 'deployPlan':
       body = <DeployPlanScreen onPick={onDeployPlanPick} onBack={() => dispatch({ kind: 'pop' })} />;
       break;
@@ -562,18 +617,16 @@ async function runBuild(
 
 /** Deploy-from-artifact leaf: list the app's env-filtered artifacts, let the
  * operator pick one via the shared list-picker, then deploy it — no build.
- * Empty list gets a clear message (the "Go to Build" hand-off is a later
- * step; here we just tell the operator to run build first). */
+ * An empty list resolves to `'empty'` instead of prompting here: runShell
+ * re-enters the selection Ink app on the emptyArtifact screen so the "Go to
+ * Build" hand-off is a stack navigation, not an inline build call. */
 async function runDeployFromArtifact(
   clients: AwsClients,
   env: EnvConfig,
   app: FrontendAppKey,
-): Promise<void> {
+): Promise<'empty' | 'done'> {
   const rows = await listArtifacts(clients, app, env.key);
-  if (rows.length === 0) {
-    p.log.error(`No artifacts found for ${app}/${env.key} — run build first.`);
-    return;
-  }
+  if (rows.length === 0) return 'empty';
   const picked = await runListPicker({
     title: `Deploy ${app} from artifact → ${env.label}`,
     rows: artifactPickerRows(rows, Date.now()),
@@ -582,7 +635,7 @@ async function runDeployFromArtifact(
   const artifactKey = picked.confirmed ? picked.ids[0] : undefined;
   if (!artifactKey) {
     p.cancel('Deploy from artifact cancelled.');
-    return;
+    return 'done';
   }
   const result = await deployFrontendFromArtifact(clients, env, { app, artifactKey }, { reporter: clackReporter() });
   if (result.ok) {
@@ -591,6 +644,7 @@ async function runDeployFromArtifact(
     p.log.error(`Deploy from artifact failed at ${result.failedStage}: ${result.reason ?? 'unknown error'}`);
     process.exitCode = 1;
   }
+  return 'done';
 }
 
 /** The interactive session loop: mount the selection screens, resolve to an
@@ -602,8 +656,13 @@ export async function runShell(
 ): Promise<void> {
   configureAudit({ echo: deps.opts.ci });
   let running = true;
+  // Set by the deployArtifact leaf when the picked app/env has no artifact —
+  // consumed by the NEXT runSelection call so the empty-artifact screen (and
+  // its "Go to Build" hand-off) opens straight away instead of at the menu.
+  let seed: SelectionSeed | undefined;
   while (running) {
-    const action = await runSelection(env, deps.repo);
+    const action = await runSelection(env, deps.repo, seed);
+    seed = undefined;
     try {
       switch (action.kind) {
         case 'quit':
@@ -631,9 +690,16 @@ export async function runShell(
         case 'migrate':
           await runDeployOrMigrate(clients, env, action.sourceRef, action.plan, deps.opts);
           break;
-        case 'deployArtifact':
-          await runDeployFromArtifact(clients, resolveEnv(action.envKey), action.app);
+        case 'deployArtifact': {
+          const outcome = await runDeployFromArtifact(clients, resolveEnv(action.envKey), action.app);
+          if (outcome === 'empty') {
+            seed = {
+              screen: { kind: 'emptyArtifact' },
+              flow: { artifactApp: action.app, envKey: action.envKey },
+            };
+          }
           break;
+        }
         case 'rollbackFrontend':
           await rollbackFrontendInteractive(clients, resolveEnv(action.envKey), action.app);
           break;

@@ -18,7 +18,8 @@ export type Screen =
   | { readonly kind: 'textInput'; readonly prompt: string }
   | { readonly kind: 'confirmQuit' }
   | { readonly kind: 'artifactApp' }
-  | { readonly kind: 'rollbackKind' };
+  | { readonly kind: 'rollbackKind' }
+  | { readonly kind: 'emptyArtifact' };
 
 export interface ScreenStack {
   readonly frames: readonly Screen[];
@@ -37,6 +38,7 @@ const CRUMB: Record<Screen['kind'], string> = {
   confirmQuit: 'Quit?',
   artifactApp: 'App',
   rollbackKind: 'Rollback',
+  emptyArtifact: 'No artifact',
 };
 
 export function topScreen(s: ScreenStack): Screen {
