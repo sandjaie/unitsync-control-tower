@@ -1,5 +1,5 @@
-import type { AwsClients } from '../src/aws/clients.js';
-import type { EnvConfig } from '../src/config/environments.js';
+import type { AwsClients } from '../backend/src/aws/clients.js';
+import type { EnvConfig } from '../backend/src/config/environments.js';
 
 /**
  * Drop clack UI output from stdout for the whole test file (UCT-12): the

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { fetchStatusSnapshot, showStatus, frontendRowCells } from '../src/commands/status.js';
-import { resolveEnv, type EnvConfig } from '../src/config/environments.js';
-import type { FrontendStatus } from '../src/commands/status.js';
+import { fetchStatusSnapshot, showStatus, frontendRowCells } from '../cli/src/commands/status.js';
+import { resolveEnv, type EnvConfig } from '../backend/src/config/environments.js';
+import type { FrontendStatus } from '../backend/src/commands/status.js';
 
 // Minimal AWS stub: backend fetchers resolve to benign shapes so the snapshot
 // builds; we only assert on `frontends`. cloudfront/s3 vary per test.

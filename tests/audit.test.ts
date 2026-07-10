@@ -11,9 +11,9 @@ import {
   buildFrontendDeployAuditRecord,
   type AuditInput,
   type AuditRecord,
-} from '../src/audit.js';
-import type { DeployResult } from '../src/commands/deploy.js';
-import type { FrontendDeployResult } from '../src/commands/deploy-frontend.js';
+} from '../backend/src/audit.js';
+import type { DeployResult } from '../backend/src/commands/deploy.js';
+import type { FrontendDeployResult } from '../backend/src/commands/deploy-frontend.js';
 
 let dir: string;
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { prunePickerRows } from '../src/commands/prune.js';
-import type { FamilyPrunePlan } from '../src/aws/ecs.js';
+import { prunePickerRows } from '../cli/src/commands/prune.js';
+import type { FamilyPrunePlan } from '../backend/src/aws/ecs.js';
 
 const plans: FamilyPrunePlan[] = [
   { family: 'backend', kept: ['b:43', 'b:42'], wouldDeregister: ['b:41', 'b:40'] },

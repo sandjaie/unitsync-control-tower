@@ -1,0 +1,207 @@
+/**
+ * File: backend/src/aws/ecr.ts
+ * Purpose: ECR helpers — obtain a docker-login password for the cross-account
+ *   shared registry, and look up tags attached to an immutable digest (used by
+ *   the migration-safety preflight to recover the live backend commit).
+ *   Deploy refs come from buildx metadata, never a tag→digest re-lookup.
+ * Consumers: backend/src/build/docker.ts, backend/src/commands/build.ts, backend/src/commands/doctor.ts, backend/src/commands/migration-safety.ts, backend/src/commands/status.ts, backend/src/control-tower.ts
+ * Feature: UnitSync deploy control tower — ECR auth + tag lookup.
+ */
+
+import {
+  GetAuthorizationTokenCommand,
+  DescribeImagesCommand,
+} from '@aws-sdk/client-ecr';
+import type { AwsClients } from './clients.js';
+import type { EnvConfig } from '../config/environments.js';
+
+export interface EcrLogin {
+  readonly username: string;
+  readonly password: string;
+  readonly registry: string;
+}
+
+export interface PublishedBuildVersion {
+  readonly version: string;
+  readonly backendDigest: string;
+  readonly migrateDigest: string;
+  readonly pushedAt?: string;
+}
+
+const BUILD_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Decoded docker-login credentials for the registry. The ECR authorization
+ * token is `base64(user:password)`; the shared registry lives in a different
+ * account, but GetAuthorizationToken via the app-deploy role returns a token
+ * valid for pushing to the repos that role is allowed.
+ */
+export async function ecrLogin(clients: AwsClients, env: EnvConfig): Promise<EcrLogin> {
+  const res = await clients.ecr.send(new GetAuthorizationTokenCommand({}));
+  const token = res.authorizationData?.[0]?.authorizationToken;
+  if (!token) throw new Error('ECR GetAuthorizationToken returned no token');
+  const decoded = Buffer.from(token, 'base64').toString('utf8');
+  const sep = decoded.indexOf(':');
+  if (sep === -1) {
+    throw new Error('ECR authorization token was malformed (no user:password separator)');
+  }
+  return {
+    username: decoded.slice(0, sep),
+    password: decoded.slice(sep + 1),
+    registry: env.ecr.registry,
+  };
+}
+
+// NOTE: a tag→digest re-lookup helper (`imageDigest`) used to live here. It was
+// deliberately DELETED: deploy refs must come from the digest buildx just
+// pushed (`--metadata-file`), never a mutable-tag re-lookup (UCT-3). Do not
+// reintroduce that pattern on any deploy path.
+
+/** Return tags currently attached to an immutable image digest. */
+export async function imageTagsForDigest(
+  clients: AwsClients,
+  env: EnvConfig,
+  repository: string,
+  digest: string,
+): Promise<string[]> {
+  const res = await clients.ecr.send(
+    new DescribeImagesCommand({
+      registryId: env.ecr.registryAccountId,
+      repositoryName: repository,
+      imageIds: [{ imageDigest: digest }],
+    }),
+  );
+  return res.imageDetails?.[0]?.imageTags ?? [];
+}
+
+/** Whether an exact image tag already exists. Re-publishing a UnitSync build
+ * version is forbidden even though the repository allows mutable tags. */
+export async function imageTagExists(
+  clients: AwsClients,
+  env: EnvConfig,
+  repository: string,
+  tag: string,
+): Promise<boolean> {
+  return (await imageDigestForTag(clients, env, repository, tag)) !== null;
+}
+
+/** Resolve an existing identity tag to its immutable digest for a one-sided
+ * publish repair. Never use this to deploy a freshly-built image. */
+export async function imageDigestForTag(
+  clients: AwsClients,
+  env: EnvConfig,
+  repository: string,
+  tag: string,
+): Promise<string | null> {
+  try {
+    const result = await clients.ecr.send(
+      new DescribeImagesCommand({
+        registryId: env.ecr.registryAccountId,
+        repositoryName: repository,
+        imageIds: [{ imageTag: tag }],
+      }),
+    );
+    const digest = result.imageDetails?.[0]?.imageDigest;
+    if (!digest || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
+      throw new Error(`ECR returned no valid digest for ${repository}:${tag}.`);
+    }
+    return digest;
+  } catch (error) {
+    const code = (error as { name?: string }).name;
+    if (code === 'ImageNotFoundException') return null;
+    throw error;
+  }
+}
+
+/** Normalize any ECR tag/float to the one canonical UnitSync build version
+ * attached to its digest. Image tag order is unspecified, so ambiguity is a
+ * hard failure rather than an accidental deploy of the first tag returned. */
+export async function resolveBuildVersion(
+  clients: AwsClients,
+  env: EnvConfig,
+  repository: string,
+  ref: string,
+): Promise<{ version: string; digest: string }> {
+  const digest = await imageDigestForTag(clients, env, repository, ref);
+  if (!digest) throw new Error(`No image exists for ${repository}:${ref}.`);
+  const versions = (await imageTagsForDigest(clients, env, repository, digest)).filter((tag) => BUILD_VERSION.test(tag));
+  if (versions.length !== 1) {
+    throw new Error(
+      `Expected exactly one canonical build version on ${repository}@${digest}; found ${versions.join(', ') || '(none)'}.`,
+    );
+  }
+  return { version: versions[0] as string, digest };
+}
+
+/** Resolve the exact backend version selected by the operator and its Flyway
+ * image. Backend is the release source of truth; Flyway may legitimately reuse
+ * one digest across several version tags when its build context is unchanged. */
+export async function resolvePublishedBuildPair(
+  clients: AwsClients,
+  env: EnvConfig,
+  version: string,
+): Promise<PublishedBuildVersion> {
+  if (!BUILD_VERSION.test(version)) throw new Error(`Unsupported backend build version ${version}.`);
+  const [backendDigest, migrateDigest] = await Promise.all([
+    imageDigestForTag(clients, env, env.ecr.backendRepo, version),
+    imageDigestForTag(clients, env, env.ecr.migrateRepo, version),
+  ]);
+  if (!backendDigest) throw new Error(`Backend build ${version} no longer exists in ECR.`);
+  if (!migrateDigest) throw new Error(`Backend build ${version} has no corresponding Flyway image in ECR.`);
+  return { version, backendDigest, migrateDigest };
+}
+
+/** List versions that exist as a complete backend + Flyway image pair. */
+export async function listPublishedBuildVersions(
+  clients: AwsClients,
+  env: EnvConfig,
+  limit: number | null = 10,
+): Promise<PublishedBuildVersion[]> {
+  const [backend, migrate] = await Promise.all([
+    taggedBuildImages(clients, env, env.ecr.backendRepo),
+    taggedBuildImages(clients, env, env.ecr.migrateRepo),
+  ]);
+  const builds = [...backend.entries()]
+    .flatMap(([version, backendImage]) => {
+      const migrateImage = migrate.get(version);
+      return migrateImage
+        ? [{
+            version,
+            backendDigest: backendImage.digest,
+            migrateDigest: migrateImage.digest,
+            ...(backendImage.pushedAt ? { pushedAt: backendImage.pushedAt } : {}),
+          }]
+        : [];
+    })
+    .sort((a, b) => (b.pushedAt ?? '').localeCompare(a.pushedAt ?? ''));
+  return limit === null ? builds : builds.slice(0, limit);
+}
+
+async function taggedBuildImages(
+  clients: AwsClients,
+  env: EnvConfig,
+  repository: string,
+): Promise<Map<string, { digest: string; pushedAt?: string }>> {
+  const images = new Map<string, { digest: string; pushedAt?: string }>();
+  let nextToken: string | undefined;
+  do {
+    const response = await clients.ecr.send(
+      new DescribeImagesCommand({
+        registryId: env.ecr.registryAccountId,
+        repositoryName: repository,
+        maxResults: 100,
+        ...(nextToken ? { nextToken } : {}),
+      }),
+    );
+    for (const detail of response.imageDetails ?? []) {
+      const digest = detail.imageDigest;
+      if (!digest || !/^sha256:[0-9a-f]{64}$/.test(digest)) continue;
+      const versions = (detail.imageTags ?? []).filter((tag) => BUILD_VERSION.test(tag));
+      for (const version of versions) {
+        images.set(version, { digest, ...(detail.imagePushedAt ? { pushedAt: detail.imagePushedAt.toISOString() } : {}) });
+      }
+    }
+    nextToken = response.nextToken;
+  } while (nextToken);
+  return images;
+}

@@ -1,0 +1,154 @@
+import "server-only";
+
+import { readFile } from "node:fs/promises";
+
+import { auditLogPath, type AuditRecord } from "../../../dist/backend/src/audit.js";
+import { makeClients } from "../../../dist/backend/src/aws/clients.js";
+import { recentLogs, type LogLine } from "../../../dist/backend/src/aws/logs.js";
+import { listArtifacts } from "../../../dist/backend/src/aws/artifacts.js";
+import { listPublishedBuildVersions, type PublishedBuildVersion } from "../../../dist/backend/src/aws/ecr.js";
+import { fetchDoctorReport, type DoctorReport } from "../../../dist/backend/src/commands/doctor.js";
+import { fetchStatusSnapshot, type StatusSnapshot } from "../../../dist/backend/src/commands/status.js";
+import { resolveEnv } from "../../../dist/backend/src/config/environments.js";
+
+const environment = resolveEnv("staging");
+
+export async function loadOverview(): Promise<{
+  environment: typeof environment;
+  status: StatusSnapshot | null;
+  error: string | null;
+  latestAudit: AuditRecord | null;
+}> {
+  const [status, audits] = await Promise.all([
+    settle(() => fetchStatusSnapshot(makeClients(environment), environment)),
+    loadAudits(1),
+  ]);
+  return {
+    environment,
+    status: status.data,
+    error: status.error,
+    latestAudit: audits[0] ?? null,
+  };
+}
+
+export async function loadDoctor(): Promise<{
+  report: DoctorReport | null;
+  error: string | null;
+  profile: string;
+}> {
+  const result = await settle(() => fetchDoctorReport(makeClients(environment), environment));
+  return { report: result.data, error: result.error, profile: environment.profile };
+}
+
+export async function loadRecentLogs(minutes = 30): Promise<{
+  lines: LogLine[];
+  error: string | null;
+}> {
+  const result = await settle(() => recentLogs(makeClients(environment), environment, minutes * 60 * 1000));
+  return { lines: result.data ?? [], error: result.error };
+}
+
+export async function loadAudits(limit = 50): Promise<AuditRecord[]> {
+  try {
+    const content = await readFile(auditLogPath(), "utf8");
+    return content
+      .trim()
+      .split("\n")
+      .slice(-limit)
+      .reverse()
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line) as AuditRecord];
+        } catch {
+          return [];
+        }
+      });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+export interface FrontendArtifactOption {
+  readonly key: string;
+  readonly app: "cac" | "platform";
+  readonly version: string | null;
+  readonly builtAt: string | null;
+}
+
+export async function loadFrontendArtifacts(): Promise<{
+  artifacts: FrontendArtifactOption[];
+  error: string | null;
+}> {
+  const result = await settle(async () => {
+    const clients = makeClients(environment);
+    const rows = await Promise.all([
+      listArtifacts(clients, "cac", environment.key, null),
+      listArtifacts(clients, "platform", environment.key, null),
+    ]);
+    return rows.flat().map((row) => ({
+      key: row.key,
+      app: row.app,
+      version: row.version,
+      builtAt: row.builtAt?.toISOString() ?? null,
+    }));
+  });
+  return { artifacts: result.data ?? [], error: result.error };
+}
+
+export async function loadPublishedBuildVersions(): Promise<{
+  builds: PublishedBuildVersion[];
+  error: string | null;
+}> {
+  const result = await settle(() => listPublishedBuildVersions(makeClients(environment), environment, null));
+  return { builds: result.data ?? [], error: result.error };
+}
+
+export function loadResourceGroups() {
+  return [
+    {
+      label: "Environment",
+      items: [
+        ["Account", environment.accountId],
+        ["Region", environment.region],
+        ["AWS profile", environment.profile],
+        ["API host", environment.api.baseHost],
+      ],
+    },
+    {
+      label: "Compute",
+      items: [
+        ["ECS cluster", environment.ecs.cluster],
+        ["Backend service", environment.ecs.service],
+        ["Backend task", environment.ecs.backendTaskFamily],
+        ["Flyway task", environment.ecs.flywayTaskFamily],
+      ],
+    },
+    {
+      label: "Data",
+      items: [
+        ["RDS instance", environment.rds.instanceId],
+        ["Database", environment.rds.database],
+        ["Valkey endpoint", environment.redis.endpoint],
+        ["Runtime secret", environment.secrets.runtimeArn],
+      ],
+    },
+    {
+      label: "Delivery",
+      items: [
+        ["ECR registry", environment.ecr.registry],
+        ["Backend repository", environment.ecr.backendRepo],
+        ["Migrate repository", environment.ecr.migrateRepo],
+        ["Frontend deploys", environment.frontends.deployEnabled ? "Enabled" : "Disabled"],
+      ],
+    },
+  ] as const;
+}
+
+async function settle<T>(operation: () => Promise<T>): Promise<{ data: T | null; error: string | null }> {
+  try {
+    return { data: await operation(), error: null };
+  } catch (error) {
+    return { data: null, error: error instanceof Error ? error.message : String(error) };
+  }
+}

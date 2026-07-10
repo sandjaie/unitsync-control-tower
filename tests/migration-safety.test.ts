@@ -6,8 +6,74 @@ import {
   decideMigrationSafety,
   formatContractWarning,
   isMigrationFile,
+  parseFlywayInfo,
+  acceptPendingMigrationSafety,
   type MigrationSafetyResult,
-} from '../src/commands/migration-safety.js';
+} from '../backend/src/commands/migration-safety.js';
+import { captureReporter } from '../backend/src/reporter.js';
+
+describe('parseFlywayInfo', () => {
+  it('uses only Flyway Pending versioned migrations', () => {
+    const plan = parseFlywayInfo(`banner\n${JSON.stringify({
+      schemaVersion: '0298',
+      migrations: [
+        { category: 'Versioned', state: 'Success', filepath: '/flyway/sql/V0298__done.sql' },
+        { category: 'Versioned', state: 'Pending', filepath: '/flyway/sql/V0299__next.sql' },
+        { category: 'Repeatable', state: 'Pending', filepath: '/flyway/sql/R__view.sql' },
+      ],
+      operation: 'info',
+    })}`);
+    assert.deepEqual(plan, { schemaVersion: '0298', pendingFiles: ['V0299__next.sql'] });
+  });
+
+  it('reports no pending work when the database is already current', () => {
+    const plan = parseFlywayInfo(JSON.stringify({
+      schemaVersion: '0298',
+      migrations: [{ category: 'Versioned', state: 'Success', filepath: '/flyway/sql/V0298__done.sql' }],
+      operation: 'info',
+    }));
+    assert.deepEqual(plan, { schemaVersion: '0298', pendingFiles: [] });
+  });
+
+  it('fails closed when a pending row cannot map to a selected source file', () => {
+    assert.throws(
+      () => parseFlywayInfo(JSON.stringify({
+        schemaVersion: '0298',
+        migrations: [{ category: 'Versioned', state: 'Pending', filepath: '/flyway/sql/not-a-migration.sql' }],
+      })),
+      /unsupported pending Flyway migration path/i,
+    );
+  });
+});
+
+describe('acceptPendingMigrationSafety', () => {
+  it('passes zero pending migrations without a review prompt', () => {
+    const { reporter, events } = captureReporter();
+    const accepted = acceptPendingMigrationSafety(
+      { ok: true, scannedFiles: [], findings: [], basis: 'Flyway schema 0298; 0 pending' },
+      false,
+      reporter,
+    );
+    assert.equal(accepted, true);
+    assert.equal(events.some((event) => event.t === 'done' && event.stage === 'migration-safety'), true);
+  });
+
+  it('fails closed on a pending contract finding without explicit review', () => {
+    const { reporter, events } = captureReporter();
+    const accepted = acceptPendingMigrationSafety(
+      {
+        ok: false,
+        scannedFiles: ['backend/src/db/migrations/V0299__unsafe.sql'],
+        findings: [{ file: 'V0299__unsafe.sql', rule: 'DROP TABLE', snippet: 'DROP TABLE x' }],
+        basis: 'Flyway schema 0298; 1 pending',
+      },
+      false,
+      reporter,
+    );
+    assert.equal(accepted, false);
+    assert.equal(events.some((event) => event.t === 'failed' && event.stage === 'migration-safety'), true);
+  });
+});
 
 describe('scanMigrationSql', () => {
   it('flags destructive and contract-breaking statements', () => {
@@ -223,5 +289,12 @@ describe('formatContractWarning output cap (scan-all must stay survivable)', () 
     // do NOT honor --json, so the suffix directs the operator to --dry-run.
     assert.match(text, /--dry-run/);
     assert.doesNotMatch(text, /--json/);
+  });
+
+  it('can render the complete finding set for the web review window', () => {
+    const all = findingsN(30);
+    const text = formatContractWarning({ ok: false, scannedFiles: [], findings: all, basis: 'test' }, all.length);
+    assert.equal(text.includes('V0029__m.sql'), true);
+    assert.doesNotMatch(text, /and \d+ more/);
   });
 });

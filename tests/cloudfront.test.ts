@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { callerReference, assertDistribution, invalidateIndex, distributionStatus } from '../src/aws/cloudfront.js';
+import { callerReference, assertDistribution, invalidateIndex, distributionStatus } from '../backend/src/aws/cloudfront.js';
 
 describe('callerReference', () => {
   it('embeds the short sha, index, and nonce', () => {

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanCandidateMigrations } from '../src/commands/migration-safety.js';
+import { scanCandidateMigrations } from '../backend/src/commands/migration-safety.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
 const env = testEnv();

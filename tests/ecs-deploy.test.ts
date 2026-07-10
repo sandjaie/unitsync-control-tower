@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   runFlywayMigrate,
+  runFlywayInfo,
   previousBackendRevision,
   waitServiceStable,
   rolloutSettledOn,
@@ -13,7 +14,7 @@ import {
   assertNoRolloutInFlight,
   activeBackendRevisions,
   deregisterTaskDefinitions,
-} from '../src/aws/ecs.js';
+} from '../backend/src/aws/ecs.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
 const env = testEnv();
@@ -122,6 +123,38 @@ describe('runFlywayMigrate (the hard migration gate)', () => {
       runFlywayMigrate(clients, env, 'img@sha256:x'),
       /did not start: RESOURCE:MEMORY/,
     );
+  });
+
+  it('reuses the exact task definition registered by Flyway info', async () => {
+    const { clients, calls } = fakeClients({
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:task/reused' }] },
+      DescribeTasksCommand: stoppedTask(0),
+    });
+    const result = await runFlywayMigrate(clients, env, 'img@sha256:x', {
+      taskDefinitionArn: FLYWAY_ARN,
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls.map((call) => call.name), ['RunTaskCommand', 'DescribeTasksCommand', 'DescribeTasksCommand']);
+    assert.equal((calls[0]?.input as { taskDefinition?: string }).taskDefinition, FLYWAY_ARN);
+  });
+});
+
+describe('runFlywayInfo (authoritative pending-migration plan)', () => {
+  it('runs info as a command override and returns the reusable revision', async () => {
+    const { clients, calls } = fakeClients({
+      ...flywayRegisterHandlers(),
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:task/info' }] },
+      DescribeTasksCommand: stoppedTask(0),
+    });
+    const result = await runFlywayInfo(clients, env, 'img@sha256:x');
+    assert.equal(result.ok, true);
+    assert.equal(result.taskDefinitionArn, FLYWAY_ARN);
+    const run = calls.find((call) => call.name === 'RunTaskCommand')?.input as {
+      overrides?: { containerOverrides?: Array<{ command?: string[] }> };
+      startedBy?: string;
+    };
+    assert.deepEqual(run.overrides?.containerOverrides?.[0]?.command?.slice(-2), ['-outputType=json', 'info']);
+    assert.equal(run.startedBy, 'unitsync-deploy-info');
   });
 });
 

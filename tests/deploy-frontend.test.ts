@@ -1,16 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { deployFrontends, deployFrontendFromArtifact } from '../src/commands/deploy-frontend.js';
-import { resolveEnv } from '../src/config/environments.js';
-import { captureReporter } from '../src/ui/deploy-view/reporter.js';
-import { sourceRefToBuildEnv } from '../src/build/deployment-env.js';
-import { frontendStampBody } from '../src/build/frontend-identity.js';
-import { packArtifact } from '../src/build/frontend-artifact.js';
-import { auditLogPath, configureAudit, type AuditRecord } from '../src/audit.js';
+import { deployFrontends, deployFrontendFromArtifact } from '../backend/src/commands/deploy-frontend.js';
+import { resolveEnv } from '../backend/src/config/environments.js';
+import { captureReporter } from '../cli/src/ui/deploy-view/reporter.js';
+import { sourceRefToBuildEnv } from '../backend/src/build/deployment-env.js';
+import { frontendStampBody } from '../backend/src/build/frontend-identity.js';
+import { packArtifact } from '../backend/src/build/frontend-artifact.js';
+import { auditLogPath, configureAudit, type AuditRecord } from '../backend/src/audit.js';
 
 const sourceRef = { kind: 'local', path: '/tmp/does-not-matter' } as const;
 
@@ -24,12 +25,17 @@ test('deploy wiring: env → stamp produces the #963-identical index metadata', 
   const root = mkdtempSync(join(tmpdir(), 'uct-wire-'));
   mkdirSync(join(root, 'scripts'));
   copyFileSync(IDENTITY_FIXTURE, join(root, 'scripts', 'deployment-identity.mjs'));
+  execFileSync('git', ['init', '-q', '-b', 'master'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 't@t'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 't'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'identity'], { cwd: root });
+  execFileSync('git', ['tag', 'v1.4.0'], { cwd: root });
 
-  const env = sourceRefToBuildEnv({ kind: 'release', tag: 'v1.4.0', sha: 'abc1234def5678', label: 'v1.4.0' }, root);
-  const stamp = await frontendStampBody(env, root);
+  const env = await sourceRefToBuildEnv({ kind: 'release', tag: 'v1.4.0', sha: 'abc1234def5678', label: 'v1.4.0' }, root);
+  const stamp = frontendStampBody(env, root);
   const indexMetadata = stamp ? { 'uct-version': stamp } : undefined;
-  // versionFrom('v1.4.0')='1.4.0', slugify('v1.4.0')='v1-4-0' (verified vs the fixture).
-  assert.deepEqual(indexMetadata, { 'uct-version': '1.4.0+v1-4-0.abc1234' });
+  assert.deepEqual(indexMetadata, { 'uct-version': '1.4.0' });
 });
 
 test('gate off → every app reported blocked, nothing built', async () => {
@@ -95,8 +101,9 @@ test('preflight reports per-check progress under one spinner (no static freeze)'
 
 test('preflight closes its spinner before build reuses the build stage', async () => {
   const env = resolveEnv('staging');
-  // All three preflight checks pass; the run then fails at build
-  // (materializeSourceRef can't check out the fake /tmp ref). We only care
+  // All three preflight checks pass; use a minimal clean UnitSync worktree so
+  // identity resolution succeeds and the run reaches the build-stage start.
+  // The missing frontend project then fails the actual build. We only care
   // that preflight emitted a 'done' on the 'build' stage BEFORE build's own
   // 'start' — proving the preflight spinner is stopped, not orphaned to keep
   // ticking under the build output.
@@ -106,7 +113,17 @@ test('preflight closes its spinner before build reuses the build stage', async (
     cloudfront: { send: () => Promise.resolve({}) },
   } as never;
   const { reporter, events } = captureReporter();
-  await deployFrontends(clients, env, { apps: ['cac'], sourceRef }, { reporter });
+  const root = mkdtempSync(join(tmpdir(), 'uct-preflight-build-'));
+  mkdirSync(join(root, 'scripts'));
+  copyFileSync(IDENTITY_FIXTURE, join(root, 'scripts', 'deployment-identity.mjs'));
+  execFileSync('git', ['init', '-q', '-b', 'develop'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 't@t'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 't'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'identity'], { cwd: root });
+  execFileSync('git', ['tag', 'v1.0.0'], { cwd: root });
+  await deployFrontends(clients, env, { apps: ['cac'], sourceRef: { kind: 'local', path: root } }, { reporter });
+  rmSync(root, { recursive: true, force: true });
 
   const preflightStartIdx = events.findIndex(
     (e) => e.t === 'start' && e.stage === 'build' && /Preflight/i.test(e.label),

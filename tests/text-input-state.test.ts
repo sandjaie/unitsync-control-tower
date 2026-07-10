@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   EMPTY_TEXT, reduceTextInput, textIsValid,
-} from '../src/ui/shell/text-input-state.js';
+} from '../cli/src/ui/shell/text-input-state.js';
 
 describe('text-input-state', () => {
   it('appends characters', () => {

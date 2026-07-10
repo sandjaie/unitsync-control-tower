@@ -7,7 +7,7 @@ import {
   cursorRow,
   type PickerRow,
   type PickerEvent,
-} from '../src/ui/list-picker/list-picker-state.js';
+} from '../cli/src/ui/list-picker/list-picker-state.js';
 
 function rows(spec: Array<[string, boolean, boolean]>): PickerRow[] {
   // [id, selectable, selected]

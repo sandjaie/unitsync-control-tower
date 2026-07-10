@@ -15,8 +15,8 @@ import {
   findInfraContractDrift,
   parseFlatInfraOutputs,
   stagingInfraContract,
-} from '../src/config/infra-contract.js';
-import { ARTIFACTS_BUCKET, resolveEnv } from '../src/config/environments.js';
+} from '../backend/src/config/infra-contract.js';
+import { ARTIFACTS_BUCKET, resolveEnv } from '../backend/src/config/environments.js';
 
 const FIXTURE = join(process.cwd(), 'tests/fixtures/staging-infra-outputs.flat');
 const SCRIPT = join(process.cwd(), 'scripts/check-infra-contract.mjs');

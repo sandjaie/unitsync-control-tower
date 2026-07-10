@@ -4,6 +4,6 @@
     "rootDir": ".",
     "noEmit": true
   },
-  "include": ["src/**/*", "tests/**/*"],
-  "exclude": ["node_modules", "dist"]
+  "include": ["backend/src/**/*", "cli/src/**/*", "tests/**/*"],
+  "exclude": ["node_modules", "dist", "web"]
 }
