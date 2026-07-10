@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import type { AuditRecord } from '../backend/src/audit.js';
+import { buildFrontendDeployAuditRecord, type AuditRecord } from '../backend/src/audit.js';
 import { auditView } from '../web/src/lib/audit-view.js';
 
 const base: AuditRecord = {
@@ -27,9 +27,50 @@ describe('auditView', () => {
     assert.equal(view.version, 'ae4bc9b');
     assert.match(view.summary, /backend:11 is live and passed health checks/);
     assert.deepEqual(view.facts.slice(-2), [
-      { label: 'Previous revision', value: 'backend:10' },
-      { label: 'Deployed revision', value: 'backend:11' },
+      { label: 'Previous revision', value: 'arn:aws:ecs:region:account:task-definition/backend:10' },
+      { label: 'Deployed revision', value: 'arn:aws:ecs:region:account:task-definition/backend:11' },
     ]);
+    assert.deepEqual(view.facts.slice(2, 4), [
+      { label: 'Backend image', value: 'repo/backend@sha256:' + 'a'.repeat(64) },
+      { label: 'Migration image', value: 'repo/migrate@sha256:' + 'b'.repeat(64) },
+    ]);
+  });
+
+  it('identifies a source-built CLI frontend record without an artifact key', () => {
+    const record = buildFrontendDeployAuditRecord({
+      envKey: 'staging',
+      sourceRefLabel: 'develop (tip)',
+      results: [{ key: 'platform', ok: true, uploaded: 8, deleted: 1, invalidationId: 'INV456' }],
+    });
+    const view = auditView({ ...base, ...record });
+
+    assert.equal(view.title, 'Platform frontend');
+    assert.equal(view.version, 'develop (tip)');
+    assert.match(view.summary, /platform: deployed 8 file\(s\), deleted 1/);
+  });
+
+  it('labels the sole migrate-only digest as a migration image', () => {
+    const view = auditView({
+      ...base,
+      action: 'migrate',
+      images: ['repo/migrate@sha256:' + 'c'.repeat(64)],
+    });
+
+    assert.deepEqual(view.facts, [
+      { label: 'Environment', value: 'staging' },
+      { label: 'Migration image', value: 'repo/migrate@sha256:' + 'c'.repeat(64) },
+    ]);
+  });
+
+  it('recognizes a legacy source-built frontend record from its detail prefix', () => {
+    const view = auditView({
+      ...base,
+      sourceRefLabel: 'develop (tip)',
+      detail: 'platform:ok bucket=bucket dist=distribution inv=invalidation',
+    });
+
+    assert.equal(view.title, 'Platform frontend');
+    assert.equal(view.version, 'develop (tip)');
   });
 
   it('names a frontend artifact and its exact failed stage', () => {

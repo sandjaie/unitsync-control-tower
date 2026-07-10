@@ -26,9 +26,15 @@ const stageLabels: Record<string, string> = {
 
 export function auditView(record: AuditRecord): AuditView {
   const artifact = record.artifact ? artifactIdentity(record.artifact) : null;
+  const frontendComponent = record.components?.find((component) => component === "cac" || component === "platform")
+    ?? legacyFrontendComponent(record.detail);
+  const frontend = artifact ?? (frontendComponent ? {
+    app: frontendComponent,
+    version: record.sourceRefLabel ?? record.gitSha?.slice(0, 7) ?? "Unversioned release",
+  } : null);
   const failedStage = record.failedStage ?? legacyFrontendStage(record.detail);
-  const title = artifact
-    ? `${artifact.app.toUpperCase()} frontend`
+  const title = frontend
+    ? `${frontendLabel(frontend.app)} frontend`
     : record.action === "migrate"
       ? "Database migrations"
       : record.action === "rollback"
@@ -38,14 +44,14 @@ export function auditView(record: AuditRecord): AuditView {
           : record.images && record.images.length > 1
             ? "Backend + migrations"
             : "Backend service";
-  const version = artifact?.version ?? record.sourceRefLabel ?? record.gitSha?.slice(0, 7) ?? null;
+  const version = frontend?.version ?? record.sourceRefLabel ?? record.gitSha?.slice(0, 7) ?? null;
   const result = record.ok ? "Succeeded" : `Failed · ${stageLabel(failedStage)}`;
 
   return {
     title,
     version,
     result,
-    summary: summary(record, artifact, failedStage),
+    summary: summary(record, frontend, failedStage),
     facts: facts(record),
   };
 }
@@ -93,11 +99,15 @@ function facts(record: AuditRecord): { label: string; value: string }[] {
     { label: "Environment", value: record.env },
     { label: "Source commit", value: record.gitSha },
     { label: "Artifact", value: record.artifact },
-    { label: "Backend image", value: shortDigest(record.images?.[0]) },
-    { label: "Migration image", value: shortDigest(record.images?.[1]) },
-    { label: "Previous revision", value: revision(record.preDeployLive) },
-    { label: "Deployed revision", value: revision(record.deployedTaskDef) },
-    { label: "Rolled back to", value: revision(record.rolledBackTo) },
+    ...(record.action === "migrate"
+      ? [{ label: "Migration image", value: record.images?.[0] }]
+      : [
+          { label: "Backend image", value: record.images?.[0] },
+          { label: "Migration image", value: record.images?.[1] },
+        ]),
+    { label: "Previous revision", value: record.preDeployLive },
+    { label: "Deployed revision", value: record.deployedTaskDef },
+    { label: "Rolled back to", value: record.rolledBackTo },
   ];
   return values.flatMap(({ label, value }) => value ? [{ label, value }] : []);
 }
@@ -114,6 +124,15 @@ function legacyFrontendStage(detail: string | undefined): string | undefined {
   return detail?.match(/^(?:cac|platform):([^\s;]+)/)?.[1]?.replace("ok", "") || undefined;
 }
 
+function legacyFrontendComponent(detail: string | undefined): "cac" | "platform" | undefined {
+  const component = detail?.match(/^(cac|platform):/)?.[1];
+  return component === "cac" || component === "platform" ? component : undefined;
+}
+
+function frontendLabel(component: string): string {
+  return component === "cac" ? "CAC" : "Platform";
+}
+
 function stageLabel(stage: string | undefined): string {
   if (!stage) return "unknown stage";
   return stageLabels[stage] ?? stage.replaceAll("-", " ");
@@ -121,11 +140,6 @@ function stageLabel(stage: string | undefined): string {
 
 function revision(arn: string | undefined): string | undefined {
   return arn?.split("/").at(-1);
-}
-
-function shortDigest(image: string | undefined): string | undefined {
-  const digest = image?.match(/sha256:([0-9a-f]+)/)?.[1];
-  return digest ? `sha256:${digest.slice(0, 12)}` : undefined;
 }
 
 function thrownDetail(detail: string | undefined): string {

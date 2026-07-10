@@ -273,62 +273,54 @@ test('deployFrontendFromArtifact: a HeadObject throw right after a successful do
 });
 
 test('deployFrontendFromArtifact: records ONE audit entry with the artifact key (UCT-5 regression guard)', async () => {
-  const isolatedAuditDir = mkdtempSync(join(tmpdir(), 'uct-audit-'));
-  process.env.UCT_AUDIT_DIR = isolatedAuditDir;
-  configureAudit({ echo: false });
-  try {
-    const env = resolveEnv('staging');
-    const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
-    writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
-    mkdirSync(join(src, 'assets'));
-    writeFileSync(join(src, 'assets', 'app.4f2a.js'), 'console.log(1)');
-    const artifactBuf = await packArtifact(src);
+  const env = resolveEnv('staging');
+  const src = mkdtempSync(join(tmpdir(), 'uct-artifact-src-'));
+  writeFileSync(join(src, 'index.html'), '<html>from-artifact</html>');
+  mkdirSync(join(src, 'assets'));
+  writeFileSync(join(src, 'assets', 'app.4f2a.js'), 'console.log(1)');
+  const artifactBuf = await packArtifact(src);
 
-    const clients = {
-      sts: { send: () => Promise.resolve({ Account: env.accountId }) },
-      s3: {
-        send: (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
-          if (cmd.constructor.name === 'HeadBucketCommand') return Promise.resolve({});
-          if (cmd.constructor.name === 'HeadObjectCommand') {
-            return Promise.resolve({ Metadata: { 'uct-version': '1.9.0+artifact.abc1234' } });
-          }
-          if (cmd.constructor.name === 'GetObjectCommand') {
-            return Promise.resolve({
-              Body: { transformToByteArray: () => Promise.resolve(new Uint8Array(artifactBuf)) },
-            });
-          }
-          if (cmd.constructor.name === 'PutObjectCommand') return Promise.resolve({});
-          if (cmd.constructor.name === 'ListObjectsV2Command') {
-            return Promise.resolve({ Contents: [], IsTruncated: false });
-          }
-          if (cmd.constructor.name === 'DeleteObjectsCommand') return Promise.resolve({});
-          return Promise.resolve({});
-        },
+  const clients = {
+    sts: { send: () => Promise.resolve({ Account: env.accountId }) },
+    s3: {
+      send: (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        if (cmd.constructor.name === 'HeadBucketCommand') return Promise.resolve({});
+        if (cmd.constructor.name === 'HeadObjectCommand') {
+          return Promise.resolve({ Metadata: { 'uct-version': '1.9.0+artifact.abc1234' } });
+        }
+        if (cmd.constructor.name === 'GetObjectCommand') {
+          return Promise.resolve({
+            Body: { transformToByteArray: () => Promise.resolve(new Uint8Array(artifactBuf)) },
+          });
+        }
+        if (cmd.constructor.name === 'PutObjectCommand') return Promise.resolve({});
+        if (cmd.constructor.name === 'ListObjectsV2Command') {
+          return Promise.resolve({ Contents: [], IsTruncated: false });
+        }
+        if (cmd.constructor.name === 'DeleteObjectsCommand') return Promise.resolve({});
+        return Promise.resolve({});
       },
-      cloudfront: {
-        send: (cmd: { constructor: { name: string } }) => {
-          if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
-          if (cmd.constructor.name === 'CreateInvalidationCommand') {
-            return Promise.resolve({ Invalidation: { Id: 'INV123' } });
-          }
-          return Promise.resolve({});
-        },
+    },
+    cloudfront: {
+      send: (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
+        if (cmd.constructor.name === 'CreateInvalidationCommand') {
+          return Promise.resolve({ Invalidation: { Id: 'INV123' } });
+        }
+        return Promise.resolve({});
       },
-    } as never;
+    },
+  } as never;
 
-    await deployFrontendFromArtifact(clients, env, {
-      app: 'cac',
-      artifactKey: 'frontend/cac/develop-abc1234-staging.tar.gz',
-    });
+  await deployFrontendFromArtifact(clients, env, {
+    app: 'cac',
+    artifactKey: 'frontend/cac/develop-abc1234-staging.tar.gz',
+  });
 
-    const lines = readFileSync(auditLogPath(), 'utf8').trim().split('\n');
-    assert.equal(lines.length, 1, 'exactly one audit record per from-artifact deploy');
-    const record = JSON.parse(lines[0]!) as AuditRecord;
-    assert.equal(record.action, 'deploy');
-    assert.equal(record.ok, true);
-    assert.equal(record.artifact, 'frontend/cac/develop-abc1234-staging.tar.gz');
-  } finally {
-    delete process.env.UCT_AUDIT_DIR;
-    rmSync(isolatedAuditDir, { recursive: true, force: true });
-  }
+  const lines = readFileSync(auditLogPath(), 'utf8').trim().split('\n');
+  assert.equal(lines.length, 1, 'exactly one audit record per from-artifact deploy');
+  const record = JSON.parse(lines[0]!) as AuditRecord;
+  assert.equal(record.action, 'deploy');
+  assert.equal(record.ok, true);
+  assert.equal(record.artifact, 'frontend/cac/develop-abc1234-staging.tar.gz');
 });

@@ -26,6 +26,8 @@ export interface AuditRecord {
   readonly action: 'deploy' | 'migrate' | 'rollback' | 'prune';
   readonly ok: boolean;
   readonly failedStage?: DeployFailedStage | FrontendFailedStage;
+  /** Operator-facing components affected by this mutation. */
+  readonly components?: readonly ('backend' | 'database' | 'cac' | 'platform' | 'task-definitions')[];
   /** Immutable digest refs that were built/deployed, when applicable. */
   readonly images?: readonly string[];
   /** App-repo commit the images were built from, when applicable. */
@@ -121,6 +123,7 @@ export function buildFrontendDeployAuditRecord(args: {
     env: args.envKey,
     action: 'deploy',
     ok: !failed,
+    components: args.results.map((result) => result.key),
     ...(failed?.failedStage ? { failedStage: failed.failedStage } : {}),
     ...(args.sourceRefLabel ? { sourceRefLabel: args.sourceRefLabel } : {}),
     ...(args.artifact ? { artifact: args.artifact } : {}),

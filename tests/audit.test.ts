@@ -182,6 +182,7 @@ describe('buildFrontendDeployAuditRecord', () => {
     assert.equal(record.env, 'staging');
     assert.equal(record.action, 'deploy');
     assert.equal(record.ok, true);
+    assert.deepEqual(record.components, ['cac']);
     assert.equal(record.sourceRefLabel, 'develop (tip)');
     assert.match(
       record.detail ?? '',
@@ -197,6 +198,7 @@ describe('buildFrontendDeployAuditRecord', () => {
     const record = buildFrontendDeployAuditRecord({ envKey: 'staging', results });
     assert.equal(record.ok, false);
     assert.equal(record.action, 'deploy');
+    assert.deepEqual(record.components, ['cac', 'platform']);
     assert.equal(record.failedStage, 'sync');
     assert.match(record.detail ?? '', /platform: failed at sync — AccessDenied/);
   });
