@@ -9,15 +9,16 @@
 import { useEffect, useState } from "react";
 import { TerminalSquare } from "lucide-react";
 
+import { HistoryColumnFilter } from "@/components/history-column-filter";
 import { BuildRunDetail, sourceLabel } from "@/components/latest-build";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useOperations } from "@/hooks/use-operations";
-import { filterBuildRuns } from "@/lib/build-actions";
+import { buildActionLabel, filterBuildRuns } from "@/lib/build-actions";
 import { matchesFilter } from "@/lib/audit-records";
+import { formatLocalDate, formatLocalTime } from "@/lib/format-local";
 import type { OperationRun } from "@/lib/operation-runs";
 
 export function BuildHistory() {
@@ -35,7 +36,7 @@ export function BuildHistory() {
   }, [runs, selected?.id, setSelected]);
 
   const rows = builds.map((run) => {
-    const action = actionLabel(run.action);
+    const action = buildActionLabel(run.action);
     const source = sourceLabel(run);
     const version = buildVersion(run);
     return {
@@ -43,7 +44,7 @@ export function BuildHistory() {
       action,
       source,
       version,
-      whenText: `${formatDate(run.startedAt)} ${formatTime(run.startedAt)}`,
+      whenText: `${formatLocalDate(run.startedAt)} ${formatLocalTime(run.startedAt)}`,
       identityText: `${version ?? ""} ${source}`,
     };
   });
@@ -79,13 +80,13 @@ export function BuildHistory() {
             <TableHeader>
               <TableRow>
                 <TableHead className="align-bottom">
-                  <ColumnFilter label="When" value={whenFilter} onChange={setWhenFilter} placeholder="Filter when…" />
+                  <HistoryColumnFilter label="When" value={whenFilter} onChange={setWhenFilter} placeholder="Filter when…" />
                 </TableHead>
                 <TableHead className="align-bottom">
-                  <ColumnFilter label="Action" value={actionFilter} onChange={setActionFilter} placeholder="Filter action…" />
+                  <HistoryColumnFilter label="Action" value={actionFilter} onChange={setActionFilter} placeholder="Filter action…" />
                 </TableHead>
                 <TableHead className="align-bottom">
-                  <ColumnFilter
+                  <HistoryColumnFilter
                     label="Version or source"
                     value={identityFilter}
                     onChange={setIdentityFilter}
@@ -93,7 +94,7 @@ export function BuildHistory() {
                   />
                 </TableHead>
                 <TableHead className="align-bottom text-right">
-                  <ColumnFilter
+                  <HistoryColumnFilter
                     label="Status"
                     value={statusFilter}
                     onChange={setStatusFilter}
@@ -124,8 +125,8 @@ export function BuildHistory() {
                   >
                     <TableCell className="min-w-40 font-mono text-xs text-muted-foreground">
                       <time dateTime={run.startedAt}>
-                        <span className="block text-foreground/80">{formatDate(run.startedAt)}</span>
-                        <span>{formatTime(run.startedAt)}</span>
+                        <span className="block text-foreground/80">{formatLocalDate(run.startedAt)}</span>
+                        <span>{formatLocalTime(run.startedAt)}</span>
                       </time>
                     </TableCell>
                     <TableCell className="min-w-44 font-medium">{action}</TableCell>
@@ -157,7 +158,7 @@ export function BuildHistory() {
           <CardHeader>
             <div className="flex items-center justify-between gap-3">
               <div>
-                <CardTitle>{actionLabel(selectedBuild.action)}</CardTitle>
+                <CardTitle>{buildActionLabel(selectedBuild.action)}</CardTitle>
                 <CardDescription>{selectedBuild.id}</CardDescription>
               </div>
               <StatusBadge ok={selectedBuild.status === "succeeded"}>{selectedBuild.status}</StatusBadge>
@@ -172,53 +173,6 @@ export function BuildHistory() {
   );
 }
 
-function ColumnFilter({
-  label,
-  value,
-  onChange,
-  placeholder,
-  className,
-  inputClassName,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-  className?: string;
-  inputClassName?: string;
-}) {
-  return (
-    <div className={`flex flex-col gap-2 ${className ?? ""}`.trim()}>
-      <span>{label}</span>
-      <Input
-        type="search"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        aria-label={`Filter by ${label.toLowerCase()}`}
-        autoComplete="off"
-        spellCheck={false}
-        className={`h-8 w-full font-normal ${inputClassName ?? ""}`.trim()}
-      />
-    </div>
-  );
-}
-
-function actionLabel(action: string): string {
-  if (action === "build") return "Backend release pair";
-  if (action === "build-cac") return "Community Admin artifact";
-  if (action === "build-platform") return "Platform Admin artifact";
-  return action.replaceAll("-", " ");
-}
-
 function buildVersion(run: OperationRun): string | null {
   return run.buildVersion ?? run.outputs?.[0]?.version ?? null;
-}
-
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(value));
-}
-
-function formatTime(value: string): string {
-  return new Intl.DateTimeFormat("en", { timeStyle: "medium" }).format(new Date(value));
 }

@@ -11,7 +11,6 @@ import { Rocket } from "lucide-react";
 import { DeployLauncher } from "@/components/deploy-launcher";
 
 export const metadata: Metadata = { title: "Deploy" };
-export const dynamic = "force-dynamic";
 
 export default function DeployPage() {
   return (

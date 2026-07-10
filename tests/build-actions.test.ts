@@ -6,7 +6,12 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { filterBuildRuns, isBuildAction, latestBuildRun } from "../web/src/lib/build-actions.js";
+import {
+  filterBuildRuns,
+  isBuildAction,
+  latestBuildRun,
+  resolveLatestBuildSelection,
+} from "../web/src/lib/build-actions.js";
 
 describe("isBuildAction", () => {
   it("accepts backend and frontend build actions", () => {
@@ -44,5 +49,26 @@ describe("filterBuildRuns", () => {
       { action: "build-platform", id: "c" },
     ];
     assert.deepEqual(filterBuildRuns(runs).map((r) => r.id), ["a", "c"]);
+  });
+});
+
+describe("resolveLatestBuildSelection", () => {
+  const deploy = { action: "deploy", id: "deploy-1" };
+  const latest = { action: "build-cac", id: "build-2" };
+  const older = { action: "build", id: "build-1" };
+  const runs = [deploy, latest, older];
+
+  it("selects the latest build when nothing or a non-build is selected", () => {
+    assert.equal(resolveLatestBuildSelection(runs, null)?.id, "build-2");
+    assert.equal(resolveLatestBuildSelection(runs, deploy)?.id, "build-2");
+  });
+
+  it("advances a listed older build to the latest build", () => {
+    assert.equal(resolveLatestBuildSelection(runs, older)?.id, "build-2");
+  });
+
+  it("preserves a just-launched build absent from the stale run list", () => {
+    const launched = { action: "build-platform", id: "build-3" };
+    assert.equal(resolveLatestBuildSelection(runs, launched), launched);
   });
 });

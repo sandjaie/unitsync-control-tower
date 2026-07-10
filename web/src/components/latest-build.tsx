@@ -13,7 +13,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { latestBuildRun } from "@/lib/build-actions";
+import { buildActionLabel, latestBuildRun, resolveLatestBuildSelection } from "@/lib/build-actions";
 import type { OperationRun } from "@/lib/operation-runs";
 
 export function LatestBuild({
@@ -30,8 +30,8 @@ export function LatestBuild({
   const run = latestBuildRun(runs);
 
   useEffect(() => {
-    const latest = latestBuildRun(runs);
-    if (latest && selected?.id !== latest.id) onSelect(latest);
+    const next = resolveLatestBuildSelection(runs, selected);
+    if (next && selected?.id !== next.id) onSelect(next);
   }, [runs, selected, onSelect]);
 
   return (
@@ -42,7 +42,7 @@ export function LatestBuild({
             <CardTitle>Latest build</CardTitle>
             {run ? (
               <CardDescription>
-                <span className="capitalize">{run.action.replaceAll("-", " ")}</span> · {run.id}
+                {buildActionLabel(run.action)} · {run.id}
               </CardDescription>
             ) : null}
           </div>
@@ -51,7 +51,7 @@ export function LatestBuild({
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {!run ? <p className="text-sm text-muted-foreground">No builds yet.</p> : null}
-        {run ? <BuildRunDetail run={run} log={log} /> : null}
+        {run ? <BuildRunDetail run={run} log={selected?.id === run.id ? log : ""} /> : null}
       </CardContent>
     </Card>
   );

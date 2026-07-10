@@ -1,17 +1,17 @@
 /**
  * File: web/src/lib/audit-records.ts
  * Purpose: Pure audit-log parse/select helpers shared by control-tower and tests.
- * Consumers: web/src/lib/control-tower.ts, web/src/components/deploy-history.tsx, tests/audit-records.test.ts
+ * Consumers: web/src/app/history/page.tsx, web/src/components/build-history.tsx, web/src/components/deploy-history.tsx, web/src/lib/control-tower.ts, tests/audit-records.test.ts
  * Feature: UnitSync control tower deploy history filters.
  */
 
 import type { AuditRecord } from "../../../dist/backend/src/audit.js";
 
-/** Default Deploy page history window. */
-export const DEPLOY_HISTORY_SINCE_DAYS = 30;
+/** History page deploy-audit window. */
+export const HISTORY_DEPLOY_SINCE_DAYS = 30;
 
-/** Soft cap when loading a date window so SSR props stay bounded. */
-export const DEPLOY_HISTORY_MAX_ROWS = 200;
+/** History page deploy-audit row cap so SSR props stay bounded. */
+export const HISTORY_DEPLOY_MAX_ROWS = 200;
 
 export type AuditSelectOptions =
   | { readonly limit: number; readonly sinceDays?: undefined }

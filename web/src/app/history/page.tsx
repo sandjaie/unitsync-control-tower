@@ -9,7 +9,7 @@ import type { Metadata } from "next";
 import { History } from "lucide-react";
 
 import { HistoryTabs } from "@/components/history-tabs";
-import { DEPLOY_HISTORY_MAX_ROWS, DEPLOY_HISTORY_SINCE_DAYS } from "@/lib/audit-records";
+import { HISTORY_DEPLOY_MAX_ROWS, HISTORY_DEPLOY_SINCE_DAYS } from "@/lib/audit-records";
 import { loadAudits } from "@/lib/control-tower";
 
 export const metadata: Metadata = { title: "History" };
@@ -17,8 +17,8 @@ export const dynamic = "force-dynamic";
 
 export default async function HistoryPage() {
   const audits = await loadAudits({
-    sinceDays: DEPLOY_HISTORY_SINCE_DAYS,
-    limit: DEPLOY_HISTORY_MAX_ROWS,
+    sinceDays: HISTORY_DEPLOY_SINCE_DAYS,
+    limit: HISTORY_DEPLOY_MAX_ROWS,
   });
 
   return (
@@ -33,7 +33,7 @@ export default async function HistoryPage() {
         </p>
       </div>
 
-      <HistoryTabs audits={audits} sinceDays={DEPLOY_HISTORY_SINCE_DAYS} />
+      <HistoryTabs audits={audits} sinceDays={HISTORY_DEPLOY_SINCE_DAYS} />
     </div>
   );
 }

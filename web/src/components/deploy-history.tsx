@@ -9,12 +9,13 @@
 
 import { useMemo, useState } from "react";
 
+import { HistoryColumnFilter } from "@/components/history-column-filter";
 import { StatusBadge } from "@/components/status-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { matchesFilter } from "@/lib/audit-records";
 import { auditView } from "@/lib/audit-view";
+import { formatLocalDate, formatLocalTime } from "@/lib/format-local";
 import type { AuditRecord } from "../../../dist/backend/src/audit.js";
 
 export function DeployHistory({
@@ -36,7 +37,7 @@ export function DeployHistory({
         return {
           audit,
           view,
-          whenText: `${formatDate(audit.timestamp)} ${formatTime(audit.timestamp)} ${audit.user}`,
+          whenText: `${formatLocalDate(audit.timestamp)} ${formatLocalTime(audit.timestamp)} ${audit.user}`,
           deploymentText: `${view.title} ${view.version ?? ""}`,
           whatText: `${view.summary} ${view.facts.map((fact) => `${fact.label} ${fact.value}`).join(" ")}`,
           resultText: view.result,
@@ -67,10 +68,10 @@ export function DeployHistory({
           <TableHeader>
             <TableRow>
               <TableHead className="align-bottom">
-                <ColumnFilter label="When" value={whenFilter} onChange={setWhenFilter} placeholder="Filter when…" />
+                <HistoryColumnFilter label="When" value={whenFilter} onChange={setWhenFilter} placeholder="Filter when…" />
               </TableHead>
               <TableHead className="align-bottom">
-                <ColumnFilter
+                <HistoryColumnFilter
                   label="Deployment"
                   value={deploymentFilter}
                   onChange={setDeploymentFilter}
@@ -78,7 +79,7 @@ export function DeployHistory({
                 />
               </TableHead>
               <TableHead className="align-bottom">
-                <ColumnFilter
+                <HistoryColumnFilter
                   label="What happened"
                   value={whatFilter}
                   onChange={setWhatFilter}
@@ -86,7 +87,7 @@ export function DeployHistory({
                 />
               </TableHead>
               <TableHead className="align-bottom text-right">
-                <ColumnFilter
+                <HistoryColumnFilter
                   label="Result"
                   value={resultFilter}
                   onChange={setResultFilter}
@@ -103,9 +104,9 @@ export function DeployHistory({
                 <TableRow key={`${audit.timestamp}-${audit.action}-${audit.artifact ?? audit.gitSha ?? "record"}`}>
                   <TableCell className="min-w-40 font-mono text-xs text-muted-foreground">
                     <time dateTime={audit.timestamp}>
-                      <span className="block text-foreground/80">{formatDate(audit.timestamp)}</span>
+                      <span className="block text-foreground/80">{formatLocalDate(audit.timestamp)}</span>
                       <span>
-                        {formatTime(audit.timestamp)} · {audit.user}
+                        {formatLocalTime(audit.timestamp)} · {audit.user}
                       </span>
                     </time>
                   </TableCell>
@@ -150,44 +151,4 @@ export function DeployHistory({
       </CardContent>
     </Card>
   );
-}
-
-function ColumnFilter({
-  label,
-  value,
-  onChange,
-  placeholder,
-  className,
-  inputClassName,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-  className?: string;
-  inputClassName?: string;
-}) {
-  return (
-    <div className={`flex flex-col gap-2 ${className ?? ""}`.trim()}>
-      <span>{label}</span>
-      <Input
-        type="search"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        aria-label={`Filter by ${label.toLowerCase()}`}
-        autoComplete="off"
-        spellCheck={false}
-        className={`h-8 w-full font-normal ${inputClassName ?? ""}`.trim()}
-      />
-    </div>
-  );
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(value));
-}
-
-function formatTime(value: string) {
-  return new Intl.DateTimeFormat("en", { timeStyle: "medium" }).format(new Date(value));
 }
