@@ -387,7 +387,7 @@ describe('--json output', () => {
       DescribeTargetGroupsCommand: { TargetGroups: [{ HealthCheckPath: '/healthz' }] },
       DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
       DescribeSecretCommand: {},
-      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: env.logs.backendGroup }] },
+      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: '/ecs/test-backend' }] },
     });
     const out = await captureStdout(() => runDoctor(clients, env, true, { smokeFn: smokeGreen }));
     const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ name: string; ok: boolean }> };
@@ -759,9 +759,15 @@ describe('dry-run migrate-only parity', () => {
           throw new Error('unavailable'); // clean-SQL fallback scan
         },
       });
-      await deployDryRun(clients, env, { kind: 'local', path: root }, { deployBackend: false, runMigrate: true });
+      const out = await captureStdout(() =>
+        deployDryRun(clients, env, { kind: 'local', path: root }, { deployBackend: false, runMigrate: true }),
+      );
       // In-flight is informational for migrate-only: no blocking exit code.
       assert.notEqual(process.exitCode, 1);
+      assert.match(
+        out,
+        /render Flyway task definition → validate task secrets → register fresh Flyway revision → RunTask → gate on exit 0/,
+      );
     } finally {
       process.exitCode = savedExitCode;
       rmSync(root, { recursive: true, force: true });
@@ -791,7 +797,7 @@ describe('--json red paths', () => {
       DescribeTargetGroupsCommand: { TargetGroups: [{ HealthCheckPath: '/healthz' }] },
       DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
       DescribeSecretCommand: {},
-      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: env.logs.backendGroup }] },
+      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: '/ecs/test-backend' }] },
     });
     const out = await captureStdout(() => runDoctor(clients, env, true, { smokeFn: smokeGreen }));
     const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ name: string; ok: boolean }> };

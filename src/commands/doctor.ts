@@ -11,7 +11,7 @@
 
 import * as p from '@clack/prompts';
 import type { AwsClients } from '../aws/clients.js';
-import type { EnvConfig } from '../config/environments.js';
+import { backendLogGroupName, type EnvConfig } from '../config/environments.js';
 import { assertAccount } from '../aws/clients.js';
 import { ecrLogin } from '../aws/ecr.js';
 import { targetGroupHealthCheckPath } from '../aws/alb.js';
@@ -92,8 +92,8 @@ export async function runDoctor(
   }
 
   // 6. Secret + log group
-  add('secret', await secretReachable(clients, env), env.secrets.runtime);
-  add('log-group', await logGroupExists(clients, env), env.logs.backendGroup);
+  add('secret', await secretReachable(clients, env), env.secrets.runtimeArn);
+  add('log-group', await logGroupExists(clients, env), backendLogGroupName(env));
 
   // 7. HTTP health
   const health = await (deps.smokeFn ?? smoke)(env);

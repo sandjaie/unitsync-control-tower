@@ -86,7 +86,7 @@ export async function rdsStatus(
 /** Runtime secret reachability + last-changed (never reads the value). */
 export async function secretReachable(clients: AwsClients, env: EnvConfig): Promise<boolean> {
   try {
-    await clients.secrets.send(new DescribeSecretCommand({ SecretId: env.secrets.runtime }));
+    await clients.secrets.send(new DescribeSecretCommand({ SecretId: env.secrets.runtimeArn }));
     return true;
   } catch {
     return false;

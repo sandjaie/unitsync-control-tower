@@ -1,8 +1,8 @@
 /**
  * File: src/aws/ecs.ts
- * Purpose: Typed ECS operations for the deploy path — register a new task-def
- *   revision with a swapped image (preserving the infra-owned shape), run the
- *   Flyway migrator as a gated one-shot task, roll the service with the
+ * Purpose: Typed ECS operations for the deploy path — render and register the
+ *   UCT-owned backend/Flyway task-definition specs, validate every secret
+ *   reference, run the Flyway migrator as a gated one-shot task, roll the service with the
  *   deployment circuit breaker, and roll back to a prior revision. Uses the
  *   AWS SDK directly, so there is no jq field-stripping or CLI-text parsing —
  *   the SDK's RegisterTaskDefinition input type structurally excludes the
@@ -27,66 +27,202 @@ import {
   type ContainerOverride,
   type KeyValuePair,
 } from '@aws-sdk/client-ecs';
+import { DescribeSecretCommand } from '@aws-sdk/client-secrets-manager';
+import { GetParametersCommand } from '@aws-sdk/client-ssm';
 import type { AwsClients } from './clients.js';
-import type { EnvConfig } from '../config/environments.js';
+import {
+  backendLogGroupName,
+  flywayLogGroupName,
+  type EnvConfig,
+} from '../config/environments.js';
 import { deployTagSha } from '../build/docker.js';
 
-/**
- * Take the ACTIVE revision of a task-def family, swap ONE container's image,
- * and register a new revision — preserving the entire infra-owned shape
- * (cpu/mem, env, secrets, roles, log config, runtimePlatform).
- * Returns the new revision ARN.
- */
-export async function registerRevisionWithImage(
-  clients: AwsClients,
-  family: string,
-  containerName: string,
+const runtimeSecrets = (env: EnvConfig) =>
+  env.secrets.runtimeKeys.map((name) => ({
+    name,
+    valueFrom: `${env.secrets.runtimeArn}:${name}::`,
+  }));
+
+/** Render the complete backend deploy artifact without consulting an older revision. */
+export function backendTaskDefinition(
+  env: EnvConfig,
   image: string,
-): Promise<string> {
-  const described = await clients.ecs.send(
-    new DescribeTaskDefinitionCommand({ taskDefinition: family }),
-  );
-  const td = described.taskDefinition;
-  if (!td || !td.containerDefinitions) {
-    throw new Error(`Task definition '${family}' has no container definitions`);
-  }
-
-  const containers = td.containerDefinitions.map((c) =>
-    c.name === containerName ? { ...c, image } : c,
-  );
-  if (!containers.some((c) => c.name === containerName)) {
-    throw new Error(`Container '${containerName}' not found in task-def '${family}'`);
-  }
-
-  // The RegisterTaskDefinition INPUT type only accepts registrable fields — the
-  // describe-only fields (taskDefinitionArn, revision, status, requiresAttributes,
-  // compatibilities, registeredAt/By, deregisteredAt, deleteRequestedAt) are not
-  // part of the input type, so we simply don't pass them. No stripping needed.
-  const input: RegisterTaskDefinitionCommandInput = {
-    family: td.family,
-    containerDefinitions: containers,
-    taskRoleArn: td.taskRoleArn,
-    executionRoleArn: td.executionRoleArn,
-    networkMode: td.networkMode,
-    volumes: td.volumes,
-    placementConstraints: td.placementConstraints,
-    requiresCompatibilities: td.requiresCompatibilities,
-    cpu: td.cpu,
-    memory: td.memory,
-    pidMode: td.pidMode,
-    ipcMode: td.ipcMode,
-    proxyConfiguration: td.proxyConfiguration,
-    inferenceAccelerators: td.inferenceAccelerators,
-    ephemeralStorage: td.ephemeralStorage,
-    runtimePlatform: td.runtimePlatform,
-    ...(td.enableFaultInjection !== undefined
-      ? { enableFaultInjection: td.enableFaultInjection }
-      : {}),
+): RegisterTaskDefinitionCommandInput {
+  return {
+    family: env.ecs.backendTaskFamily,
+    taskRoleArn: env.ecs.taskRoleArn,
+    executionRoleArn: env.ecs.executionRoleArn,
+    networkMode: 'awsvpc',
+    requiresCompatibilities: ['FARGATE'],
+    cpu: env.ecs.taskCpu,
+    memory: env.ecs.taskMemory,
+    containerDefinitions: [
+      {
+        name: env.ecs.backendContainer,
+        image,
+        essential: true,
+        portMappings: [
+          {
+            containerPort: env.ecs.containerPort,
+            hostPort: env.ecs.containerPort,
+            protocol: 'tcp',
+          },
+        ],
+        secrets: [
+          { name: 'DATABASE_URL', valueFrom: env.secrets.databaseUrlArn },
+          ...runtimeSecrets(env),
+          { name: 'REDIS_PASSWORD', valueFrom: env.secrets.redisAuthTokenArn },
+          {
+            name: 'WHATSAPP_PUBLIC_PHONE_E164',
+            valueFrom: env.parameters.whatsappPublicPhoneE164,
+          },
+        ],
+        environment: [
+          { name: 'NODE_ENV', value: 'production' },
+          { name: 'UNITSYNC_ENV', value: env.key },
+          { name: 'BASE_DOMAIN', value: env.api.baseDomain },
+          { name: 'API_PUBLIC_BASE_URL', value: `https://${env.api.baseHost}` },
+          { name: 'PLATFORM_ADMIN_ORIGIN', value: `https://${env.api.platformAdminHost}` },
+          { name: 'MULTI_SOCIETY_HOSTING', value: 'true' },
+          { name: 'DNS_PROVISIONING_ENABLED', value: 'false' },
+          { name: 'AWS_REGION', value: env.region },
+          { name: 'REDIS_HOST', value: env.redis.endpoint },
+          { name: 'REDIS_PORT', value: String(env.redis.port) },
+          { name: 'REDIS_TLS', value: 'true' },
+          { name: 'REDIS_CA_CERT_PATH', value: '' },
+          { name: 'PG_CA_CERT_PATH', value: '' },
+          { name: 'MEDIA_BUCKET', value: env.storage.mediaBucket },
+          { name: 'BULK_UPLOAD_UPLOADS_BUCKET', value: env.storage.uploadsBucket },
+          { name: 'BULK_UPLOAD_REPORTS_BUCKET', value: env.storage.reportsBucket },
+        ],
+        healthCheck: {
+          command: [
+            'CMD-SHELL',
+            `wget -q -O - http://localhost:${env.ecs.containerPort}/healthz || exit 1`,
+          ],
+          interval: 30,
+          timeout: 5,
+          retries: 3,
+          startPeriod: 60,
+        },
+        logConfiguration: {
+          logDriver: 'awslogs',
+          options: {
+            'awslogs-group': backendLogGroupName(env),
+            'awslogs-region': env.region,
+            'awslogs-stream-prefix': 'backend',
+          },
+        },
+      },
+    ],
   };
+}
 
+/** Render the complete one-shot Flyway deploy artifact. */
+export function flywayTaskDefinition(
+  env: EnvConfig,
+  image: string,
+): RegisterTaskDefinitionCommandInput {
+  return {
+    family: env.ecs.flywayTaskFamily,
+    taskRoleArn: env.ecs.taskRoleArn,
+    executionRoleArn: env.ecs.executionRoleArn,
+    networkMode: 'awsvpc',
+    requiresCompatibilities: ['FARGATE'],
+    cpu: env.ecs.taskCpu,
+    memory: env.ecs.taskMemory,
+    containerDefinitions: [
+      {
+        name: env.ecs.flywayContainer,
+        image,
+        essential: true,
+        command: [
+          `-url=jdbc:postgresql://${env.rds.endpoint}:${env.rds.port}/${env.rds.database}?sslmode=require`,
+          `-user=${env.rds.user}`,
+          'migrate',
+        ],
+        secrets: [
+          { name: 'FLYWAY_PASSWORD', valueFrom: `${env.rds.passwordSecretArn}:password::` },
+        ],
+        logConfiguration: {
+          logDriver: 'awslogs',
+          options: {
+            'awslogs-group': flywayLogGroupName(env),
+            'awslogs-region': env.region,
+            'awslogs-stream-prefix': 'flyway',
+          },
+        },
+      },
+    ],
+  };
+}
+
+const unique = (values: string[]): string[] => [...new Set(values)];
+const isString = (value: string | undefined): value is string => value !== undefined;
+
+function secretArn(valueFrom: string): string | null {
+  if (!/^arn:[^:]+:secretsmanager:/.test(valueFrom)) return null;
+  return valueFrom.split(':').slice(0, 7).join(':');
+}
+
+/** Fail before task placement when any committed valueFrom target is absent or inaccessible. */
+export async function validateTaskDefinitionSecrets(
+  clients: AwsClients,
+  input: RegisterTaskDefinitionCommandInput,
+): Promise<void> {
+  const valueFroms = unique(
+    (input.containerDefinitions ?? []).flatMap((container) => [
+      ...(container.secrets ?? []).map((secret) => secret.valueFrom).filter(isString),
+      ...(container.logConfiguration?.secretOptions ?? [])
+        .map((secret) => secret.valueFrom)
+        .filter(isString),
+    ]),
+  );
+  const secretArns = unique(valueFroms.map(secretArn).filter((arn): arn is string => arn !== null));
+  const parameters = valueFroms.filter(
+    (ref) => ref.startsWith('/') || /^arn:[^:]+:ssm:/.test(ref),
+  );
+  const unsupported = valueFroms.filter((ref) => !secretArn(ref) && !parameters.includes(ref));
+  if (unsupported.length > 0) {
+    throw new Error(`Unsupported task-definition secret valueFrom target(s): ${unsupported.join(', ')}`);
+  }
+
+  const invalid: string[] = [];
+  for (let index = 0; index < parameters.length; index += 10) {
+    const batch = parameters.slice(index, index + 10);
+    const result = await clients.ssm.send(
+      new GetParametersCommand({ Names: batch, WithDecryption: false }),
+    );
+    invalid.push(...(result.InvalidParameters ?? []));
+  }
+  await Promise.all(
+    secretArns.map(async (arn) => {
+      try {
+        const result = await clients.secrets.send(new DescribeSecretCommand({ SecretId: arn }));
+        if (result.DeletedDate) invalid.push(`${arn} (scheduled for deletion)`);
+      } catch (error) {
+        invalid.push(`${arn} (${(error as Error).message})`);
+      }
+    }),
+  );
+
+  if (invalid.length > 0) {
+    throw new Error(
+      `Task-definition secret preflight failed for '${input.family ?? 'unknown family'}': ` +
+        `missing or inaccessible target(s): ${invalid.join(', ')}`,
+    );
+  }
+}
+
+/** Register an already-rendered UCT-owned task-definition spec. */
+export async function registerTaskDefinition(
+  clients: AwsClients,
+  input: RegisterTaskDefinitionCommandInput,
+): Promise<string> {
   const registered = await clients.ecs.send(new RegisterTaskDefinitionCommand(input));
   const arn = registered.taskDefinition?.taskDefinitionArn;
-  if (!arn) throw new Error(`register-task-definition returned no ARN for '${family}'`);
+  if (!arn)
+    throw new Error(`register-task-definition returned no ARN for '${input.family ?? 'unknown family'}'`);
   return arn;
 }
 
@@ -152,12 +288,9 @@ export async function runFlywayMigrate(
   migrateImage: string,
   wait: FlywayWaitOptions = {},
 ): Promise<MigrateResult> {
-  const revisionArn = await registerRevisionWithImage(
-    clients,
-    env.ecs.flywayTaskFamily,
-    env.ecs.flywayContainer,
-    migrateImage,
-  );
+  const taskDefinition = flywayTaskDefinition(env, migrateImage);
+  await validateTaskDefinitionSecrets(clients, taskDefinition);
+  const revisionArn = await registerTaskDefinition(clients, taskDefinition);
 
   const flywayUrl = `jdbc:postgresql://${env.rds.endpoint}:${env.rds.port}/${env.rds.database}?sslmode=require`;
   const environment: KeyValuePair[] = [

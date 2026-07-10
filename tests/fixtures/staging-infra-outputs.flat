@@ -1,0 +1,56 @@
+# envs/shared/artifacts (unitsync-shared-admin)
+bucket_name=us-shared-ap-south-1-s3-artifacts-reg-01
+
+# envs/shared/registry (unitsync-shared-admin)
+repository_url=494506752611.dkr.ecr.ap-south-1.amazonaws.com/us-shared-ap-south-1-ecr-repository-backend-api-reg-01
+migrate_repository_url=494506752611.dkr.ecr.ap-south-1.amazonaws.com/us-shared-ap-south-1-ecr-repository-migrate-reg-01
+
+# envs/staging/app-config (unitsync-staging-admin)
+runtime_secret_arn=arn:aws:secretsmanager:ap-south-1:928747699841:secret:/us/stg/backend/runtime-hy3Wzc
+runtime_secret_keys=["WHATSAPP_APP_SECRET","WHATSAPP_VERIFY_TOKEN","WHATSAPP_ACCESS_TOKEN","WHATSAPP_APP_ID","WHATSAPP_BUSINESS_ACCOUNT_ID","WHATSAPP_PHONE_NUMBER_ID","PLATFORM_TOTP_ENCRYPTION_KEY","INTERNAL_OPS_TOKEN"]
+database_url_secret_arn=arn:aws:secretsmanager:ap-south-1:928747699841:secret:/us/stg/backend/database-url-zpKveU
+config_parameter_names={"WHATSAPP_PUBLIC_PHONE_E164":"/us/stg/backend/config/WHATSAPP_PUBLIC_PHONE_E164"}
+
+# envs/staging/backend-service (unitsync-staging-admin)
+ecs_cluster_name=us-stg-ap-south-1-ecs-cluster-main-reg-01
+ecs_service_name=us-stg-ap-south-1-ecs-service-backend-api-reg-01
+backend_task_family=us-stg-ap-south-1-ecs-task-backend-api-reg-01
+flyway_task_family=us-stg-ap-south-1-ecs-task-flyway-migrate-reg-01
+ecs_execution_role_arn=arn:aws:iam::928747699841:role/us-stg-ap-south-1-iam-role-ecs-execution-reg-01
+ecs_task_role_arn=arn:aws:iam::928747699841:role/us-stg-ap-south-1-iam-role-ecs-task-reg-01
+backend_log_group_arn=arn:aws:logs:ap-south-1:928747699841:log-group:/ecs/us-stg-ap-south-1-backend-api
+flyway_log_group_arn=arn:aws:logs:ap-south-1:928747699841:log-group:/ecs/us-stg-ap-south-1-flyway-migrate
+task_cpu=512
+task_memory=1024
+container_port=3000
+assign_public_ip=true
+
+# envs/staging/cache (unitsync-staging-admin)
+redis_endpoint=master.us-stg-valkey-core-01.qoowiy.aps1.cache.amazonaws.com
+redis_port=6379
+redis_auth_token_secret_arn=arn:aws:secretsmanager:ap-south-1:928747699841:secret:/us/stg/cache/valkey/auth-token-8tltKl
+
+# envs/staging/frontend-cac (unitsync-staging-admin)
+bucket_name=us-stg-ap-south-1-s3-cac-gbl-01
+distribution_id=E1QGCHT7WN13S0
+
+# envs/staging/frontend-platform (unitsync-staging-admin)
+bucket_name=us-stg-ap-south-1-s3-platform-admin-gbl-01
+distribution_id=E21R0HO9O7DO3R
+
+# envs/staging/ingress (unitsync-staging-admin)
+target_group_arn=arn:aws:elasticloadbalancing:ap-south-1:928747699841:targetgroup/us-stg-api-tg-01/41e03e1c09fcd638
+
+# envs/staging/network (unitsync-staging-admin)
+backend_subnet_ids=["subnet-0de14d4119d075412","subnet-0dbbe4f287635637d"]
+backend_sg_id=sg-0bb11f077fe67d422
+
+# envs/staging/postgres (unitsync-staging-admin)
+database_endpoint=us-stg-ap-south-1-rds-postgres-core-reg-01.c7aqmiamqit3.ap-south-1.rds.amazonaws.com
+database_port=5432
+database_password_secret_arn=arn:aws:secretsmanager:ap-south-1:928747699841:secret:rds!db-dc5eae4b-13c8-42ca-a68d-7ece661f647a-SI8NVn
+
+# envs/staging/storage (unitsync-staging-admin)
+media_bucket_name=us-stg-ap-south-1-s3-media-reg-01
+uploads_bucket_name=us-stg-ap-south-1-s3-uploads-reg-01
+reports_bucket_name=us-stg-ap-south-1-s3-reports-reg-01

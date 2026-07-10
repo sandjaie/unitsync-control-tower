@@ -2,7 +2,8 @@
  * File: src/commands/deploy.ts
  * Purpose: The backend deploy sequence, end to end, with every safety gate the
  *   adversarial review demanded: single-actor in-flight guard (UCT-11) →
- *   Flyway migrate as a HARD GATE (fresh revision at the new digest; exit 0 or
+ *   UCT-owned backend task rendering + secret-reference preflight → Flyway
+ *   migrate as a HARD GATE (fresh owned revision at the new digest; exit 0 or
  *   abort) → typed task-def registration → circuit-breaker roll ('roll' is its
  *   own failure stage) → breaker-rollback detection with fail-closed
  *   verification ('post-roll-verify') and a settled-state arbiter
@@ -19,7 +20,9 @@
 import type { AwsClients } from '../aws/clients.js';
 import type { EnvConfig } from '../config/environments.js';
 import {
-  registerRevisionWithImage,
+  backendTaskDefinition,
+  registerTaskDefinition,
+  validateTaskDefinitionSecrets,
   runFlywayMigrate,
   rollService,
   waitServiceStable,
@@ -51,6 +54,7 @@ export interface DeployInput {
  * stage is a visible, reviewable edit instead of a stray string.
  */
 export type DeployFailedStage =
+  | 'secret-preflight'
   | 'migrate'
   | 'roll'
   | 'circuit-breaker-rollback'
@@ -110,6 +114,16 @@ export async function deployBackend(
   const preDeployLive = await assertNoRolloutInFlight(clients, env);
   let migrationApplied = false;
 
+  const backendDefinition = backendTaskDefinition(env, input.backendImage);
+  reporter.stageStart('secret-preflight', 'Validating task-definition secret references');
+  try {
+    await validateTaskDefinitionSecrets(clients, backendDefinition);
+  } catch (error) {
+    reporter.stageFailed('secret-preflight', (error as Error).message);
+    return { ok: false, failedStage: 'secret-preflight', preDeployLive };
+  }
+  reporter.stageDone('secret-preflight', 'Task-definition secret references are reachable ✔');
+
   // ── 1. Migration gate ──────────────────────────────────────────────────────
   if (input.runMigrate) {
     const migrated = await runMigrationGate(
@@ -128,12 +142,7 @@ export async function deployBackend(
   reporter.stageStart('register', 'Registering backend task-definition revision');
   let newTaskDef: string;
   try {
-    newTaskDef = await registerRevisionWithImage(
-      clients,
-      env.ecs.backendTaskFamily,
-      env.ecs.backendContainer,
-      input.backendImage,
-    );
+    newTaskDef = await registerTaskDefinition(clients, backendDefinition);
   } catch (e) {
     reporter.stageFailed('register', `Register failed: ${(e as Error).message}`);
     if (migrationApplied) logForwardOnlyNotice(reporter, preDeployLive);

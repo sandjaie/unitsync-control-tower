@@ -8,7 +8,7 @@
 
 import * as p from '@clack/prompts';
 import type { AwsClients } from '../aws/clients.js';
-import type { EnvConfig } from '../config/environments.js';
+import { backendLogGroupName, type EnvConfig } from '../config/environments.js';
 import { logGroupExists, recentLogs } from '../aws/logs.js';
 import { c } from '../ui/theme.js';
 
@@ -19,7 +19,7 @@ export async function showLogs(
   sinceMinutes = 10,
 ): Promise<void> {
   if (!(await logGroupExists(clients, env))) {
-    p.log.error(`Log group '${env.logs.backendGroup}' not found — is the backend deployed?`);
+    p.log.error(`Log group '${backendLogGroupName(env)}' not found — is the backend deployed?`);
     return;
   }
   const lines = await recentLogs(clients, env, sinceMinutes * 60 * 1000);

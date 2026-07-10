@@ -30,6 +30,11 @@ export interface EnvConfig {
     readonly flywayTaskFamily: string;
     readonly backendContainer: string;
     readonly flywayContainer: string;
+    readonly executionRoleArn: string;
+    readonly taskRoleArn: string;
+    readonly taskCpu: string;
+    readonly taskMemory: string;
+    readonly containerPort: number;
   };
   readonly rds: {
     readonly instanceId: string;
@@ -37,6 +42,16 @@ export interface EnvConfig {
     readonly port: number;
     readonly database: string;
     readonly user: string;
+    readonly passwordSecretArn: string;
+  };
+  readonly redis: {
+    readonly endpoint: string;
+    readonly port: number;
+  };
+  readonly storage: {
+    readonly mediaBucket: string;
+    readonly uploadsBucket: string;
+    readonly reportsBucket: string;
   };
   readonly network: {
     readonly subnets: readonly string[];
@@ -44,10 +59,17 @@ export interface EnvConfig {
     readonly assignPublicIp: 'ENABLED' | 'DISABLED';
   };
   readonly logs: {
-    readonly backendGroup: string;
+    readonly backendGroupArn: string;
+    readonly flywayGroupArn: string;
   };
   readonly secrets: {
-    readonly runtime: string;
+    readonly runtimeArn: string;
+    readonly runtimeKeys: readonly string[];
+    readonly databaseUrlArn: string;
+    readonly redisAuthTokenArn: string;
+  };
+  readonly parameters: {
+    readonly whatsappPublicPhoneE164: string;
   };
   readonly alb: {
     readonly targetGroupArn: string;
@@ -55,6 +77,8 @@ export interface EnvConfig {
   readonly api: {
     /** Public API host for /healthz + /readyz smoke checks. */
     readonly baseHost: string;
+    readonly baseDomain: string;
+    readonly platformAdminHost: string;
   };
   /** Static frontend apps — per-app S3 bucket + CloudFront distribution + the
    *  VITE_* baked at build time. An app absent from `apps` is not provisioned. */
@@ -78,6 +102,22 @@ export interface FrontendApp {
   readonly distributionId: string;
   /** Per-env VITE_* injected into the build process env (baked into the bundle). */
   readonly viteEnv: Readonly<Record<string, string>>;
+}
+
+/** ECS awslogs options take a group name, while Terraform publishes its ARN. */
+export function backendLogGroupName(env: EnvConfig): string {
+  return logGroupName(env.logs.backendGroupArn);
+}
+
+export function flywayLogGroupName(env: EnvConfig): string {
+  return logGroupName(env.logs.flywayGroupArn);
+}
+
+function logGroupName(arn: string): string {
+  const marker = ':log-group:';
+  const index = arn.indexOf(marker);
+  if (index < 0) throw new Error(`Invalid CloudWatch log group ARN: ${arn}`);
+  return arn.slice(index + marker.length).replace(/:\*$/, '');
 }
 
 /**
@@ -106,6 +146,12 @@ const STAGING: EnvConfig = {
     flywayTaskFamily: 'us-stg-ap-south-1-ecs-task-flyway-migrate-reg-01',
     backendContainer: 'backend-api',
     flywayContainer: 'flyway-migrate',
+    executionRoleArn:
+      'arn:aws:iam::928747699841:role/us-stg-ap-south-1-iam-role-ecs-execution-reg-01',
+    taskRoleArn: 'arn:aws:iam::928747699841:role/us-stg-ap-south-1-iam-role-ecs-task-reg-01',
+    taskCpu: '512',
+    taskMemory: '1024',
+    containerPort: 3000,
   },
   rds: {
     instanceId: 'us-stg-ap-south-1-rds-postgres-core-reg-01',
@@ -113,6 +159,17 @@ const STAGING: EnvConfig = {
     port: 5432,
     database: 'unitsync',
     user: 'app',
+    passwordSecretArn:
+      'arn:aws:secretsmanager:ap-south-1:928747699841:secret:rds!db-dc5eae4b-13c8-42ca-a68d-7ece661f647a-SI8NVn',
+  },
+  redis: {
+    endpoint: 'master.us-stg-valkey-core-01.qoowiy.aps1.cache.amazonaws.com',
+    port: 6379,
+  },
+  storage: {
+    mediaBucket: 'us-stg-ap-south-1-s3-media-reg-01',
+    uploadsBucket: 'us-stg-ap-south-1-s3-uploads-reg-01',
+    reportsBucket: 'us-stg-ap-south-1-s3-reports-reg-01',
   },
   network: {
     // Backend subnets = the public subnets (assignPublicIp ENABLED, no NAT — Phase A non-goal).
@@ -121,19 +178,31 @@ const STAGING: EnvConfig = {
     assignPublicIp: 'ENABLED',
   },
   logs: {
-    backendGroup: '/ecs/us-stg-ap-south-1-backend-api',
+    backendGroupArn:
+      'arn:aws:logs:ap-south-1:928747699841:log-group:/ecs/us-stg-ap-south-1-backend-api',
+    flywayGroupArn:
+      'arn:aws:logs:ap-south-1:928747699841:log-group:/ecs/us-stg-ap-south-1-flyway-migrate',
   },
   secrets: {
-    // Only the runtime secret is read (doctor reachability). Other infra
-    // outputs (database-url secret, SSM prefix, ALB DNS) are re-added from
-    // dump-staging-outputs.sh when a command actually needs them.
-    // INFRA-OWNED KEYS in this runtime secret (uct never writes secret values —
-    // it inherits the infra task-def's secrets[] via the preserve-shape logic in
-    // aws/ecs.ts): INTERNAL_OPS_TOKEN (openssl rand -hex 32) gates the backend's
-    // /internal/version identity endpoint — unset ⇒ the endpoint 404s (safe).
-    // Add it in the infra repo's Secrets Manager + the backend task-def; uct
-    // carries it forward automatically on every deploy.
-    runtime: '/us/stg/backend/runtime',
+    runtimeArn:
+      'arn:aws:secretsmanager:ap-south-1:928747699841:secret:/us/stg/backend/runtime-hy3Wzc',
+    runtimeKeys: [
+      'WHATSAPP_APP_SECRET',
+      'WHATSAPP_VERIFY_TOKEN',
+      'WHATSAPP_ACCESS_TOKEN',
+      'WHATSAPP_APP_ID',
+      'WHATSAPP_BUSINESS_ACCOUNT_ID',
+      'WHATSAPP_PHONE_NUMBER_ID',
+      'PLATFORM_TOTP_ENCRYPTION_KEY',
+      'INTERNAL_OPS_TOKEN',
+    ],
+    databaseUrlArn:
+      'arn:aws:secretsmanager:ap-south-1:928747699841:secret:/us/stg/backend/database-url-zpKveU',
+    redisAuthTokenArn:
+      'arn:aws:secretsmanager:ap-south-1:928747699841:secret:/us/stg/cache/valkey/auth-token-8tltKl',
+  },
+  parameters: {
+    whatsappPublicPhoneE164: '/us/stg/backend/config/WHATSAPP_PUBLIC_PHONE_E164',
   },
   alb: {
     targetGroupArn:
@@ -141,6 +210,8 @@ const STAGING: EnvConfig = {
   },
   api: {
     baseHost: 'api.stg.unitsync.one',
+    baseDomain: 'stg.unitsync.one',
+    platformAdminHost: 'platform.stg.unitsync.one',
   },
   frontends: {
     deployEnabled: true,

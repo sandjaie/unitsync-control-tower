@@ -201,7 +201,7 @@ The proposal's backend/deploy wording maps onto **what `deploy.ts` already does*
 
 - `assertNoRolloutInFlight` single-actor guard (UCT-11) and the shared pre-deploy-live snapshot.
 - Flyway migrate as a **hard gate** via a fresh task-def revision registered at the new digest (never `RunTask` image-override — see `deploy-sequence.md` "Why the migrate image is baked into a fresh revision").
-- Digest-ref assertion (`DIGEST_REF` regex, M4), typed task-def registration (`registerRevisionWithImage` preserving infra shape).
+- Digest-ref assertion (`DIGEST_REF` regex, M4), UCT-owned typed task-definition rendering and registration.
 - Circuit-breaker roll, `circuit-breaker-rollback` / `post-roll-verify` / `rollout-timeout` arbitration, smoke with active revert to the **captured** `preDeployLive`, fail-closed verification, post-success prune.
 - The `DeployFailedStage` closed union ↔ `deploy-sequence.md` failure table invariant.
 - The audit trail (`audit.ts`), account guard, migration-safety preflight.

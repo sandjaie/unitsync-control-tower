@@ -12,7 +12,7 @@
 
 This is part of **UnitSync Epic 62 — the DigitalOcean → AWS migration**, Phase B (build & deploy pipeline). The reasoning that led here:
 
-- **The app repo owns build + deploy; the infra repo owns the runtime shape.** The ECS task-def *image tag* is a *release pointer*, not infrastructure — so the deploy pipeline (this tool) registers new task-def revisions, and Terraform `ignore_changes` the image so it never reverts a deployed revision. (See the app repo's `docs/infra/aws/62-phase-b-infra-prerequisites.md`.)
+- **Terraform provisions runtime resources; UCT owns deploy artifacts.** Terraform seeds the ECS task definitions at creation and publishes role, family, log, secret, and network facts. UCT renders the complete backend and Flyway task-definition shapes from committed environment config and registers every deploy revision. Terraform's `ignore_changes = [container_definitions]` therefore prevents it from fighting the deploy pipeline over UCT-owned fields.
 - **A control tower, not a bash script.** An earlier bash MVP (`scripts/aws-ops.sh` in the app repo) proved the read-only ops surface. This tool supersedes it: a real TypeScript CLI using the AWS SDK directly is far more robust than parsing CLI text output, and it can own the *write* side (deploy) that `aws-ops.sh` deliberately excluded.
 - **"Use the tool first, then the GitHub workflow."** The operator drives deploys by hand through this tool to prove the AWS path. *Later*, the GitHub Actions deploy workflow becomes a **thin wrapper** that runs this same tool in CI (`uct deploy --ci`) — one implementation of the deploy logic, no duplication, no YAML+jq bugs.
 - **TypeScript + @clack/prompts.** The whole ecosystem is TypeScript; clack drives the wizard flows, and staying in one language keeps agents productive. (An Ink live-dashboard was considered and dropped — the dependency stack was removed in 2026-07 after sitting unused; re-add it only together with an actual dashboard.)
@@ -24,13 +24,14 @@ The heart of the tool. Every gate here came from an **adversarial review** — t
 0. **Single-actor guard.** `uct deploy` refuses to start while another rollout is in flight on the service (UCT-11); every run — including refused/thrown ones — lands in the local audit log (UCT-5).
 1. **Migration safety preflight.** Before anything is built, scan candidate app-repo migration SQL (including uncommitted working-tree changes — the build bakes the working tree) for UnitSync additive-only policy violations (`DROP`, `RENAME`, contract `NOT NULL`, enum removal). A finding requires confirmation or explicit `--allow-contract-migrations`; CI fails closed without it. Failing before the build means a blocked deploy costs seconds, not a full image build.
 2. **Build** both images to ECR by immutable digest. Backend (`backend/Dockerfile`, **repo-root** context) and Flyway (`backend/flyway.Dockerfile`, **`backend/`** context — the two contexts are OPPOSITE). Both use `docker buildx build --platform linux/amd64 --metadata-file` so the deploy ref comes from the digest just pushed, not a tag re-lookup.
-3. **Flyway migrate — HARD GATE.** RunTask *cannot* override a container image (only command/env/cpu/memory), so the tool **registers a fresh migrate task-def revision at the new digest first**, then runs it with `FLYWAY_URL`(JDBC)/`FLYWAY_USER` env overrides (`FLYWAY_PASSWORD` is a task-def secret). **Rollout proceeds only on exit 0**; a null/never-started exit is a failure; a timeout returns a clean gate-failure (not a throw).
-4. **Register** a new backend task-def revision at the built digest — preserving the entire infra-owned shape (secrets, roles, log config) via the *typed* SDK input (no jq field-stripping).
-5. **Roll** the service with the deployment **circuit breaker** (`rollback: true`) — a task that fails its ALB `/healthz` check auto-reverts. An `UpdateService` failure is its own failure stage (`roll`), never misread as a breaker rollback.
-6. **Rollback detection** — if the service settles on a *different* task-def than we deployed, the breaker reverted it → report failure.
-7. **Rollout-timeout arbiter.** If the rollout watcher did not see convergence, the deploy only proceeds when the service has verifiably SETTLED on the new revision (single PRIMARY deployment, counts matched, rollout completed). The service's *desired* task-def alone proves nothing — without this, a slow rollout could smoke-test against old tasks and report a false success.
-8. **Smoke** `/healthz` + `/readyz`. The breaker only reacts to `/healthz`, so a broken `/readyz` passes the ALB but fails here — on smoke failure the tool **actively reverts to the pre-deploy revision it captured up front** (not a computed neighbour).
-9. **Prune** old backend + Flyway task-definition revisions after a successful migrate/deploy, keeping the newest 20 ACTIVE revisions per family by default (never the revision currently live).
+3. **Secret-reference preflight.** Render the committed backend task definition, resolve every SSM/Secrets Manager `valueFrom`, and abort before Flyway or service mutation when a target is missing or inaccessible.
+4. **Flyway migrate — HARD GATE.** Render and validate a fresh Flyway task-def revision at the new digest, then RunTask and require exit 0. A null/never-started exit is a failure; a timeout returns a clean gate-failure (not a throw).
+5. **Register** the already-rendered backend task definition at the built digest. No prior revision is described or used as a source of shape.
+6. **Roll** the service with the deployment **circuit breaker** (`rollback: true`) — a task that fails its ALB `/healthz` check auto-reverts. An `UpdateService` failure is its own failure stage (`roll`), never misread as a breaker rollback.
+7. **Rollback detection** — if the service settles on a *different* task-def than we deployed, the breaker reverted it → report failure.
+8. **Rollout-timeout arbiter.** If the rollout watcher did not see convergence, the deploy only proceeds when the service has verifiably SETTLED on the new revision (single PRIMARY deployment, counts matched, rollout completed). The service's *desired* task-def alone proves nothing — without this, a slow rollout could smoke-test against old tasks and report a false success.
+9. **Smoke** `/healthz` + `/readyz`. The breaker only reacts to `/healthz`, so a broken `/readyz` passes the ALB but fails here — on smoke failure the tool **actively reverts to the pre-deploy revision it captured up front** (not a computed neighbour).
+10. **Prune** old backend + Flyway task-definition revisions after a successful migrate/deploy, keeping the newest 20 ACTIVE revisions per family by default (never the revision currently live).
 
 ## 4. Architecture (module map)
 
@@ -41,10 +42,11 @@ src/
 ├── cli/
 │   └── args.ts           argv parsing (flags, targets, validation) — no side effects
 ├── config/
-│   └── environments.ts   SINGLE SOURCE OF TRUTH for every AWS resource name (from infra outputs); ARTIFACTS_BUCKET too (account-level)
+│   ├── environments.ts   SINGLE SOURCE OF TRUTH for every AWS resource name (from infra outputs); ARTIFACTS_BUCKET too (account-level)
+│   └── infra-contract.ts parses flat infra outputs + detects committed-registry drift
 ├── aws/                  thin, typed SDK wrappers — one concern each
 │   ├── clients.ts        profile-pinned SDK client factory + assertAccount() guard
-│   ├── ecs.ts            register-revision, migrate gate, roll, waiters, previous-revision, prune
+│   ├── ecs.ts            owned task specs, secret preflight, register, migrate gate, roll/wait/prune
 │   ├── ecr.ts            cross-account auth token + digest→tags lookup (registryId!)
 │   ├── alb.ts            target-group health-check path read
 │   ├── logs.ts           CloudWatch reads
@@ -89,6 +91,11 @@ src/
 
 **Golden rule:** AWS resource names live ONLY in `config/environments.ts`. They come from the infra repo's `dump-staging-outputs.sh --flat`. When infra renames a resource, that file is the one place to change.
 
+The executable contract is `npm run verify:infra-contract`: it compares every consumed
+flat staging output with the committed registry and blocks UnitSync releases on drift.
+Use `-- --input <file>` with a complete operator-provided flat dump when AWS SSO is not
+available to the release agent.
+
 ## 5. What works today vs. what's deferred
 
 | Area | State |
@@ -100,7 +107,7 @@ src/
 | `uct rollback` | ✅ Implemented (verifies the revert landed) |
 | `uct prune` / post-success pruning | ✅ Implemented; keeps newest 20 task-def revisions by default |
 | Frontend deploy — CAC + Platform Admin | ✅ Interactive `uct` → Deploy → tick CAC / Platform Admin runs build → S3 sync → CloudFront invalidation per app; `--dry-run` previews it |
-| Frontend deploy — docs-site | ⚠️ Build-only (`uct build --targets docs`); **not provisioned** (no bucket/distribution) — a ticked docs app previews/reports as SKIP. See GAP-REGISTER |
+| Frontend deploy — docs-site | ⛔ Not provisioned and not a supported UCT build/deploy target. See GAP-REGISTER |
 | Production env | ⛔ Not stood up (Epic 62 Phase E) — `--env production` throws by design |
 | GitHub Actions wrapper | ⏳ Later — the workflow will call `uct` in CI |
 

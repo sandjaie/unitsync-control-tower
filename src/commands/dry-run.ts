@@ -92,11 +92,15 @@ export async function deployDryRun(
   if (plan.deployBackend) {
     lines.push(
       'would then  ' +
+        'render owned task definitions → validate task secrets → ' +
         (plan.runMigrate ? 'run the Flyway hard gate → ' : '') +
-        'register new backend revision → roll with circuit breaker → verify settled → smoke → prune',
+        'register owned backend revision → roll with circuit breaker → verify settled → smoke → prune',
     );
   } else {
-    lines.push('would then  register fresh flyway revision → RunTask → gate on exit 0');
+    lines.push(
+      'would then  render Flyway task definition → validate task secrets → ' +
+        'register fresh Flyway revision → RunTask → gate on exit 0',
+    );
   }
   // Frontends deploy through S3/CloudFront, not ECS — preview them from config
   // (an app absent from env.frontends.apps is not provisioned).
