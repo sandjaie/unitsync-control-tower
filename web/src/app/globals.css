@@ -123,11 +123,6 @@
   }
   body {
     @apply bg-background text-foreground;
-    background-image:
-      radial-gradient(circle at 85% -10%, oklch(0.72 0.16 155 / 9%), transparent 28rem),
-      linear-gradient(oklch(1 0 0 / 1.5%) 1px, transparent 1px),
-      linear-gradient(90deg, oklch(1 0 0 / 1.5%) 1px, transparent 1px);
-    background-size: auto, 32px 32px, 32px 32px;
   }
   html {
     @apply font-sans;
