@@ -13,6 +13,7 @@ import { listPublishedBuildVersions, type PublishedBuildVersion } from "../../..
 import { flywayTagsForBuildVersions } from "../../../dist/backend/src/build/release-pair.js";
 import { fetchStatusSnapshot, type StatusSnapshot } from "../../../dist/backend/src/commands/status.js";
 import { resolveEnv } from "../../../dist/backend/src/config/environments.js";
+import { selectAuditsFromLog, type AuditSelectOptions } from "./audit-records.js";
 
 const environment = resolveEnv("staging");
 const rootPackage = JSON.parse(
@@ -50,29 +51,13 @@ export async function loadRecentLogs(minutes = 30): Promise<{
 }
 
 export async function loadAudits(
-  options: number | { readonly limit?: number; readonly sinceDays?: number } = 50,
+  options: number | AuditSelectOptions = 50,
 ): Promise<AuditRecord[]> {
-  const limit = typeof options === "number" ? options : options.limit ?? 50;
-  const sinceDays = typeof options === "number" ? undefined : options.sinceDays;
+  const select: AuditSelectOptions =
+    typeof options === "number" ? { limit: options } : options;
   try {
     const content = await readFile(auditLogPath(), "utf8");
-    const newestFirst = content
-      .trim()
-      .split("\n")
-      .flatMap((line) => {
-        try {
-          return [JSON.parse(line) as AuditRecord];
-        } catch {
-          return [];
-        }
-      })
-      .reverse();
-
-    if (sinceDays != null) {
-      const cutoff = Date.now() - sinceDays * 86_400_000;
-      return newestFirst.filter((record) => Date.parse(record.timestamp) >= cutoff);
-    }
-    return newestFirst.slice(0, limit);
+    return selectAuditsFromLog(content, select);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;

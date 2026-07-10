@@ -7,7 +7,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PackageCheck, RefreshCw, Rocket, RotateCcw, TerminalSquare, Trash2 } from "lucide-react";
 
 import { DeployOperationDialog } from "@/components/deploy-operation-dialog";
@@ -60,6 +60,7 @@ export function DeployLauncher() {
   const [artifactQueries, setArtifactQueries] = useState<Record<"cac" | "platform", string>>({ cac: "", platform: "" });
   const [buildVersion, setBuildVersion] = useState("");
   const [selectedArtifacts, setSelectedArtifacts] = useState<Record<"cac" | "platform", string>>({ cac: "", platform: "" });
+  const refreshAbort = useRef<AbortController | null>(null);
   const selectedBuild = builds.find((build) => build.version === buildVersion) ?? builds[0];
   const selectedBuildVersion = selectedBuild?.version ?? "";
   const filteredBuilds = builds.filter((build) => catalogMatches(
@@ -70,15 +71,22 @@ export function DeployLauncher() {
 
   useEffect(() => {
     void refreshCatalog();
+    return () => {
+      refreshAbort.current?.abort();
+    };
   }, []);
 
   async function refreshCatalog() {
+    refreshAbort.current?.abort();
+    const controller = new AbortController();
+    refreshAbort.current = controller;
     setLoading(true);
     setBuildsError(null);
     setArtifactsError(null);
     try {
-      const response = await fetch("/api/deploy-catalog", { cache: "no-store" });
+      const response = await fetch("/api/deploy-catalog", { cache: "no-store", signal: controller.signal });
       const body = (await response.json()) as DeployCatalogResponse & { error?: string };
+      if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(body.error ?? "Deploy catalog is unavailable.");
       setBuilds(body.builds);
       setBuildsError(body.buildsError);
@@ -91,11 +99,12 @@ export function DeployLauncher() {
         platform: current.platform || body.artifacts.find((artifact) => artifact.app === "platform")?.key || "",
       }));
     } catch (error) {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
       const message = error instanceof Error ? error.message : String(error);
       setBuildsError(message);
       setArtifactsError(message);
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }
 
@@ -184,9 +193,9 @@ export function DeployLauncher() {
                 spellCheck={false}
               />
               <label htmlFor="backend-release" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Release version</label>
-              <Select value={selectedBuildVersion} onValueChange={setBuildVersion} disabled={loading || !filteredBuilds.length || operations.submitting}>
+              <Select value={selectedBuildVersion || undefined} onValueChange={setBuildVersion} disabled={loading || !filteredBuilds.length || operations.submitting}>
                 <SelectTrigger id="backend-release" className="w-full font-mono">
-                  <SelectValue placeholder={loading ? "Loading releases…" : "Choose a published release"}>{selectedBuildVersion || undefined}</SelectValue>
+                  <SelectValue placeholder={loading ? "Loading releases…" : "Choose a published release"} />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
@@ -262,12 +271,12 @@ export function DeployLauncher() {
                   </div>
                   <label htmlFor={`${app}-artifact`} className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Artifact version</label>
                   <Select
-                    value={selectedArtifactKey}
+                    value={selectedArtifactKey || undefined}
                     onValueChange={(value) => setSelectedArtifacts((current) => ({ ...current, [app]: value }))}
                     disabled={loading || !options.length || operations.submitting}
                   >
                     <SelectTrigger id={`${app}-artifact`} className="w-full font-mono text-xs">
-                      <SelectValue placeholder={loading ? "Loading artifacts…" : "Choose a published artifact"}>{(selectedArtifact?.version ?? selectedArtifactKey) || undefined}</SelectValue>
+                      <SelectValue placeholder={loading ? "Loading artifacts…" : "Choose a published artifact"} />
                     </SelectTrigger>
                     <SelectContent><SelectGroup><SelectLabel>{options.length ? "Matching S3 artifacts" : "No matching artifacts"}</SelectLabel>
                       {options.map((artifact) => <SelectItem key={artifact.key} value={artifact.key}>{artifact.version ?? artifact.key}</SelectItem>)}

@@ -58,13 +58,15 @@ browser
   → shared audit (~/.uct/audit.log)
 ```
 
-Reads are mostly server-rendered against staging; the Doctor page streams
-live preflight results from `/api/doctor` instead. Mutations are started through the
-operation API and continue in the local Next.js process while the browser polls
-run metadata and logs. Successful builds persist their exact ECR image refs or
-frontend artifact keys in that metadata so the run view can render a build
-receipt without parsing log text. A dead prior process is detected and its
-unfinished run is marked failed instead of permanently blocking later work.
+Reads are mostly server-rendered against staging. Build and Deploy load their
+live catalogs after paint from `/api/sources` and `/api/deploy-catalog`, and
+the Doctor page streams preflight results from `/api/doctor`. Mutations are
+started through the operation API and continue in the local Next.js process
+while the browser polls run metadata and logs. Successful builds persist their
+exact ECR image refs or frontend artifact keys in that metadata so the run view
+can render a build receipt without parsing log text. A dead prior process is
+detected and its unfinished run is marked failed instead of permanently blocking
+later work.
 A run whose Next.js process stays alive but stops heartbeating is also marked
 failed after a short TTL, and the operator can explicitly mark a stuck run
 failed from the deployment monitor.

@@ -1,6 +1,6 @@
 /**
  * File: web/src/components/deploy-history.tsx
- * Purpose: Filterable deployment audit table for the last 30 days.
+ * Purpose: Filterable deployment audit table for a bounded recent window.
  * Consumers: web/src/app/deploy/page.tsx
  * Feature: UnitSync control tower deploy history filters.
  */
@@ -13,10 +13,17 @@ import { StatusBadge } from "@/components/status-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { matchesFilter } from "@/lib/audit-records";
 import { auditView } from "@/lib/audit-view";
 import type { AuditRecord } from "../../../dist/backend/src/audit.js";
 
-export function DeployHistory({ audits }: { readonly audits: readonly AuditRecord[] }) {
+export function DeployHistory({
+  audits,
+  sinceDays,
+}: {
+  readonly audits: readonly AuditRecord[];
+  readonly sinceDays: number;
+}) {
   const [whenFilter, setWhenFilter] = useState("");
   const [deploymentFilter, setDeploymentFilter] = useState("");
   const [whatFilter, setWhatFilter] = useState("");
@@ -40,10 +47,10 @@ export function DeployHistory({ audits }: { readonly audits: readonly AuditRecor
 
   const filtered = rows.filter(
     (row) =>
-      matches(row.whenText, whenFilter) &&
-      matches(row.deploymentText, deploymentFilter) &&
-      matches(row.whatText, whatFilter) &&
-      matches(row.resultText, resultFilter),
+      matchesFilter(row.whenText, whenFilter) &&
+      matchesFilter(row.deploymentText, deploymentFilter) &&
+      matchesFilter(row.whatText, whatFilter) &&
+      matchesFilter(row.resultText, resultFilter),
   );
 
   return (
@@ -51,7 +58,7 @@ export function DeployHistory({ audits }: { readonly audits: readonly AuditRecor
       <CardHeader className="border-b border-border/60">
         <CardTitle>Deployment history</CardTitle>
         <CardDescription>
-          Last 30 days of completed CLI or web mutations, with the selected release and final outcome.
+          Last {sinceDays} days of completed CLI or web mutations, with the selected release and final outcome.
           {audits.length ? ` Showing ${filtered.length} of ${audits.length}.` : ""}
         </CardDescription>
       </CardHeader>
@@ -60,64 +67,33 @@ export function DeployHistory({ audits }: { readonly audits: readonly AuditRecor
           <TableHeader>
             <TableRow>
               <TableHead className="align-bottom">
-                <div className="flex flex-col gap-2">
-                  <span>When</span>
-                  <Input
-                    type="search"
-                    value={whenFilter}
-                    onChange={(event) => setWhenFilter(event.target.value)}
-                    placeholder="Filter when…"
-                    aria-label="Filter by when"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="h-8 font-normal"
-                  />
-                </div>
+                <ColumnFilter label="When" value={whenFilter} onChange={setWhenFilter} placeholder="Filter when…" />
               </TableHead>
               <TableHead className="align-bottom">
-                <div className="flex flex-col gap-2">
-                  <span>Deployment</span>
-                  <Input
-                    type="search"
-                    value={deploymentFilter}
-                    onChange={(event) => setDeploymentFilter(event.target.value)}
-                    placeholder="Filter deployment…"
-                    aria-label="Filter by deployment"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="h-8 font-normal"
-                  />
-                </div>
+                <ColumnFilter
+                  label="Deployment"
+                  value={deploymentFilter}
+                  onChange={setDeploymentFilter}
+                  placeholder="Filter deployment…"
+                />
               </TableHead>
               <TableHead className="align-bottom">
-                <div className="flex flex-col gap-2">
-                  <span>What happened</span>
-                  <Input
-                    type="search"
-                    value={whatFilter}
-                    onChange={(event) => setWhatFilter(event.target.value)}
-                    placeholder="Filter what happened…"
-                    aria-label="Filter by what happened"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="h-8 font-normal"
-                  />
-                </div>
+                <ColumnFilter
+                  label="What happened"
+                  value={whatFilter}
+                  onChange={setWhatFilter}
+                  placeholder="Filter what happened…"
+                />
               </TableHead>
               <TableHead className="align-bottom text-right">
-                <div className="flex flex-col gap-2 items-end">
-                  <span>Result</span>
-                  <Input
-                    type="search"
-                    value={resultFilter}
-                    onChange={(event) => setResultFilter(event.target.value)}
-                    placeholder="Filter result…"
-                    aria-label="Filter by result"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="h-8 w-full max-w-40 font-normal"
-                  />
-                </div>
+                <ColumnFilter
+                  label="Result"
+                  value={resultFilter}
+                  onChange={setResultFilter}
+                  placeholder="Filter result…"
+                  className="items-end"
+                  inputClassName="max-w-40"
+                />
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -163,7 +139,9 @@ export function DeployHistory({ audits }: { readonly audits: readonly AuditRecor
             ) : (
               <TableRow>
                 <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
-                  {audits.length ? "No deployments match the current filters." : "No deployment history in the last 30 days."}
+                  {audits.length
+                    ? "No deployments match the current filters."
+                    : `No deployment history in the last ${sinceDays} days.`}
                 </TableCell>
               </TableRow>
             )}
@@ -174,9 +152,36 @@ export function DeployHistory({ audits }: { readonly audits: readonly AuditRecor
   );
 }
 
-function matches(haystack: string, query: string) {
-  const needle = query.trim().toLowerCase();
-  return !needle || haystack.toLowerCase().includes(needle);
+function ColumnFilter({
+  label,
+  value,
+  onChange,
+  placeholder,
+  className,
+  inputClassName,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  className?: string;
+  inputClassName?: string;
+}) {
+  return (
+    <div className={`flex flex-col gap-2 ${className ?? ""}`.trim()}>
+      <span>{label}</span>
+      <Input
+        type="search"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        aria-label={`Filter by ${label.toLowerCase()}`}
+        autoComplete="off"
+        spellCheck={false}
+        className={`h-8 w-full font-normal ${inputClassName ?? ""}`.trim()}
+      />
+    </div>
+  );
 }
 
 function formatDate(value: string) {

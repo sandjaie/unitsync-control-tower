@@ -12,18 +12,25 @@ export const dynamic = "force-dynamic";
 
 /** Live ECR + S3 deploy catalogs. Credentials stay on the local server. */
 export async function GET() {
-  const [frontendArtifacts, publishedBuilds] = await Promise.all([
-    loadFrontendArtifacts(),
-    loadPublishedBuildVersions(),
-  ]);
-  return Response.json(
-    {
-      builds: publishedBuilds.builds,
-      buildsError: publishedBuilds.error,
-      artifacts: frontendArtifacts.artifacts,
-      artifactsError: frontendArtifacts.error,
-      fetchedAt: new Date().toISOString(),
-    },
-    { headers: { "Cache-Control": "no-store" } },
-  );
+  try {
+    const [frontendArtifacts, publishedBuilds] = await Promise.all([
+      loadFrontendArtifacts(),
+      loadPublishedBuildVersions(),
+    ]);
+    return Response.json(
+      {
+        builds: publishedBuilds.builds,
+        buildsError: publishedBuilds.error,
+        artifacts: frontendArtifacts.artifacts,
+        artifactsError: frontendArtifacts.error,
+        fetchedAt: new Date().toISOString(),
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    return Response.json(
+      { error: error instanceof Error ? error.message : String(error) },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
 }
