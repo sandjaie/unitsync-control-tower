@@ -6,7 +6,7 @@ import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
-export function RefreshButton() {
+export function RefreshButton({ onClick }: { onClick?: () => void } = {}) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
 
@@ -15,7 +15,13 @@ export function RefreshButton() {
       variant="outline"
       size="sm"
       disabled={pending}
-      onClick={() => startTransition(() => router.refresh())}
+      onClick={() => {
+        if (onClick) {
+          onClick();
+          return;
+        }
+        startTransition(() => router.refresh());
+      }}
     >
       <RefreshCw className={pending ? "animate-spin" : ""} />
       {pending ? "Refreshing" : "Refresh"}
