@@ -17,6 +17,7 @@ import { CloudWatchLogsClient } from '@aws-sdk/client-cloudwatch-logs';
 import { ElasticLoadBalancingV2Client } from '@aws-sdk/client-elastic-load-balancing-v2';
 import { RDSClient } from '@aws-sdk/client-rds';
 import { SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
+import { SSMClient } from '@aws-sdk/client-ssm';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import { S3Client } from '@aws-sdk/client-s3';
 import { CloudFrontClient } from '@aws-sdk/client-cloudfront';
@@ -31,6 +32,7 @@ export interface AwsClients {
   readonly elb: ElasticLoadBalancingV2Client;
   readonly rds: RDSClient;
   readonly secrets: SecretsManagerClient;
+  readonly ssm: SSMClient;
   readonly sts: STSClient;
   readonly s3: S3Client;
   readonly cloudfront: CloudFrontClient;
@@ -67,6 +69,7 @@ export function makeClients(env: EnvConfig): AwsClients {
     elb: new ElasticLoadBalancingV2Client(base),
     rds: new RDSClient(base),
     secrets: new SecretsManagerClient(base),
+    ssm: new SSMClient(base),
     sts: new STSClient(base),
     s3: new S3Client(base),
     cloudfront: new CloudFrontClient(base),

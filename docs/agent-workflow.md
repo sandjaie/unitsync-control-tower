@@ -183,7 +183,8 @@ Focus:
 
 - Immutable-digest deploys and the two opposite Docker build contexts.
 - Migration preflight failing closed and the Flyway hard gate ordering.
-- Typed task-def registration preserving the infra-owned shape.
+- UCT-owned backend/Flyway task-definition rendering from committed environment facts.
+- Secret-reference preflight before migration or service rollout.
 - Circuit breaker, rollback detection, and smoke-failure revert to the captured revision.
 - `assertAccount()`, profile pinning, and production remaining unreachable.
 
@@ -228,6 +229,13 @@ Release PRs must:
 Hotfix PRs to `main` require explicit user approval and must be back-merged or cherry-picked into `develop` immediately after release.
 
 ### Release Tagging (UCT-7)
+
+- Before cutting a UnitSync application release, run
+  `npm run verify:infra-contract` from this repo. Drift or missing infra outputs block
+  release. If the agent cannot authenticate to AWS SSO, it must ask the operator to log
+  in or paste a complete flat dump and validate it with `-- --input <file>`. The
+  separate UnitSync release-workflow handoff must be implemented and verified before
+  this becomes an automatic gate.
 
 - On every promotion to `main`, tag the merge commit `v<version>` (e.g. `v0.1.1`). The version field only changes as part of cutting an actual release (bumped on the release branch before promotion) — never as a routine post-release bump on `develop` (see the `release-this` skill's Common Mistakes).
 - Every release builds `npm run build` + `npm pack` and attaches the resulting `.tgz` to the GitHub Release as an asset. Consumers (including the future app-repo GitHub Actions wrapper) pin a build with:

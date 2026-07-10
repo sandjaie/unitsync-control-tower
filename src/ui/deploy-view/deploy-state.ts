@@ -33,7 +33,7 @@ export interface DeployViewState {
 }
 
 export const STAGE_ORDER: readonly DeployStage[] = [
-  'build', 'migrate', 'register', 'roll', 'verify', 'smoke', 'prune',
+  'build', 'secret-preflight', 'migrate', 'register', 'roll', 'verify', 'smoke', 'prune',
 ];
 
 /**

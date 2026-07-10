@@ -56,6 +56,11 @@ pre-commit run --all-files
 
 Use `npm run verify` for the full npm-only gate: lint, tests, typecheck (src and tests), and build.
 
+Before a UnitSync application release, run `npm run verify:infra-contract`. It compares
+the live `unitsync-aws-infra` flat staging outputs with `src/config/environments.ts`.
+When AWS SSO is unavailable, pass an operator-provided dump with
+`npm run verify:infra-contract -- --input <file>`.
+
 Always typecheck through the npm scripts above, never `tsc` or `npx tsc` directly. TypeScript 7 (the Go compiler) ships no compiler API, so `typescript` is aliased to the `@typescript/typescript6` shim that `typescript-eslint` needs, and bare `tsc` resolves to that TS6 shim. The real TS7 compiler lives at `node_modules/typescript-7/bin/tsc`, which is what `build`/`typecheck`/`test:typecheck` invoke.
 
 ## Pre-Commit Hooks
@@ -93,6 +98,10 @@ The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any
 
 ## Repository Boundaries
 
+- Never modify another repository unless the user explicitly authorizes changes to that
+  repository in the current request. Do not create worktrees, branches, stashes, commits,
+  or pull requests in the UnitSync app or AWS infra repositories by inference. For required
+  cross-repo work, provide a complete inline handoff that the user can pass to another agent.
 - The app repo defaults to `~/dev/unitsync` and can be overridden by `--repo` or `UNITSYNC_REPO` (builds that local path as-is, no fetch).
 - `--ref develop|latest|<tag>|<branch>|<sha>` builds instead from a managed read-only clone of unitsync-core, fetched via `UNITSYNC_READ_TOKEN`; mutually exclusive with `--repo`/`UNITSYNC_REPO`.
 - The future GitHub Actions deploy wrapper belongs in the app repo, not here.

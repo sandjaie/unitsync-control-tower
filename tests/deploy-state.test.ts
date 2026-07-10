@@ -59,7 +59,7 @@ describe('reduceDeployEvent', () => {
   });
 
   it('a full success sequence ends ok=true with prune done', () => {
-    const stages = ['build', 'migrate', 'register', 'roll', 'verify', 'smoke', 'prune'] as const;
+    const stages = ['build', 'secret-preflight', 'migrate', 'register', 'roll', 'verify', 'smoke', 'prune'] as const;
     const s = run(stages.flatMap((stage) => [
       { t: 'start', stage, label: stage },
       { t: 'done', stage, summary: `${stage} ok` },
@@ -72,7 +72,7 @@ describe('reduceDeployEvent', () => {
   it('a backend-only success (no migrate) still reaches ok=true', () => {
     // A real `uct deploy --skip-migrate` (runMigrate:false) never emits the
     // migrate stage; it must NOT leave the panel stuck on "● deploying".
-    const stages = ['build', 'register', 'roll', 'verify', 'smoke', 'prune'] as const;
+    const stages = ['build', 'secret-preflight', 'register', 'roll', 'verify', 'smoke', 'prune'] as const;
     const s = run(stages.flatMap((stage) => [
       { t: 'start', stage, label: stage },
       { t: 'done', stage, summary: `${stage} ok` },

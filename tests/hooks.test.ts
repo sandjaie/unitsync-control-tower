@@ -68,6 +68,8 @@ describe('scan-secrets hook', () => {
       'db_pass' + 'word: "aVeryLongSecretValue123456"',
       'API_TO' + 'KEN=aVeryLongSecretValue123456 // rotate me',
       'JWT_SEC' + 'RET_KEY = "aVeryLongSecretValue123456";',
+      'API_TO' +
+        'KEN=aVeryLongSecretValue123456 // arn:aws:secretsmanager:ap-south-1:111111111111:secret:test/runtime-abc123',
       // Split so this test source never contains the literal key-assignment shape.
       'aws_secret_access' + '_key = wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY',
     ]) {
@@ -83,6 +85,8 @@ describe('scan-secrets hook', () => {
       'FLYWAY_PASSWORD is a task-def secret',
       'const token = res.authorizationData?.[0]?.authorizationToken;',
       'password: decoded.slice(sep + 1),',
+      'runtimeArn: ' +
+        "'arn:aws:secretsmanager:ap-south-1:111111111111:secret:test/runtime-abc123',",
     ]) {
       withTempFile(`${line}\n`, (file) => {
         assert.equal(runHook('scan-secrets.mjs', [file]), 0, line);

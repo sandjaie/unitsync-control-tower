@@ -13,7 +13,7 @@
 ## What is DONE (verified)
 
 - **Scaffold complete** — `src/` architecture per `docs/README.md` §4. `npm install` clean (0 vulns), `npm run typecheck` clean, `npm run build` emits `dist/`.
-- **Operator/CI CLI complete for staging scope** — `uct deploy` defaults to full build → migration-safety preflight → migrate → roll → smoke → prune, `uct deploy --ci` is noninteractive, `uct migrate` is true migrate-only, `uct build --targets ...` supports backend/flyway/frontends, `uct prune` keeps task-def revision growth bounded.
+- **Operator/CI CLI complete for staging scope** — `uct deploy` defaults to full build → migration-safety preflight → task-secret preflight → migrate → roll → smoke → prune. UCT renders the complete backend/Flyway task-definition shape from committed config rather than inheriting a previous revision.
 - **Frontend deploy works for CAC + Platform (staging)** — interactive `uct` → Deploy → tick CAC / Platform Admin runs build → S3 sync → CloudFront invalidation per app; `--dry-run` previews it. docs-site is deferred (no bucket) and is not part of the frontend surface — it cannot be ticked. See GAP-REGISTER for the follow-ups (`--ci` frontend flag, docs-site provisioning, dedicated Ink panel).
 - **Read commands work against LIVE staging:**
   - `npm run dev -- doctor --env staging` → 9/10 checks green (the 10th correctly flags INFRA-GAP-14, circuit breaker disabled).

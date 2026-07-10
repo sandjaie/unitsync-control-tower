@@ -52,9 +52,11 @@ Walk the deploy sequence and confirm each invariant survives the diff:
    new digest *before* RunTask (RunTask cannot override the image). Rollout proceeds only
    on exit code 0; a null/never-started exit is a failure; a timeout is a clean gate
    failure, not a throw.
-5. **Typed revision registration.** The new backend task-def preserves the entire
-   infra-owned shape (secrets, roles, log config) via typed SDK input. Any field-stripping
-   or hand-rebuilt task-def JSON is a blocker.
+5. **UCT-owned typed revision registration.** Backend and Flyway task definitions are
+   rendered completely from committed typed specs. Infra-owned facts (roles, sizing,
+   ports, resource identifiers) come from `EnvConfig`; no prior ECS revision supplies
+   deploy shape. Missing secret/environment/log/health fields, untyped JSON, or a return
+   to clone-and-swap registration is a blocker.
 6. **Circuit breaker stays on.** Service rolls keep `rollback: true`.
 7. **Rollback detection stays honest.** If the service settles on a different task-def
    than deployed, the tool must report failure, not success.

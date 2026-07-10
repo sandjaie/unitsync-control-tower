@@ -54,8 +54,9 @@ Required on every PR, before merge into `develop`.
 
 - Strict TypeScript, ESM, `NodeNext`: relative imports use `.js` suffixes.
 - No `any` escapes, unchecked casts, or non-null assertions papering over real cases.
-- Typed SDK inputs preserved end-to-end — no field-stripping that drops infra-owned
-  task-definition shape (secrets, roles, log config).
+- Typed SDK inputs preserve the complete UCT-owned task-definition spec. Infra-owned
+  facts (roles, sizing, ports, resource identifiers) come from `EnvConfig`, never from
+  cloning a prior ECS revision.
 - Source files keep the required header (`File:`, `Purpose:`, `Consumers:`, `Feature:`)
   and the header still tells the truth after the change.
 

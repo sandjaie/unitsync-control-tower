@@ -137,19 +137,21 @@ the pushed ECR tags are their record.)
    an explicit confirmation or `--allow-contract-migrations`.
 2. **Build + push** both images to ECR by immutable digest (after verifying the
    resolved `--repo` actually is the app repo).
-3. **Flyway migrate — hard gate.** Registers a fresh migrate task-def revision at
-   the built digest (RunTask can't override an image), runs it, **aborts unless exit 0**.
-4. **Register** a new backend task-def revision at the built digest (preserves the
-   infra-owned shape via the typed SDK input).
-5. **Roll** the service with the deployment **circuit breaker** (auto-rollback on
+3. **Secret-reference preflight.** Renders the committed backend task spec and
+   verifies every SSM and Secrets Manager `valueFrom` before task placement.
+4. **Flyway migrate — hard gate.** Renders and validates a fresh migrate task-def
+   revision at the built digest, runs it, **aborts unless exit 0**.
+5. **Register** the already-rendered UCT-owned backend task definition. No prior
+   revision supplies its shape.
+6. **Roll** the service with the deployment **circuit breaker** (auto-rollback on
    the ALB `/healthz` check).
-6. **Rollback detection** — if the service settles on a different task-def, the
+7. **Rollback detection** — if the service settles on a different task-def, the
    breaker reverted it; report failure. If the rollout never verifiably settles
    on the new revision, fail as `rollout-timeout` rather than declaring success.
-7. **Smoke** `/healthz` + `/readyz` — and on smoke failure **actively re-point** to
+8. **Smoke** `/healthz` + `/readyz` — and on smoke failure **actively re-point** to
    the previous revision (the breaker only reacts to `/healthz`, so a broken
    `/readyz` needs an explicit revert).
-8. **Prune** stale backend + Flyway task-definition revisions, keeping the newest
+9. **Prune** stale backend + Flyway task-definition revisions, keeping the newest
    20 per family by default (`--keep` overrides; the live revision is never pruned).
 
 ## Scope today
@@ -157,10 +159,17 @@ the pushed ECR tags are their record.)
 - **Implemented:** build/deploy backend + flyway, migration safety preflight, migrate-only, status, logs, doctor, rollback, prune, CI flags.
 - **Working (live staging):** read paths (`status`, `logs`, `doctor`) and backend build/deploy behavior have been exercised against staging.
 - **Frontends (staging):** `cac` and `platform` deploy end-to-end (build → S3 sync →
-  CloudFront `/index.html` invalidation); `docs` builds locally but is not
-  provisioned yet (no bucket/distribution). Production remains unreachable (Phase E).
+  CloudFront `/index.html` invalidation). Docs-site is not provisioned or a supported
+  UCT build/deploy target. Production remains unreachable (Phase E).
 
 ## Resource registry
 
 All AWS resource names live in `src/config/environments.ts`, sourced from the infra
 repo's `dump-staging-outputs.sh --flat`. When infra renames a resource, update there.
+
+`npm run verify:infra-contract` executes that dump and fails if any Terraform output
+consumed by UCT differs from the committed staging registry. Without an active AWS SSO
+session, save the complete flat dump to a file and run
+`npm run verify:infra-contract -- --input <file>`. Before each UnitSync release, run
+this gate manually until the UnitSync release workflow handoff has been implemented
+and verified in that repository.

@@ -12,7 +12,7 @@ import {
   DescribeLogGroupsCommand,
 } from '@aws-sdk/client-cloudwatch-logs';
 import type { AwsClients } from './clients.js';
-import type { EnvConfig } from '../config/environments.js';
+import { backendLogGroupName, type EnvConfig } from '../config/environments.js';
 
 export interface LogLine {
   readonly timestamp: number;
@@ -21,10 +21,11 @@ export interface LogLine {
 
 /** True if the backend log group exists (guards a clearer error than a raw 404). */
 export async function logGroupExists(clients: AwsClients, env: EnvConfig): Promise<boolean> {
+  const group = backendLogGroupName(env);
   const res = await clients.logs.send(
-    new DescribeLogGroupsCommand({ logGroupNamePrefix: env.logs.backendGroup }),
+    new DescribeLogGroupsCommand({ logGroupNamePrefix: group }),
   );
-  return (res.logGroups ?? []).some((g) => g.logGroupName === env.logs.backendGroup);
+  return (res.logGroups ?? []).some((g) => g.logGroupName === group);
 }
 
 /** Fetch log events since `sinceMs` ago (default 10 min). Chronological order. */
@@ -47,7 +48,7 @@ export async function recentLogsSince(
   do {
     const res = await clients.logs.send(
       new FilterLogEventsCommand({
-        logGroupName: env.logs.backendGroup,
+        logGroupName: backendLogGroupName(env),
         startTime,
         ...(nextToken ? { nextToken } : {}),
       }),

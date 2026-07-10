@@ -5,7 +5,10 @@ import {
   previousBackendRevision,
   waitServiceStable,
   rolloutSettledOn,
-  registerRevisionWithImage,
+  backendTaskDefinition,
+  flywayTaskDefinition,
+  registerTaskDefinition,
+  validateTaskDefinitionSecrets,
   pruneDeployTaskDefinitions,
   assertNoRolloutInFlight,
   activeBackendRevisions,
@@ -20,12 +23,7 @@ const OLD = 'arn:aws:ecs:ap-south-1:1:task-definition/backend-family:41';
 
 function flywayRegisterHandlers() {
   return {
-    DescribeTaskDefinitionCommand: {
-      taskDefinition: {
-        family: 'flyway-family',
-        containerDefinitions: [{ name: 'flyway-migrate', image: 'old-image' }],
-      },
-    },
+    DescribeSecretCommand: {},
     RegisterTaskDefinitionCommand: { taskDefinition: { taskDefinitionArn: FLYWAY_ARN } },
   };
 }
@@ -46,7 +44,7 @@ function stoppedTask(exitCode: number | undefined, stoppedReason?: string) {
 
 describe('runFlywayMigrate (the hard migration gate)', () => {
   it('passes only on container exit code 0', async () => {
-    const { clients } = fakeClients({
+    const { clients, calls } = fakeClients({
       ...flywayRegisterHandlers(),
       RunTaskCommand: { tasks: [{ taskArn: 'arn:task/1' }] },
       DescribeTasksCommand: stoppedTask(0),
@@ -54,6 +52,27 @@ describe('runFlywayMigrate (the hard migration gate)', () => {
     const result = await runFlywayMigrate(clients, env, 'img@sha256:x');
     assert.equal(result.ok, true);
     assert.equal(result.exitCode, 0);
+    assert.deepEqual(
+      calls.slice(0, 3).map((call) => call.name),
+      ['DescribeSecretCommand', 'RegisterTaskDefinitionCommand', 'RunTaskCommand'],
+    );
+  });
+
+  it('preflights the Flyway secret before registration or task placement', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeSecretCommand: () => {
+        throw new Error('secret missing');
+      },
+    });
+
+    await assert.rejects(
+      runFlywayMigrate(clients, env, 'img@sha256:x'),
+      /secret preflight failed.*secret missing/,
+    );
+    assert.deepEqual(
+      calls.map((call) => call.name),
+      ['DescribeSecretCommand'],
+    );
   });
 
   it('fails the gate on a non-zero exit code', async () => {
@@ -314,52 +333,191 @@ describe('waitServiceStable', () => {
   });
 });
 
-describe('registerRevisionWithImage', () => {
-  it('swaps ONLY the target container image and registers the described shape', async () => {
-    const { clients, calls } = fakeClients({
-      DescribeTaskDefinitionCommand: {
-        taskDefinition: {
-          family: 'backend-family',
-          taskRoleArn: 'arn:role/task',
-          executionRoleArn: 'arn:role/exec',
-          cpu: '512',
-          memory: '1024',
-          containerDefinitions: [
-            { name: 'backend-api', image: 'old-image' },
-            { name: 'sidecar', image: 'sidecar-image' },
+describe('UCT-owned task definitions', () => {
+  it('renders the complete backend shape from committed config', () => {
+    const input = backendTaskDefinition(env, 'new@sha256:x');
+    const runtimeSecrets = env.secrets.runtimeKeys.map((name) => ({
+      name,
+      valueFrom: `${env.secrets.runtimeArn}:${name}::`,
+    }));
+    assert.deepEqual(input, {
+      family: env.ecs.backendTaskFamily,
+      taskRoleArn: env.ecs.taskRoleArn,
+      executionRoleArn: env.ecs.executionRoleArn,
+      networkMode: 'awsvpc',
+      requiresCompatibilities: ['FARGATE'],
+      cpu: env.ecs.taskCpu,
+      memory: env.ecs.taskMemory,
+      containerDefinitions: [
+        {
+          name: env.ecs.backendContainer,
+          image: 'new@sha256:x',
+          essential: true,
+          portMappings: [
+            {
+              containerPort: env.ecs.containerPort,
+              hostPort: env.ecs.containerPort,
+              protocol: 'tcp',
+            },
           ],
+          secrets: [
+            { name: 'DATABASE_URL', valueFrom: env.secrets.databaseUrlArn },
+            ...runtimeSecrets,
+            { name: 'REDIS_PASSWORD', valueFrom: env.secrets.redisAuthTokenArn },
+            {
+              name: 'WHATSAPP_PUBLIC_PHONE_E164',
+              valueFrom: env.parameters.whatsappPublicPhoneE164,
+            },
+          ],
+          environment: [
+            { name: 'NODE_ENV', value: 'production' },
+            { name: 'UNITSYNC_ENV', value: env.key },
+            { name: 'BASE_DOMAIN', value: env.api.baseDomain },
+            { name: 'API_PUBLIC_BASE_URL', value: `https://${env.api.baseHost}` },
+            { name: 'PLATFORM_ADMIN_ORIGIN', value: `https://${env.api.platformAdminHost}` },
+            { name: 'MULTI_SOCIETY_HOSTING', value: 'true' },
+            { name: 'DNS_PROVISIONING_ENABLED', value: 'false' },
+            { name: 'AWS_REGION', value: env.region },
+            { name: 'REDIS_HOST', value: env.redis.endpoint },
+            { name: 'REDIS_PORT', value: String(env.redis.port) },
+            { name: 'REDIS_TLS', value: 'true' },
+            { name: 'REDIS_CA_CERT_PATH', value: '' },
+            { name: 'PG_CA_CERT_PATH', value: '' },
+            { name: 'MEDIA_BUCKET', value: env.storage.mediaBucket },
+            { name: 'BULK_UPLOAD_UPLOADS_BUCKET', value: env.storage.uploadsBucket },
+            { name: 'BULK_UPLOAD_REPORTS_BUCKET', value: env.storage.reportsBucket },
+          ],
+          healthCheck: {
+            command: [
+              'CMD-SHELL',
+              `wget -q -O - http://localhost:${env.ecs.containerPort}/healthz || exit 1`,
+            ],
+            interval: 30,
+            timeout: 5,
+            retries: 3,
+            startPeriod: 60,
+          },
+          logConfiguration: {
+            logDriver: 'awslogs',
+            options: {
+              'awslogs-group': '/ecs/test-backend',
+              'awslogs-region': env.region,
+              'awslogs-stream-prefix': 'backend',
+            },
+          },
         },
-      },
-      RegisterTaskDefinitionCommand: { taskDefinition: { taskDefinitionArn: NEW } },
+      ],
     });
-    const arn = await registerRevisionWithImage(clients, 'backend-family', 'backend-api', 'new@sha256:x');
-    assert.equal(arn, NEW);
-
-    const register = calls.find((c) => c.name === 'RegisterTaskDefinitionCommand');
-    const input = register?.input as {
-      containerDefinitions: Array<{ name: string; image: string }>;
-      taskRoleArn: string;
-      executionRoleArn: string;
-    };
-    assert.equal(input.containerDefinitions.find((c) => c.name === 'backend-api')?.image, 'new@sha256:x');
-    assert.equal(input.containerDefinitions.find((c) => c.name === 'sidecar')?.image, 'sidecar-image');
-    assert.equal(input.taskRoleArn, 'arn:role/task');
-    assert.equal(input.executionRoleArn, 'arn:role/exec');
   });
 
-  it('throws when the target container is missing', async () => {
-    const { clients } = fakeClients({
-      DescribeTaskDefinitionCommand: {
-        taskDefinition: {
-          family: 'backend-family',
-          containerDefinitions: [{ name: 'other', image: 'x' }],
+  it('renders Flyway without inheriting an older revision', () => {
+    const input = flywayTaskDefinition(env, 'flyway@sha256:x');
+    assert.deepEqual(input, {
+      family: env.ecs.flywayTaskFamily,
+      taskRoleArn: env.ecs.taskRoleArn,
+      executionRoleArn: env.ecs.executionRoleArn,
+      networkMode: 'awsvpc',
+      requiresCompatibilities: ['FARGATE'],
+      cpu: env.ecs.taskCpu,
+      memory: env.ecs.taskMemory,
+      containerDefinitions: [
+        {
+          name: env.ecs.flywayContainer,
+          image: 'flyway@sha256:x',
+          essential: true,
+          command: [
+            `-url=jdbc:postgresql://${env.rds.endpoint}:${env.rds.port}/${env.rds.database}?sslmode=require`,
+            `-user=${env.rds.user}`,
+            'migrate',
+          ],
+          secrets: [
+            { name: 'FLYWAY_PASSWORD', valueFrom: `${env.rds.passwordSecretArn}:password::` },
+          ],
+          logConfiguration: {
+            logDriver: 'awslogs',
+            options: {
+              'awslogs-group': '/ecs/test-flyway',
+              'awslogs-region': env.region,
+              'awslogs-stream-prefix': 'flyway',
+            },
+          },
         },
+      ],
+    });
+  });
+
+  it('validates SSM and deduplicated Secrets Manager targets before registration', async () => {
+    const { clients, calls } = fakeClients({
+      GetParametersCommand: { Parameters: [{ Name: env.parameters.whatsappPublicPhoneE164 }] },
+      DescribeSecretCommand: {},
+    });
+    await validateTaskDefinitionSecrets(clients, backendTaskDefinition(env, 'new@sha256:x'));
+    assert.deepEqual(
+      calls
+        .filter((call) => call.name === 'DescribeSecretCommand')
+        .map((call) => (call.input as { SecretId: string }).SecretId)
+        .sort(),
+      [env.secrets.databaseUrlArn, env.secrets.redisAuthTokenArn, env.secrets.runtimeArn].sort(),
+    );
+    assert.deepEqual(
+      calls.find((call) => call.name === 'GetParametersCommand')?.input,
+      { Names: [env.parameters.whatsappPublicPhoneE164], WithDecryption: false },
+    );
+  });
+
+  it('fails fast when SSM reports a missing parameter', async () => {
+    const { clients } = fakeClients({
+      GetParametersCommand: { InvalidParameters: [env.parameters.whatsappPublicPhoneE164] },
+      DescribeSecretCommand: {},
+    });
+    await assert.rejects(
+      validateTaskDefinitionSecrets(clients, backendTaskDefinition(env, 'new@sha256:x')),
+      /WHATSAPP_PUBLIC_PHONE_E164/,
+    );
+  });
+
+  it('fails fast when Secrets Manager cannot describe a target', async () => {
+    const { clients } = fakeClients({
+      GetParametersCommand: { Parameters: [{ Name: env.parameters.whatsappPublicPhoneE164 }] },
+      DescribeSecretCommand: () => {
+        throw new Error('ResourceNotFoundException');
       },
     });
     await assert.rejects(
-      registerRevisionWithImage(clients, 'backend-family', 'backend-api', 'new@sha256:x'),
-      /not found in task-def/,
+      validateTaskDefinitionSecrets(clients, backendTaskDefinition(env, 'new@sha256:x')),
+      /ResourceNotFoundException/,
     );
+  });
+
+  it('fails fast when a secret is scheduled for deletion', async () => {
+    const { clients } = fakeClients({
+      GetParametersCommand: { Parameters: [{ Name: env.parameters.whatsappPublicPhoneE164 }] },
+      DescribeSecretCommand: { DeletedDate: new Date('2026-07-09T00:00:00Z') },
+    });
+    await assert.rejects(
+      validateTaskDefinitionSecrets(clients, backendTaskDefinition(env, 'new@sha256:x')),
+      /scheduled for deletion/,
+    );
+  });
+
+  it('rejects unsupported valueFrom targets', async () => {
+    const { clients } = fakeClients({});
+    await assert.rejects(
+      validateTaskDefinitionSecrets(clients, {
+        family: 'unsupported-family',
+        containerDefinitions: [{ name: 'x', secrets: [{ name: 'X', valueFrom: 'plain-text' }] }],
+      }),
+      /Unsupported task-definition secret valueFrom target.*plain-text/,
+    );
+  });
+
+  it('registers the rendered input without describing a previous revision', async () => {
+    const input = backendTaskDefinition(env, 'new@sha256:x');
+    const { clients, calls } = fakeClients({
+      RegisterTaskDefinitionCommand: { taskDefinition: { taskDefinitionArn: NEW } },
+    });
+    assert.equal(await registerTaskDefinition(clients, input), NEW);
+    assert.deepEqual(calls, [{ name: 'RegisterTaskDefinitionCommand', input }]);
   });
 });
 
