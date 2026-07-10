@@ -4,8 +4,10 @@ import {
   frontendsSafeToRun,
   requiredBuildTargets,
   auditActionFor,
+  assertInlineDeployDigestProvenance,
   type DeployPlan,
 } from '../backend/src/commands/deploy-orchestration.js';
+import type { BuildResult } from '../backend/src/commands/build.js';
 
 // These pure decision functions are the part of the deploy orchestration that
 // BOTH command mode (index.ts) and interactive mode (Shell.tsx) share. They were
@@ -57,5 +59,26 @@ describe('auditActionFor', () => {
     assert.equal(auditActionFor(plan({ deployBackend: true })), 'deploy');
     assert.equal(auditActionFor(plan({ deployBackend: true, runMigrate: true })), 'deploy');
     assert.equal(auditActionFor(plan({ runMigrate: true })), 'migrate');
+  });
+});
+
+describe('assertInlineDeployDigestProvenance', () => {
+  const built = (digestSource: 'buildx' | 'ecr-tag'): BuildResult => ({
+    images: [{
+      target: 'backend',
+      tag: '1.0.0-develop.gabcdef0',
+      digest: `sha256:${'a'.repeat(64)}`,
+      digestSource,
+      ref: `registry/backend@sha256:${'a'.repeat(64)}`,
+    }],
+    frontends: [],
+  });
+
+  it('accepts only digests captured from the inline buildx run', () => {
+    assert.doesNotThrow(() => assertInlineDeployDigestProvenance(built('buildx')));
+    assert.throws(
+      () => assertInlineDeployDigestProvenance(built('ecr-tag')),
+      /Refusing inline deploy.*Deploy catalog/,
+    );
   });
 });

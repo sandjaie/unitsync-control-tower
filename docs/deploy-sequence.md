@@ -22,7 +22,7 @@ The web console and fallback terminal views are purely presentational adapters o
 |-------|---------|------------------|
 | **Flyway migration plan** | selected Flyway image reports schema version and Pending versioned rows as JSON | failed info task, unreadable/incomplete CloudWatch output, or invalid JSON fails closed before DB or service mutation; the registered selected-image task definition is reused by `migrate` |
 | **Migration safety preflight** | only Flyway-Pending files contain no `DROP`/`RENAME`/contract `NOT NULL` statements | prints a policy-violation block and requires a typed web review or `--allow-contract-migrations`; zero pending migrations passes immediately |
-| **Build + push** | both images pushed, digests captured from `docker buildx --metadata-file` | resolved repo fails the app-repo marker check → explicit throw before any build; push denied → surfaces as a docker error (shared ECR repo policy/IAM); missing metadata digest → explicit throw before deploy |
+| **Build + push** | new images use digests captured from `docker buildx --metadata-file`; Build-only retries may reuse an existing immutable content tag | resolved repo fails the app-repo marker check → explicit throw before any build; push denied → surfaces as a docker error (shared ECR repo policy/IAM); missing metadata digest → explicit throw; inline build+deploy refuses any tag-resolved reuse and directs the operator to the published Deploy catalog |
 | **Secret-reference preflight** | every backend `valueFrom` target exists and is reachable | `failedStage:'secret-preflight'`; no migration, task registration, or `UpdateService` occurs |
 | **Migrate (gate)** | flyway revision registered at new digest → RunTask → exit 0 | exit ≠ 0 / null / timeout → **clean `{ok:false, failedStage:'migrate'}`, rollout aborted.** No throw on timeout (D1) |
 | **Register backend rev** | new revision ARN from the already-rendered UCT spec | AWS throw → spinner stopped with error, rethrown (nothing ROLLED yet — but a migration may already be applied; the forward-only notice fires and the thrown run is audit-logged) |
@@ -53,7 +53,7 @@ migration SQL appears to violate that policy.
 ## Cross-account ECR (UCT-2)
 
 The ECR repos live in the **shared** account `494506752611`; the deploy runs as the **staging** account `928747699841` role. Two consequences:
-1. **ECR read calls** must pass `registryId: '494506752611'` or they query the wrong (staging) registry. The deploy path captures the digest from Docker buildx metadata; the old tag→digest re-lookup helper has been deleted from `aws/ecr.ts` so it cannot be re-wired into a deploy path.
+1. **ECR read calls** must pass `registryId: '494506752611'` or they query the wrong (staging) registry. Inline build+deploy accepts only digests captured from that buildx run. The separate published-release catalog resolves immutable tags to digests deliberately; Build-only retries may do the same to skip an already-published content tag.
 2. **Push** requires the shared-account **repository policy** to grant the staging role `ecr:PutImage` + layer actions. This was verified by the first live staging deploy (UCT-2 closed); future `denied: not authorized` errors should be treated as IAM/repo-policy regressions.
 
 ## Deferred / hygiene

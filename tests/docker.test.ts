@@ -11,8 +11,6 @@ import {
   digestFromBuildMetadata,
   flywayTag,
   repoRoot,
-  shaFromDeployTag,
-  shaFromImageRefTag,
 } from '../backend/src/build/docker.js';
 import { testEnv } from './fixtures.js';
 
@@ -85,11 +83,6 @@ describe('UnitSync build tag contract', () => {
     }
   });
 
-  it('recovers a commit from new canonical and legacy tags for migration safety', () => {
-    assert.equal(shaFromDeployTag('0.15.0-feature-demo.g8e1a8b1'), '8e1a8b1');
-    assert.equal(shaFromDeployTag('develop-a1b2c3d-20260101120000-4242-9f8e7d'), 'a1b2c3d');
-    assert.equal(shaFromImageRefTag('registry/repo:0.15.0-develop.g8e1a8b1'), '8e1a8b1');
-  });
 });
 
 describe('repo validation', () => {

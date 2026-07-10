@@ -36,9 +36,29 @@ export interface BuiltImage {
   readonly target: BackendImage;
   readonly tag: string;
   readonly digest: string;
+  /** Where this digest came from; inline deploy accepts buildx only. */
+  readonly digestSource: 'buildx' | 'ecr-tag';
   /** Immutable deploy ref: registry/repo@sha256:… */
   readonly ref: string;
 }
+
+export interface BuildBackendDeps {
+  readonly ecrLogin: typeof ecrLogin;
+  readonly dockerLogin: typeof dockerLogin;
+  readonly imageDigestForTag: typeof imageDigestForTag;
+  readonly buildAndPush: typeof buildAndPush;
+  readonly resolveBuildIdentity: typeof resolveBuildIdentity;
+  readonly flywayTag: typeof flywayTag;
+}
+
+const buildBackendDeps: BuildBackendDeps = {
+  ecrLogin,
+  dockerLogin,
+  imageDigestForTag,
+  buildAndPush,
+  resolveBuildIdentity,
+  flywayTag,
+};
 
 export interface FrontendBuildOutput {
   readonly target: FrontendAppKey;
@@ -83,6 +103,7 @@ export async function buildBackendImages(
   targets: BackendImage[],
   sourceRef: SourceRef,
   reporter: DeployReporter = silentReporter(),
+  deps: BuildBackendDeps = buildBackendDeps,
 ): Promise<{ images: BuiltImage[]; gitSha: string }> {
   const root = await materializeSourceRef(sourceRef);
   assertAppRepo(root); // fail before building if this isn't the app repo
@@ -93,7 +114,7 @@ export async function buildBackendImages(
   // backend/src/version.ts on /internal/version). Computed ONCE — it is the same
   // for every target in this run — from the same SourceRef the frontend footers
   // derive from, so backend and frontends never drift.
-  const identity = await resolveBuildIdentity(sourceRef, root);
+  const identity = await deps.resolveBuildIdentity(sourceRef, root);
   const buildEnv = identity.env;
   if (buildEnv.UNITSYNC_VERSION === 'dev') {
     throw new Error('Refusing to publish version dev. Fetch the selected ref with full tags before building.');
@@ -104,8 +125,8 @@ export async function buildBackendImages(
 
   reporter.stageStart('build', 'Authenticating docker to ECR');
   try {
-    const cred = await ecrLogin(clients, env);
-    await dockerLogin(cred, root);
+    const cred = await deps.ecrLogin(clients, env);
+    await deps.dockerLogin(cred, root);
   } catch (e) {
     reporter.stageFailed('build', `ECR login failed: ${(e as Error).message}`);
     throw e;
@@ -114,12 +135,12 @@ export async function buildBackendImages(
 
   const tags: Record<BackendImage, string> = {
     backend: deployTag(buildEnv.UNITSYNC_VERSION),
-    flyway: await flywayTag(root),
+    flyway: await deps.flywayTag(root),
   };
 
   const existing = new Map<BackendImage, string | null>();
   for (const key of selectedTargets) {
-    existing.set(key, await imageDigestForTag(clients, env, all[key].repo, tags[key]));
+    existing.set(key, await deps.imageDigestForTag(clients, env, all[key].repo, tags[key]));
   }
   const existingCount = [...existing.values()].filter(Boolean).length;
   if (existingCount === selectedTargets.length) {
@@ -135,6 +156,7 @@ export async function buildBackendImages(
         target: key,
         tag: tags[key],
         digest: existingDigest,
+        digestSource: 'ecr-tag',
         ref: `${env.ecr.registry}/${target.repo}@${existingDigest}`,
       });
       reporter.stageDetail('build', [`${key} already has ${tags[key]}; reusing its immutable digest`]);
@@ -143,7 +165,7 @@ export async function buildBackendImages(
     reporter.stageProgress('build', `Building ${key} (linux/amd64) → ECR`);
     let digest: string;
     try {
-      ({ digest } = await buildAndPush(
+      ({ digest } = await deps.buildAndPush(
         target,
         env,
         root,
@@ -157,7 +179,7 @@ export async function buildBackendImages(
       throw e;
     }
     const ref = `${env.ecr.registry}/${target.repo}@${digest}`;
-    built.push({ target: key, tag: tags[key], digest, ref });
+    built.push({ target: key, tag: tags[key], digest, digestSource: 'buildx', ref });
     reporter.stageDetail('build', [`${key} pushed ${tags[key]} (${digest.slice(0, 19)}…) ✔`]);
   }
   reporter.stageDone('build', `Built + pushed ${built.map((b) => b.target).join(', ')} ✔`);
