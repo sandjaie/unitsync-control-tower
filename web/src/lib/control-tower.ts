@@ -13,7 +13,7 @@ import { listPublishedBuildVersions, type PublishedBuildVersion } from "../../..
 import { flywayTagsForBuildVersions } from "../../../dist/backend/src/build/release-pair.js";
 import { fetchStatusSnapshot, type StatusSnapshot } from "../../../dist/backend/src/commands/status.js";
 import { resolveEnv } from "../../../dist/backend/src/config/environments.js";
-import { selectAuditsFromLog, type AuditSelectOptions } from "./audit-records.js";
+import { selectAuditsFromLog, type AuditSelectOptions } from "@/lib/audit-records";
 
 const environment = resolveEnv("staging");
 const rootPackage = JSON.parse(
