@@ -28,10 +28,7 @@ private UnitSync source repository.
 
 ```bash
 cd ~/dev/unitsync-control-tower
-npm install
-npm --prefix web install
-aws sso login --profile unitsync-staging-admin
-npm run web:dev
+./scripts/start-web.sh
 ```
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The server deliberately
