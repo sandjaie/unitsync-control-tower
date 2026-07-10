@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import { ecrLogin, listPublishedBuildVersions, resolveBuildVersion, resolvePublishedBuildPair } from '../backend/src/aws/ecr.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
@@ -103,6 +103,48 @@ describe('published build pairs', () => {
       { version: '0.15.0-develop.gabc1234', digest: migrateDigest },
       { version: '0.15.0-feature.gdef5678', digest: migrateDigest },
     ]);
+  });
+
+  it('uses a legacy Flyway tag when content-tag derivation omitted an unreachable version', async () => {
+    const unreachable = '0.15.0-deleted.gdeadbee';
+    const healthy = '0.15.0-develop.gabc1234';
+    const { clients } = fakeClients({
+      DescribeImagesCommand: [
+        { imageDetails: [
+          { imageDigest: backendDigest, imageTags: [healthy] },
+          { imageDigest: `sha256:${'c'.repeat(64)}`, imageTags: [unreachable] },
+        ] },
+        { imageDetails: [
+          { imageDigest: migrateDigest, imageTags: ['flyway-v0298-aaaaaaaa', unreachable] },
+        ] },
+      ],
+    });
+
+    const builds = await listPublishedBuildVersions(
+      clients,
+      env,
+      () => Promise.resolve(new Map([[healthy, 'flyway-v0298-aaaaaaaa']])),
+      null,
+    );
+
+    assert.deepEqual(builds.map((build) => build.version).sort(), [healthy, unreachable].sort());
+  });
+
+  it('warns when a backend build has no Flyway pair', async () => {
+    const warning = mock.method(console, 'warn', () => undefined);
+    const { clients } = fakeClients({
+      DescribeImagesCommand: [
+        { imageDetails: [{ imageDigest: backendDigest, imageTags: ['0.15.0-develop.gabc1234'] }] },
+        { imageDetails: [] },
+      ],
+    });
+    try {
+      const builds = await listPublishedBuildVersions(clients, env, () => Promise.resolve(new Map()));
+      assert.deepEqual(builds, []);
+      assert.match(String(warning.mock.calls[0]?.arguments[0]), /has no corresponding Flyway image.*omitting/i);
+    } finally {
+      warning.mock.restore();
+    }
   });
 
   it('resolves Flyway by the selected backend version tag without inspecting its other tags', async () => {

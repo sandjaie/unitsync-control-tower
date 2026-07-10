@@ -15,24 +15,32 @@ export function sourceRequestForBuildVersion(
   return commit ? { kind: 'custom', value: commit } : { kind: 'release', tag: `v${version}` };
 }
 
-export async function flywayTagForBuildVersion(version: string): Promise<string> {
-  return (await flywayTagsForBuildVersions([version])).get(version)!;
-}
-
 /** Resolve all source commits from one refreshed mirror; the ECR catalog can
  * contain many backend versions and must not race concurrent `git fetch`es. */
 export async function flywayTagsForBuildVersions(versions: readonly string[]): Promise<Map<string, string>> {
   await ensureManagedClone();
-  const clone = managedClonePath();
+  return flywayTagsForBuildVersionsFrom(managedClonePath(), versions);
+}
+
+/** Test seam for the per-version failure isolation without a GitHub fetch. */
+export async function flywayTagsForBuildVersionsFrom(
+  clone: string,
+  versions: readonly string[],
+): Promise<Map<string, string>> {
   const tags = new Map<string, string>();
   for (const version of versions) {
-    const request = sourceRequestForBuildVersion(version);
-    const value = request.kind === 'custom' ? request.value : request.tag;
-    const sha = await resolveRef(clone, value);
-    const source: SourceRef = request.kind === 'custom'
-      ? { kind: 'custom', value, sha, label: value }
-      : { kind: 'release', tag: value, sha, label: value };
-    tags.set(version, await flywayTag(await materializeSourceRefFrom(clone, source)));
+    try {
+      const request = sourceRequestForBuildVersion(version);
+      const value = request.kind === 'custom' ? request.value : request.tag;
+      const sha = await resolveRef(clone, value);
+      const source: SourceRef = request.kind === 'custom'
+        ? { kind: 'custom', value, sha, label: value }
+        : { kind: 'release', tag: value, sha, label: value };
+      tags.set(version, await flywayTag(await materializeSourceRefFrom(clone, source)));
+    } catch {
+      // An immutable ECR build can outlive its deleted or rewritten Git ref.
+      // Omit it here so the catalog can try that build's legacy Flyway tag.
+    }
   }
   return tags;
 }

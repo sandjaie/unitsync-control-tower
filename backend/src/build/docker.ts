@@ -14,7 +14,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -145,12 +145,17 @@ export function deployTag(version: string): string {
  */
 export async function flywayTag(root: string): Promise<string> {
   const migrations = join(root, 'backend/src/db/migrations');
-  const names = await readdir(migrations);
-  const files = names
-    .filter((name) => /^V[0-9]{4}__.+\.sql$/.test(name))
+  const files: string[] = [];
+  for (const name of await readdir(migrations, { recursive: true })) {
+    if ((await stat(join(migrations, name))).isFile()) {
+      files.push(`backend/src/db/migrations/${name}`);
+    }
+  }
+  files.sort();
+  const latest = files
+    .flatMap((file) => file.match(/\/V([0-9]{4})__.+\.sql$/)?.[1] ?? [])
     .sort()
-    .map((name) => `backend/src/db/migrations/${name}`);
-  const latest = files.at(-1)?.match(/V([0-9]{4})__/)?.[1] ?? 'empty';
+    .at(-1) ?? 'empty';
   const inputs = [...files, 'backend/flyway.conf', 'backend/flyway.Dockerfile'].sort();
   const hash = createHash('sha256');
   for (const file of inputs) {

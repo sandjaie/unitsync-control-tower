@@ -71,9 +71,13 @@ describe('UnitSync build tag contract', () => {
       writeFileSync(join(root, 'backend/flyway.conf'), 'locations=filesystem:/flyway/sql\n');
       writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM flyway:12\n');
       const first = await flywayTag(root);
+      writeFileSync(join(root, 'backend/src/db/migrations/README.md'), 'Migration notes.\n');
+      const withReadme = await flywayTag(root);
       writeFileSync(join(root, 'backend/src/db/migrations/V0002__next.sql'), 'CREATE TABLE more_things (id int);\n');
       const second = await flywayTag(root);
       assert.match(first, /^flyway-v0001-[0-9a-f]{8}$/);
+      assert.match(withReadme, /^flyway-v0001-[0-9a-f]{8}$/);
+      assert.notEqual(first, withReadme);
       assert.match(second, /^flyway-v0002-[0-9a-f]{8}$/);
       assert.notEqual(first, second);
     } finally {

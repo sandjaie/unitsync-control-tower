@@ -42,6 +42,16 @@ describe('parseFlywayInfo', () => {
       /unsupported pending Flyway migration path/i,
     );
   });
+
+  it('fails closed when Flyway reports an Ignored migration', () => {
+    assert.throws(
+      () => parseFlywayInfo(JSON.stringify({
+        schemaVersion: '0298',
+        migrations: [{ category: 'Versioned', state: 'Ignored', filepath: '/flyway/sql/V0299__conflict.sql' }],
+      })),
+      /1 Ignored migration\(s\).*version conflict/i,
+    );
+  });
 });
 
 describe('acceptPendingMigrationSafety', () => {

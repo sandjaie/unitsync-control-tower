@@ -166,7 +166,10 @@ export async function listPublishedBuildVersions(
   const builds: PublishedBuildVersion[] = [];
   for (const [version, backendImage] of backend) {
     const migrateImage = migrate.get(migrateTags.get(version) ?? '') ?? migrate.get(version);
-    if (!migrateImage) continue;
+    if (!migrateImage) {
+      console.warn(`Backend build ${version} has no corresponding Flyway image in ECR; omitting it from the deploy catalog.`);
+      continue;
+    }
     builds.push({
       version,
       backendDigest: backendImage.digest,

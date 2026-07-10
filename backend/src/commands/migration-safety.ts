@@ -211,6 +211,12 @@ export function parseFlywayInfo(output: string): FlywayMigrationPlan {
     }
     schemaVersion = String(result.schemaVersion);
   }
+  const ignored = result.migrations.filter((migration) =>
+    migration && typeof migration === 'object' && (migration as { state?: unknown }).state === 'Ignored',
+  );
+  if (ignored.length > 0) {
+    throw new Error(`Flyway reported ${ignored.length} Ignored migration(s); resolve the version conflict before deploying.`);
+  }
   const pendingFiles = result.migrations.flatMap((migration) => {
     if (!migration || typeof migration !== 'object') return [];
     const row = migration as { category?: unknown; state?: unknown; filepath?: unknown };
