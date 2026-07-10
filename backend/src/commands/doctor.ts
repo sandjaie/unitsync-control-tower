@@ -1,10 +1,7 @@
 /**
  * File: backend/src/commands/doctor.ts
- * Purpose: Read-only preflight report — every check an operator wants before a
- *   deploy: credentials/account, ECR reachability, service health, RDS, secret,
- *   the ALB target-group health-check path (the circuit breaker's trigger), and
- *   HTTP health. Absorbs + extends aws-ops.sh `doctor`. Always completes and
- *   prints a per-category report; never throws mid-report.
+ * Purpose: Read-only preflight report — credentials first, then parallel remaining
+ *   checks. Shared by CLI (full DoctorReport) and web (NDJSON stream).
  * Consumers: cli/src/commands/doctor.ts
  * Feature: UnitSync deploy control tower — doctor/preflight.
  */
@@ -30,78 +27,166 @@ export interface DoctorReport {
   readonly checks: readonly DoctorCheck[];
 }
 
+export type DoctorStreamEvent =
+  | { readonly type: 'check'; readonly name: string; readonly ok: boolean; readonly detail: string }
+  | { readonly type: 'done'; readonly ok: boolean; readonly env: string };
+
+/** Stable checklist order for UI pending rows (arrival order after credentials may vary). */
+export const DOCTOR_CHECK_NAMES = [
+  'credentials',
+  'ecr',
+  'service',
+  'circuit-breaker',
+  'alb-healthcheck',
+  'rds',
+  'secret',
+  'log-group',
+  'http:healthz',
+  'http:readyz',
+] as const;
+
+export type DoctorDeps = { smokeFn?: typeof smoke };
+
+/** Stream preflight events: credentials first; on failure stop; else remaining in parallel. */
+export async function* streamDoctorChecks(
+  clients: AwsClients,
+  env: EnvConfig,
+  deps: DoctorDeps = {},
+): AsyncGenerator<DoctorStreamEvent> {
+  const credentials = await checkCredentials(clients, env);
+  yield { type: 'check', ...credentials };
+  if (!credentials.ok) {
+    yield { type: 'done', ok: false, env: env.key };
+    return;
+  }
+
+  const checks: DoctorCheck[] = [credentials];
+  const batches = [
+    checkEcr(clients, env),
+    checkService(clients, env),
+    checkAlb(clients, env),
+    checkRds(clients, env),
+    checkSecret(clients, env),
+    checkLogGroup(clients, env),
+    checkHttp(env, deps),
+  ];
+
+  for await (const batch of yieldAsCompleted(batches)) {
+    for (const check of batch) {
+      checks.push(check);
+      yield { type: 'check', ...check };
+    }
+  }
+
+  yield { type: 'done', ok: checks.every((check) => check.ok), env: env.key };
+}
+
 /** Run every preflight check and return the shared CLI/web read model. */
 export async function fetchDoctorReport(
   clients: AwsClients,
   env: EnvConfig,
-  deps: { smokeFn?: typeof smoke } = {},
+  deps: DoctorDeps = {},
 ): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
-  const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
+  let ok = false;
+  for await (const event of streamDoctorChecks(clients, env, deps)) {
+    if (event.type === 'check') checks.push({ name: event.name, ok: event.ok, detail: event.detail });
+    else ok = event.ok;
+  }
+  return { env: env.key, ok, checks };
+}
 
-  // 1. Credentials + account
+async function* yieldAsCompleted<T>(promises: readonly Promise<T>[]): AsyncGenerator<T> {
+  const pending = new Set(promises);
+  while (pending.size > 0) {
+    const winner = await Promise.race(
+      [...pending].map((promise) => promise.then((value) => ({ promise, value }))),
+    );
+    pending.delete(winner.promise);
+    yield winner.value;
+  }
+}
+
+async function checkCredentials(clients: AwsClients, env: EnvConfig): Promise<DoctorCheck> {
   try {
     await assertAccount(clients, env);
-    add('credentials', true, `account ${env.accountId} via ${env.profile}`);
+    return { name: 'credentials', ok: true, detail: `account ${env.accountId} via ${env.profile}` };
   } catch (e) {
-    add('credentials', false, (e as Error).message.split('\n')[0] ?? 'not logged in');
+    return { name: 'credentials', ok: false, detail: (e as Error).message.split('\n')[0] ?? 'not logged in' };
   }
+}
 
-  // 2. ECR reachability (can we get a push token?). The credentials are
-  // discarded — this only proves the role can obtain them.
+async function checkEcr(clients: AwsClients, env: EnvConfig): Promise<DoctorCheck[]> {
   try {
     await ecrLogin(clients, env);
-    add('ecr', true, 'authorization token obtained');
+    return [{ name: 'ecr', ok: true, detail: 'authorization token obtained' }];
   } catch (e) {
-    // ecrLogin can also fail on a missing/malformed token — report the real
-    // cause, not a blanket IAM guess.
-    add('ecr', false, (e as Error).message.split('\n')[0] ?? 'GetAuthorizationToken failed');
+    return [{ name: 'ecr', ok: false, detail: (e as Error).message.split('\n')[0] ?? 'GetAuthorizationToken failed' }];
   }
+}
 
-  // 3. Service
+async function checkService(clients: AwsClients, env: EnvConfig): Promise<DoctorCheck[]> {
   try {
     const svc = await serviceStatus(clients, env);
-    add('service', svc.running === svc.desired, `${svc.running}/${svc.desired} running · rollout ${svc.rollout}`);
-    add(
-      'circuit-breaker',
-      svc.circuitBreakerEnabled,
-      svc.circuitBreakerEnabled ? 'enabled on service' : 'DISABLED — deploy sets it per-roll (INFRA-GAP)',
-    );
+    return [
+      {
+        name: 'service',
+        ok: svc.running === svc.desired,
+        detail: `${svc.running}/${svc.desired} running · rollout ${svc.rollout}`,
+      },
+      {
+        name: 'circuit-breaker',
+        ok: svc.circuitBreakerEnabled,
+        detail: svc.circuitBreakerEnabled
+          ? 'enabled on service'
+          : 'DISABLED — deploy sets it per-roll (INFRA-GAP)',
+      },
+    ];
   } catch (e) {
-    add('service', false, (e as Error).message);
+    return [{ name: 'service', ok: false, detail: (e as Error).message }];
   }
+}
 
-  // 4. ALB target-group health-check path — the circuit breaker's trigger.
+async function checkAlb(clients: AwsClients, env: EnvConfig): Promise<DoctorCheck[]> {
   try {
     const path = await targetGroupHealthCheckPath(clients, env);
     const healthy = path === '/healthz';
-    add(
-      'alb-healthcheck',
-      healthy,
-      healthy
-        ? `path is /healthz (circuit breaker can detect bad deploys)`
-        : `path is '${path ?? '(unset)'}' — NOT /healthz; the circuit breaker may not detect a bad deploy`,
-    );
+    return [
+      {
+        name: 'alb-healthcheck',
+        ok: healthy,
+        detail: healthy
+          ? 'path is /healthz (circuit breaker can detect bad deploys)'
+          : `path is '${path ?? '(unset)'}' — NOT /healthz; the circuit breaker may not detect a bad deploy`,
+      },
+    ];
   } catch (e) {
-    add('alb-healthcheck', false, `could not read target group: ${(e as Error).message}`);
+    return [{ name: 'alb-healthcheck', ok: false, detail: `could not read target group: ${(e as Error).message}` }];
   }
+}
 
-  // 5. RDS
+async function checkRds(clients: AwsClients, env: EnvConfig): Promise<DoctorCheck[]> {
   try {
     const rds = await rdsStatus(clients, env);
-    add('rds', rds.status === 'available', `${env.rds.instanceId} → ${rds.status}`);
+    return [{ name: 'rds', ok: rds.status === 'available', detail: `${env.rds.instanceId} → ${rds.status}` }];
   } catch (e) {
-    add('rds', false, (e as Error).message);
+    return [{ name: 'rds', ok: false, detail: (e as Error).message }];
   }
+}
 
-  // 6. Secret + log group
-  add('secret', await secretReachable(clients, env), env.secrets.runtimeArn);
-  add('log-group', await logGroupExists(clients, env), backendLogGroupName(env));
+async function checkSecret(clients: AwsClients, env: EnvConfig): Promise<DoctorCheck[]> {
+  return [{ name: 'secret', ok: await secretReachable(clients, env), detail: env.secrets.runtimeArn }];
+}
 
-  // 7. HTTP health
+async function checkLogGroup(clients: AwsClients, env: EnvConfig): Promise<DoctorCheck[]> {
+  return [{ name: 'log-group', ok: await logGroupExists(clients, env), detail: backendLogGroupName(env) }];
+}
+
+async function checkHttp(env: EnvConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
   const health = await (deps.smokeFn ?? smoke)(env);
-  for (const r of health.results) add(`http:${r.path}`, r.ok, `${r.status}`);
-
-  const failed = checks.filter((ch) => !ch.ok).length;
-  return { env: env.key, ok: failed === 0, checks };
+  return health.results.map((result) => ({
+    name: `http:${result.path}`,
+    ok: result.ok,
+    detail: `${result.status}`,
+  }));
 }

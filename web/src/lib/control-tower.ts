@@ -11,7 +11,6 @@ import { recentLogs, type LogLine } from "../../../dist/backend/src/aws/logs.js"
 import { listArtifacts } from "../../../dist/backend/src/aws/artifacts.js";
 import { listPublishedBuildVersions, type PublishedBuildVersion } from "../../../dist/backend/src/aws/ecr.js";
 import { flywayTagsForBuildVersions } from "../../../dist/backend/src/build/release-pair.js";
-import { fetchDoctorReport, type DoctorReport } from "../../../dist/backend/src/commands/doctor.js";
 import { fetchStatusSnapshot, type StatusSnapshot } from "../../../dist/backend/src/commands/status.js";
 import { resolveEnv } from "../../../dist/backend/src/config/environments.js";
 
@@ -40,15 +39,6 @@ export async function loadOverview(): Promise<{
     error: status.error,
     latestAudit: audits[0] ?? null,
   };
-}
-
-export async function loadDoctor(): Promise<{
-  report: DoctorReport | null;
-  error: string | null;
-  profile: string;
-}> {
-  const result = await settle(() => fetchDoctorReport(makeClients(environment), environment));
-  return { report: result.data, error: result.error, profile: environment.profile };
 }
 
 export async function loadRecentLogs(minutes = 30): Promise<{

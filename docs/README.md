@@ -80,12 +80,13 @@ versioned migrations, not files inferred from the live backend Git commit.
 | Route | Purpose |
 |---|---|
 | `/` | Live service, probes, database, frontend, and audit overview |
-| `/health` | Doctor/preflight checks |
+| `/health` | Doctor/preflight checks (NDJSON live stream) |
 | `/build` | Select a live UnitSync branch or release tag and publish immutable backend/Flyway or frontend artifacts |
 | `/deploy` | Search, select, and deploy the complete live ECR backend/Flyway or per-app S3 artifact catalogs; source is never rebuilt |
 | `/deployments` | Compatibility redirect to `/deploy` |
 | `/logs` | Recent backend CloudWatch logs |
 | `/resources` | Non-secret committed environment identifiers |
+| `/api/doctor` | Same-origin NDJSON stream of Doctor preflight checks |
 | `/api/operations` | Same-origin operation launch, run listing, and abandon |
 | `/api/operations/[id]` | Run log (full log for contract-migration review) |
 | `/api/sources` | Live UnitSync branch/tag catalog for Build (credentials stay server-side) |
