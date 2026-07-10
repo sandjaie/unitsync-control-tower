@@ -1,7 +1,7 @@
 import {
   Activity,
-  CheckCircle2,
   Cloud,
+  Container,
   Database,
   GitCommitHorizontal,
   Server,
@@ -20,19 +20,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { loadOverview } from "@/lib/control-tower";
 
 export const dynamic = "force-dynamic";
-
-const gates = ["Preflight", "Build", "Migrate", "Register", "Roll", "Smoke"];
 
 export default async function OverviewPage() {
   const { environment, status, error, latestAudit } = await loadOverview();
@@ -42,6 +32,11 @@ export default async function OverviewPage() {
   const runningPercent = service?.desired
     ? Math.min(100, (service.running / service.desired) * 100)
     : 0;
+  const imageConverged = Boolean(
+    status?.image?.digest &&
+    status.tasks.length > 0 &&
+    status.tasks.every((task) => task.containerImageDigest === status.image?.digest),
+  );
 
   return (
     <div className="space-y-6">
@@ -94,20 +89,20 @@ export default async function OverviewPage() {
         <MetricCard
           icon={GitCommitHorizontal}
           label="Live revision"
-          value={status?.image?.sha.slice(0, 7) ?? "—"}
-          detail={status?.image?.tag ?? "No deploy tag resolved"}
-          ok={Boolean(status?.image)}
+          value={status?.image?.sha?.slice(0, 7) ?? shortDigest(status?.image?.digest)}
+          detail={imageConverged ? "All running tasks match" : (status?.image?.tag ?? "Image identity unavailable")}
+          ok={imageConverged}
           mono
         />
       </section>
 
-      <section className="grid gap-4 xl:grid-cols-[1.5fr_1fr]">
+      <section className="grid gap-4 xl:grid-cols-[1.7fr_1fr]">
         <Card className="overflow-hidden border-border/70 bg-card/70">
           <CardHeader className="border-b border-border/60">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <CardTitle>Runtime</CardTitle>
-                <CardDescription>ECS convergence and current task health</CardDescription>
+                <CardTitle>ECS runtime</CardTitle>
+                <CardDescription>Service intent compared with containers actually running</CardDescription>
               </div>
               <StatusBadge ok={Boolean(service && service.running === service.desired)}>
                 {service?.status ?? "Unavailable"}
@@ -115,6 +110,28 @@ export default async function OverviewPage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-5 pt-6">
+            <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.04] p-4">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.14em] text-emerald-400">
+                    <Container className="size-3.5" /> Deployed image
+                  </div>
+                  <p className="truncate font-mono text-sm font-medium" title={status?.image?.ref}>
+                    {dockerImageName(status?.image?.ref, status?.image?.tag)}
+                  </p>
+                  <p className="mt-1 break-all font-mono text-[11px] leading-5 text-muted-foreground">
+                    {status?.image?.digest ?? "No task-definition digest available"}
+                  </p>
+                </div>
+                <StatusBadge ok={imageConverged}>
+                  {imageConverged ? "Tasks match" : "Not verified"}
+                </StatusBadge>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-emerald-500/10 pt-3 text-xs text-muted-foreground">
+                <span>Tag <strong className="font-mono font-normal text-foreground">{status?.image?.tag ?? "—"}</strong></span>
+                <span>Source <strong className="font-mono font-normal text-foreground">{status?.image?.sha?.slice(0, 7) ?? "—"}</strong></span>
+              </div>
+            </div>
             <div>
               <div className="mb-2 flex justify-between text-xs text-muted-foreground">
                 <span>Desired capacity</span>
@@ -124,63 +141,70 @@ export default async function OverviewPage() {
               </div>
               <Progress value={runningPercent} className="h-1.5" />
             </div>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Task</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Health</TableHead>
-                  <TableHead className="text-right">Started</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {status?.tasks.length ? (
-                  status.tasks.map((task) => (
-                    <TableRow key={task.taskArn}>
-                      <TableCell className="max-w-48 truncate font-mono text-xs">
-                        {task.taskArn.split("/").at(-1)}
-                      </TableCell>
-                      <TableCell>{task.lastStatus}</TableCell>
-                      <TableCell>
-                        <StatusBadge ok={task.health === "HEALTHY"}>{task.health}</StatusBadge>
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                        {formatTime(task.startedAt)}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
-                      No runtime task data available.
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
+            <div className="space-y-3">
+              {status?.tasks.length ? status.tasks.map((task) => (
+                <div key={task.taskArn} className="rounded-lg border border-border/70 bg-background/25 p-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-xs font-medium" title={task.taskArn}>
+                        {shortResource(task.taskArn)}
+                      </p>
+                      <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={task.taskDef}>
+                        {shortResource(task.taskDef)}
+                      </p>
+                    </div>
+                    <StatusBadge ok={task.health === "HEALTHY"}>{task.health}</StatusBadge>
+                  </div>
+                  <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border/50 pt-3 text-xs sm:grid-cols-3">
+                    <TaskFact label="Placement" value={`${task.launchType ?? "—"} · ${task.availabilityZone ?? "—"}`} />
+                    <TaskFact label="Resources" value={formatResources(task.cpu, task.memory)} />
+                    <TaskFact label="Started" value={formatTime(task.startedAt)} />
+                  </div>
+                  <div className="mt-4 rounded-md border border-border/60 bg-background/45 p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Running image</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {task.lastStatus} · container {task.containerStatus ?? "—"}
+                      </p>
+                    </div>
+                    <p className="mt-2 truncate font-mono text-xs" title={task.containerImage}>
+                      {imageRepository(task.containerImage)}
+                    </p>
+                    <p className="mt-1 break-all font-mono text-[10px] leading-4 text-muted-foreground">
+                      {task.containerImageDigest ?? "Digest unavailable"}
+                    </p>
+                  </div>
+                </div>
+              )) : (
+                <div className="rounded-lg border border-dashed border-border/70 py-10 text-center text-sm text-muted-foreground">
+                  No runtime task data available.
+                </div>
+              )}
+            </div>
           </CardContent>
         </Card>
 
         <Card className="border-border/70 bg-card/70">
           <CardHeader>
-            <CardTitle>Release gates</CardTitle>
-            <CardDescription>The immutable backend deployment path</CardDescription>
+            <CardTitle>Service configuration</CardTitle>
+            <CardDescription>The ECS resources behind this snapshot</CardDescription>
           </CardHeader>
-          <CardContent>
-            <div className="relative space-y-0">
-              {gates.map((gate, index) => (
-                <div key={gate} className="relative flex gap-3 pb-5 last:pb-0">
-                  {index < gates.length - 1 ? (
-                    <div className="absolute left-[7px] top-4 h-full w-px bg-border" />
-                  ) : null}
-                  <CheckCircle2 className="relative z-10 mt-0.5 size-4 shrink-0 text-emerald-400" />
-                  <div>
-                    <p className="text-sm font-medium">{gate}</p>
-                    <p className="text-xs text-muted-foreground">{gateDetail(gate)}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
+          <CardContent className="divide-y divide-border/60">
+            <EcsFact label="Cluster" value={environment.ecs.cluster} />
+            <EcsFact label="Service" value={environment.ecs.service} />
+            <EcsFact label="Task definition" value={shortResource(service?.taskDef)} />
+            <EcsFact label="Container" value={environment.ecs.backendContainer} />
+            <EcsFact label="Backend image" value={dockerImageName(status?.image?.ref, status?.image?.tag)} />
+            <EcsFact label="ECR image reference" value={dockerImageRef(status?.image?.ref, status?.image?.tag)} />
+            <EcsFact
+              label="Compute"
+              value={formatResources(status?.tasks[0]?.cpu ?? environment.ecs.taskCpu, status?.tasks[0]?.memory ?? environment.ecs.taskMemory)}
+            />
+            <EcsFact
+              label="Circuit breaker"
+              value={service?.circuitBreakerEnabled ? "Enabled" : "Disabled"}
+              ok={service?.circuitBreakerEnabled}
+            />
           </CardContent>
         </Card>
       </section>
@@ -277,7 +301,7 @@ function MetricCard({
           <span className={`size-2 rounded-full ${ok ? "bg-emerald-400 shadow-[0_0_12px_theme(colors.emerald.400)]" : "bg-amber-400"}`} />
         </div>
         <p className="text-xs uppercase tracking-[0.14em] text-muted-foreground">{label}</p>
-        <p className={`mt-2 text-2xl font-semibold capitalize ${mono ? "font-mono" : ""}`}>{value}</p>
+        <p className={`mt-2 text-2xl font-semibold ${mono ? "font-mono normal-case" : "capitalize"}`}>{value}</p>
         <p className="mt-1 truncate text-xs text-muted-foreground">{detail}</p>
       </CardContent>
     </Card>
@@ -293,21 +317,62 @@ function AuditFact({ label, value, mono = false }: { label: string; value: strin
   );
 }
 
+function EcsFact({ label, value, ok }: { label: string; value: string; ok?: boolean }) {
+  return (
+    <div className="flex items-start justify-between gap-6 py-3 first:pt-0 last:pb-0">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <div className="flex min-w-0 items-center gap-2">
+        {ok !== undefined ? <span className={`size-1.5 shrink-0 rounded-full ${ok ? "bg-emerald-400" : "bg-amber-400"}`} /> : null}
+        <p className="break-all text-right font-mono text-xs text-foreground">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+function TaskFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-[10px] uppercase tracking-[0.1em] text-muted-foreground">{label}</p>
+      <p className="mt-1 font-mono text-[11px] text-foreground">{value}</p>
+    </div>
+  );
+}
+
+function shortResource(value?: string) {
+  return value?.split("/").at(-1) ?? "—";
+}
+
+function imageRepository(value?: string) {
+  return value?.split("@")[0]?.split("/").at(-1) ?? "—";
+}
+
+function dockerImageName(ref?: string, tag?: string | null) {
+  const repository = imageRepository(ref);
+  return tag ? `${repository}:${tag}` : repository;
+}
+
+function dockerImageRef(ref?: string, tag?: string | null) {
+  if (!ref) return "—";
+  const repository = ref.split("@")[0];
+  return tag ? `${repository}:${tag}` : ref;
+}
+
+function shortDigest(value?: string | null) {
+  return value ? `${value.slice(0, 19)}…` : "—";
+}
+
+function formatResources(cpu?: string, memory?: string) {
+  const cpuUnits = Number(cpu);
+  const memoryMib = Number(memory);
+  const cpuLabel = Number.isFinite(cpuUnits) ? `${cpuUnits / 1024} vCPU` : (cpu ?? "— CPU");
+  const memoryLabel = Number.isFinite(memoryMib) ? `${memoryMib / 1024} GiB` : (memory ?? "— memory");
+  return `${cpuLabel} · ${memoryLabel}`;
+}
+
 function formatTime(value?: string) {
   return value ? new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }).format(new Date(value)) : "—";
 }
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
-}
-
-function gateDetail(gate: string) {
-  return {
-    Preflight: "Account, migrations, secrets",
-    Build: "Immutable amd64 image digest",
-    Migrate: "Forward-only database gate",
-    Register: "Complete task definition",
-    Roll: "Circuit-breaker protected",
-    Smoke: "/healthz and /readyz",
-  }[gate];
 }

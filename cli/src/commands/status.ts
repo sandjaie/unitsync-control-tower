@@ -60,7 +60,9 @@ export async function showStatus(
   p.note([
     `${c.label('service')}   ${svc.status}   ${countGlyph} ${counts} running   ${c.label('rollout')} ${svc.rollout}`,
     `${c.label('taskDef')}   ${shortArn(svc.taskDef)}`,
-    ...(image ? [`${c.label('image')}     ${image.tag}   (sha ${image.sha})`] : []),
+    ...(image ? [
+      `${c.label('image')}     ${image.tag ?? image.ref}${image.sha ? `   (sha ${image.sha})` : ''}`,
+    ] : []),
     `${c.label('breaker')}   ${svc.circuitBreakerEnabled ? c.ok(breakerLabel(true)) : c.warn(breakerLabel(false))}`,
     `${c.label('rds')}       ${rdsAvailable(rds.status) ? glyph.ok : glyph.warn} ${rds.status}`,
     ...tasks.map((task) => `${c.label('task')}      ${taskHealthy(task.health) ? glyph.ok : glyph.warn} ${task.lastStatus}/${task.health}   ${task.startedAt ?? ''}`),

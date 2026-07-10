@@ -30,6 +30,10 @@ export interface PublishedBuildVersion {
 
 const BUILD_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
+export function isBuildVersionTag(tag: string): boolean {
+  return BUILD_VERSION.test(tag);
+}
+
 /**
  * Decoded docker-login credentials for the registry. The ECR authorization
  * token is `base64(user:password)`; the shared registry lives in a different
@@ -124,7 +128,7 @@ export async function resolveBuildVersion(
 ): Promise<{ version: string; digest: string }> {
   const digest = await imageDigestForTag(clients, env, repository, ref);
   if (!digest) throw new Error(`No image exists for ${repository}:${ref}.`);
-  const versions = (await imageTagsForDigest(clients, env, repository, digest)).filter((tag) => BUILD_VERSION.test(tag));
+  const versions = (await imageTagsForDigest(clients, env, repository, digest)).filter(isBuildVersionTag);
   if (versions.length !== 1) {
     throw new Error(
       `Expected exactly one canonical build version on ${repository}@${digest}; found ${versions.join(', ') || '(none)'}.`,
@@ -142,7 +146,7 @@ export async function resolvePublishedBuildPair(
   version: string,
   migrateTag: string,
 ): Promise<PublishedBuildVersion> {
-  if (!BUILD_VERSION.test(version)) throw new Error(`Unsupported backend build version ${version}.`);
+  if (!isBuildVersionTag(version)) throw new Error(`Unsupported backend build version ${version}.`);
   const backendDigest = await imageDigestForTag(clients, env, env.ecr.backendRepo, version);
   const migrateDigest =
     await imageDigestForTag(clients, env, env.ecr.migrateRepo, migrateTag) ??
@@ -189,7 +193,7 @@ async function taggedBuildImages(
   repository: string,
 ): Promise<Map<string, { digest: string; pushedAt?: string }>> {
   const all = await taggedImages(clients, env, repository);
-  return new Map([...all].filter(([tag]) => BUILD_VERSION.test(tag)));
+  return new Map([...all].filter(([tag]) => isBuildVersionTag(tag)));
 }
 
 async function taggedImages(

@@ -31,6 +31,15 @@ export interface TaskStatus {
   readonly lastStatus: string;
   readonly health: string;
   readonly startedAt?: string;
+  readonly taskDef?: string;
+  readonly availabilityZone?: string;
+  readonly launchType?: string;
+  readonly platformVersion?: string;
+  readonly cpu?: string;
+  readonly memory?: string;
+  readonly containerStatus?: string;
+  readonly containerImage?: string;
+  readonly containerImageDigest?: string;
 }
 
 /** Service rollout snapshot: counts, active deployment state, breaker config. */
@@ -53,7 +62,7 @@ export async function serviceStatus(clients: AwsClients, env: EnvConfig): Promis
   };
 }
 
-/** Running tasks for the service, with health + start time. */
+/** Running service tasks, including placement, resources, health, and backend container image identity. */
 export async function runningTasks(clients: AwsClients, env: EnvConfig): Promise<TaskStatus[]> {
   const list = await clients.ecs.send(
     new ListTasksCommand({ cluster: env.ecs.cluster, serviceName: env.ecs.service }),
@@ -63,12 +72,24 @@ export async function runningTasks(clients: AwsClients, env: EnvConfig): Promise
   const desc = await clients.ecs.send(
     new DescribeTasksCommand({ cluster: env.ecs.cluster, tasks: arns }),
   );
-  return (desc.tasks ?? []).map((t) => ({
-    taskArn: t.taskArn ?? '(none)',
-    lastStatus: t.lastStatus ?? 'UNKNOWN',
-    health: t.healthStatus ?? 'UNKNOWN',
-    ...(t.startedAt ? { startedAt: t.startedAt.toISOString() } : {}),
-  }));
+  return (desc.tasks ?? []).map((t) => {
+    const container = t.containers?.find((candidate) => candidate.name === env.ecs.backendContainer);
+    return {
+      taskArn: t.taskArn ?? '(none)',
+      lastStatus: t.lastStatus ?? 'UNKNOWN',
+      health: t.healthStatus ?? 'UNKNOWN',
+      ...(t.startedAt ? { startedAt: t.startedAt.toISOString() } : {}),
+      ...(t.taskDefinitionArn ? { taskDef: t.taskDefinitionArn } : {}),
+      ...(t.availabilityZone ? { availabilityZone: t.availabilityZone } : {}),
+      ...(t.launchType ? { launchType: t.launchType } : {}),
+      ...(t.platformVersion ? { platformVersion: t.platformVersion } : {}),
+      ...(t.cpu ? { cpu: t.cpu } : {}),
+      ...(t.memory ? { memory: t.memory } : {}),
+      ...(container?.lastStatus ? { containerStatus: container.lastStatus } : {}),
+      ...(container?.image ? { containerImage: container.image } : {}),
+      ...(container?.imageDigest ? { containerImageDigest: container.imageDigest } : {}),
+    };
+  });
 }
 
 /** RDS availability + resolved endpoint (endpoint is deploy-time data). */
