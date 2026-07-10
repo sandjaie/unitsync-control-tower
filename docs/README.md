@@ -121,14 +121,14 @@ npm run web:dev
 The web dev script builds the backend before starting Next.js. After changing
 shared backend code, restart the dev server so the compiled backend is fresh.
 
-Verification:
+Verification (merge gate — see Local Sanity Gates in `docs/agent-workflow.md`):
 
 ```bash
 npm run verify
-npm run web:verify
 pre-commit run --all-files
 ```
 
+`npm run verify` already includes `web:verify`. `npm test` alone is not enough to merge.
 Do not use a browser interaction that launches a mutation merely to test the UI.
 Opening and cancelling the confirmation dialog is sufficient for visual checks.
 

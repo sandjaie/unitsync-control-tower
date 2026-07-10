@@ -112,11 +112,13 @@ All AWS resource identifiers live in
 `backend/src/config/environments.ts`. Do not duplicate them in the web or CLI.
 
 ```bash
-npm run verify              # complete backend, CLI, install, and web gate
-npm run web:verify          # web lint, typecheck, backend build, Next production build
-pre-commit run --all-files
+npm run verify              # merge-blocking local gate (includes web:verify)
+npm run web:verify          # debug-only subset: web lint/typecheck/Next build
+pre-commit run --all-files  # also runs on every commit via hooks
 ```
 
+`npm test` alone is not enough to merge — see Local Sanity Gates in
+`docs/agent-workflow.md`.
 Before a UnitSync application release, also run:
 
 ```bash
