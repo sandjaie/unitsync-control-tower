@@ -113,7 +113,10 @@ function facts(record: AuditRecord): { label: string; value: string }[] {
         ]),
     { label: "Previous revision", value: record.preDeployLive },
     { label: "Deployed revision", value: record.deployedTaskDef },
-    { label: "Rolled back to", value: record.rolledBackTo },
+    {
+      label: record.action === "rollback" && !record.ok ? "Attempted rollback target" : "Rolled back to",
+      value: record.rolledBackTo,
+    },
   ];
   return values.flatMap(({ label, value }) => value ? [{ label, value }] : []);
 }

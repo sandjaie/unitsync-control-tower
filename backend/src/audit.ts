@@ -114,8 +114,9 @@ export function buildFrontendDeployAuditRecord(args: {
     .map(
       (result) => result.ok
         ? `${result.key}: deployed ${result.uploaded ?? 0} file(s), deleted ${result.deleted ?? 0}; ` +
-          `CloudFront invalidation ${result.invalidationId ?? 'not returned'}`
-        : `${result.key}: failed at ${result.failedStage ?? 'unknown stage'}` +
+          `bucket=${result.bucket} dist=${result.distributionId ?? '-'} inv=${result.invalidationId ?? '-'}`
+        : `${result.key}: failed at ${result.failedStage ?? 'unknown stage'}; ` +
+          `bucket=${result.bucket} dist=${result.distributionId ?? '-'}` +
           (result.reason ? ` — ${result.reason}` : ''),
     )
     .join('; ');

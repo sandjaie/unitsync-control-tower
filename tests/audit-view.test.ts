@@ -138,6 +138,19 @@ describe('auditView', () => {
     assert.equal(view.result, 'Failed · artifact download');
   });
 
+  it('does not present an unverified manual rollback target as live', () => {
+    const target = 'arn:aws:ecs:region:account:task-definition/backend:10';
+    const view = auditView({
+      ...base,
+      action: 'rollback',
+      ok: false,
+      rolledBackTo: target,
+      detail: 'revert did NOT verify',
+    });
+
+    assert.deepEqual(view.facts.at(-1), { label: 'Attempted rollback target', value: target });
+  });
+
   it('describes every backend and maintenance outcome without an unknown stage', () => {
     const cases: readonly {
       record: AuditRecord;

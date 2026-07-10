@@ -186,7 +186,7 @@ describe('buildFrontendDeployAuditRecord', () => {
     assert.equal(record.sourceRefLabel, 'develop (tip)');
     assert.match(
       record.detail ?? '',
-      /cac: deployed 12 file\(s\), deleted 3; CloudFront invalidation I2J3K4L5/,
+      /cac: deployed 12 file\(s\), deleted 3; bucket=uct-cac-staging dist=E1QGCHT7WN13S0 inv=I2J3K4L5/,
     );
   });
 
@@ -200,7 +200,7 @@ describe('buildFrontendDeployAuditRecord', () => {
     assert.equal(record.action, 'deploy');
     assert.deepEqual(record.components, ['cac', 'platform']);
     assert.equal(record.failedStage, 'sync');
-    assert.match(record.detail ?? '', /platform: failed at sync — AccessDenied/);
+    assert.match(record.detail ?? '', /platform: failed at sync; bucket=b2 dist=- — AccessDenied/);
   });
 
   it('records the deployed artifact key when given (from-artifact deploy, no rebuild)', () => {
