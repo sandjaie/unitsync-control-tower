@@ -26,15 +26,23 @@ const stageLabels: Record<string, string> = {
 
 export function auditView(record: AuditRecord): AuditView {
   const artifact = record.artifact ? artifactIdentity(record.artifact) : null;
-  const frontendComponent = record.components?.find((component) => component === "cac" || component === "platform")
-    ?? legacyFrontendComponent(record.detail);
-  const frontend = artifact ?? (frontendComponent ? {
-    app: frontendComponent,
+  const recordedFrontends = record.components?.filter((component) => component === "cac" || component === "platform") ?? [];
+  const legacyFrontend = legacyFrontendComponent(record.detail);
+  const frontendComponents = artifact
+    ? [artifact.app]
+    : recordedFrontends.length
+      ? [...new Set(recordedFrontends)]
+      : legacyFrontend
+        ? [legacyFrontend]
+        : [];
+  const frontend = frontendComponents.length ? {
+    components: frontendComponents,
     version: record.sourceRefLabel ?? record.gitSha?.slice(0, 7) ?? "Unversioned release",
-  } : null);
-  const failedStage = record.failedStage ?? legacyFrontendStage(record.detail);
+  } : null;
+  if (artifact && frontend) frontend.version = artifact.version;
+  const failedStage = record.failedStage ?? legacyFrontendStage(record.detail) ?? fallbackFailedStage(record);
   const title = frontend
-    ? `${frontendLabel(frontend.app)} frontend`
+    ? frontendTitle(frontend.components)
     : record.action === "migrate"
       ? "Database migrations"
       : record.action === "rollback"
@@ -58,7 +66,7 @@ export function auditView(record: AuditRecord): AuditView {
 
 function summary(
   record: AuditRecord,
-  artifact: { readonly app: string; readonly version: string } | null,
+  artifact: { readonly components: readonly string[]; readonly version: string } | null,
   failedStage: string | undefined,
 ): string {
   if (artifact) {
@@ -131,6 +139,20 @@ function legacyFrontendComponent(detail: string | undefined): "cac" | "platform"
 
 function frontendLabel(component: string): string {
   return component === "cac" ? "CAC" : "Platform";
+}
+
+function frontendTitle(components: readonly string[]): string {
+  return components.length > 1
+    ? `${components.map(frontendLabel).join(" + ")} frontends`
+    : `${frontendLabel(components[0] ?? "platform")} frontend`;
+}
+
+function fallbackFailedStage(record: AuditRecord): string | undefined {
+  if (record.ok) return undefined;
+  if (record.action === "rollback") return "rollback verification";
+  if (record.action === "prune") return "task-definition cleanup";
+  if (record.detail?.startsWith("threw: ")) return "operation error";
+  return undefined;
 }
 
 function stageLabel(stage: string | undefined): string {

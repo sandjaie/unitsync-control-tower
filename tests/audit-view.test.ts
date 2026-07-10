@@ -49,6 +49,19 @@ describe('auditView', () => {
     assert.match(view.summary, /platform: deployed 8 file\(s\), deleted 1/);
   });
 
+  it('identifies every frontend in a combined CLI run', () => {
+    const record = buildFrontendDeployAuditRecord({
+      envKey: 'staging',
+      sourceRefLabel: 'develop (tip)',
+      results: [
+        { key: 'cac', ok: true, uploaded: 8, deleted: 1, invalidationId: 'INV1' },
+        { key: 'platform', ok: true, uploaded: 6, deleted: 0, invalidationId: 'INV2' },
+      ],
+    });
+
+    assert.equal(auditView({ ...base, ...record }).title, 'CAC + Platform frontends');
+  });
+
   it('labels the sole migrate-only digest as a migration image', () => {
     const view = auditView({
       ...base,
@@ -99,5 +112,75 @@ describe('auditView', () => {
     assert.equal(view.title, 'CAC frontend');
     assert.equal(view.version, 'develop-abc1234-staging');
     assert.equal(view.result, 'Failed · artifact download');
+  });
+
+  it('describes every backend and maintenance outcome without an unknown stage', () => {
+    const cases: readonly {
+      record: AuditRecord;
+      title: string;
+      result: string;
+      summary: RegExp;
+    }[] = [
+      {
+        record: { ...base, ok: false, failedStage: 'circuit-breaker-rollback', rolledBackTo: 'arn:task/backend:10' },
+        title: 'Backend service',
+        result: 'Failed · circuit-breaker rollback',
+        summary: /ECS returned to backend:10/,
+      },
+      {
+        record: { ...base, ok: false, detail: 'threw: AccessDenied' },
+        title: 'Backend service',
+        result: 'Failed · operation error',
+        summary: /Stopped during operation error\. AccessDenied\./,
+      },
+      {
+        record: { ...base, action: 'migrate' },
+        title: 'Database migrations',
+        result: 'Succeeded',
+        summary: /Flyway release completed successfully/,
+      },
+      {
+        record: { ...base, action: 'migrate', ok: false, failedStage: 'migrate' },
+        title: 'Database migrations',
+        result: 'Failed · database migration',
+        summary: /Migration stopped during database migration/,
+      },
+      {
+        record: {
+          ...base,
+          action: 'rollback',
+          preDeployLive: 'arn:task/backend:11',
+          rolledBackTo: 'arn:task/backend:10',
+        },
+        title: 'Backend rollback',
+        result: 'Succeeded',
+        summary: /Service moved from backend:11 to backend:10/,
+      },
+      {
+        record: { ...base, action: 'rollback', ok: false, detail: 'revert did NOT verify' },
+        title: 'Backend rollback',
+        result: 'Failed · rollback verification',
+        summary: /Rollback did not verify/,
+      },
+      {
+        record: { ...base, action: 'prune', detail: 'keep 20; deregistered 3' },
+        title: 'Task-definition cleanup',
+        result: 'Succeeded',
+        summary: /keep 20; deregistered 3\./,
+      },
+      {
+        record: { ...base, action: 'prune', ok: false, detail: 'AccessDenied' },
+        title: 'Task-definition cleanup',
+        result: 'Failed · task definition cleanup',
+        summary: /AccessDenied\./,
+      },
+    ];
+
+    for (const expected of cases) {
+      const view = auditView(expected.record);
+      assert.equal(view.title, expected.title);
+      assert.equal(view.result, expected.result);
+      assert.match(view.summary, expected.summary);
+    }
   });
 });
