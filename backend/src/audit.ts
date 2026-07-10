@@ -16,7 +16,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { DeployFailedStage, DeployResult } from './commands/deploy.js';
-import type { FrontendDeployResult } from './commands/deploy-frontend.js';
+import type { FrontendDeployResult, FrontendFailedStage } from './commands/deploy-frontend.js';
 
 export interface AuditRecord {
   readonly timestamp: string;
@@ -25,7 +25,9 @@ export interface AuditRecord {
   readonly env: string;
   readonly action: 'deploy' | 'migrate' | 'rollback' | 'prune';
   readonly ok: boolean;
-  readonly failedStage?: DeployFailedStage;
+  readonly failedStage?: DeployFailedStage | FrontendFailedStage;
+  /** Operator-facing components affected by this mutation. */
+  readonly components?: readonly ('backend' | 'database' | 'cac' | 'platform' | 'task-definitions')[];
   /** Immutable digest refs that were built/deployed, when applicable. */
   readonly images?: readonly string[];
   /** App-repo commit the images were built from, when applicable. */
@@ -107,17 +109,23 @@ export function buildFrontendDeployAuditRecord(args: {
    * out, not just which apps. */
   readonly artifact?: string;
 }): AuditInput {
+  const failed = args.results.find((result) => !result.ok);
   const detail = args.results
     .map(
-      (r) =>
-        `${r.key}:${r.ok ? 'ok' : (r.failedStage ?? 'failed')} ` +
-        `bucket=${r.bucket ?? '-'} dist=${r.distributionId ?? '-'} inv=${r.invalidationId ?? '-'}`,
+      (result) => result.ok
+        ? `${result.key}: deployed ${result.uploaded ?? 0} file(s), deleted ${result.deleted ?? 0}; ` +
+          `bucket=${result.bucket} dist=${result.distributionId ?? '-'} inv=${result.invalidationId ?? '-'}`
+        : `${result.key}: failed at ${result.failedStage ?? 'unknown stage'}; ` +
+          `bucket=${result.bucket} dist=${result.distributionId ?? '-'}` +
+          (result.reason ? ` — ${result.reason}` : ''),
     )
     .join('; ');
   return {
     env: args.envKey,
     action: 'deploy',
-    ok: args.results.every((r) => r.ok),
+    ok: !failed,
+    components: args.results.map((result) => result.key),
+    ...(failed?.failedStage ? { failedStage: failed.failedStage } : {}),
     ...(args.sourceRefLabel ? { sourceRefLabel: args.sourceRefLabel } : {}),
     ...(args.artifact ? { artifact: args.artifact } : {}),
     detail,

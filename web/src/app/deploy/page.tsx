@@ -5,6 +5,7 @@ import { DeployLauncher } from "@/components/deploy-launcher";
 import { StatusBadge } from "@/components/status-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { auditView } from "@/lib/audit-view";
 import { loadAudits, loadFrontendArtifacts, loadPublishedBuildVersions } from "@/lib/control-tower";
 
 export const metadata: Metadata = { title: "Deploy" };
@@ -38,23 +39,48 @@ export default async function DeployPage() {
       />
 
       <Card className="border-border/70 bg-card/70">
-        <CardHeader>
-          <CardTitle>Audit trail</CardTitle>
-          <CardDescription>CLI and web mutations recorded in ~/.uct/audit.log</CardDescription>
+        <CardHeader className="border-b border-border/60">
+          <CardTitle>Deployment history</CardTitle>
+          <CardDescription>One row per completed CLI or web mutation, with the selected release and final outcome.</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-2">
           <Table>
-            <TableHeader><TableRow><TableHead>When</TableHead><TableHead>Action</TableHead><TableHead>Operator</TableHead><TableHead>Source</TableHead><TableHead className="text-right">Result</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>When</TableHead><TableHead>Deployment</TableHead><TableHead>What happened</TableHead><TableHead className="text-right">Result</TableHead></TableRow></TableHeader>
             <TableBody>
-              {audits.length ? audits.map((audit) => (
-                <TableRow key={`${audit.timestamp}-${audit.action}`}>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{formatDate(audit.timestamp)}</TableCell>
-                  <TableCell className="capitalize">{audit.action}</TableCell>
-                  <TableCell>{audit.user}</TableCell>
-                  <TableCell className="max-w-64 truncate font-mono text-xs">{audit.sourceRefLabel ?? audit.gitSha?.slice(0, 7) ?? "—"}</TableCell>
-                  <TableCell className="text-right"><StatusBadge ok={audit.ok}>{audit.ok ? "Succeeded" : (audit.failedStage ?? "Failed")}</StatusBadge></TableCell>
-                </TableRow>
-              )) : <TableRow><TableCell colSpan={5} className="h-24 text-center text-muted-foreground">No audit records yet.</TableCell></TableRow>}
+              {audits.length ? audits.map((audit) => {
+                const view = auditView(audit);
+                return (
+                  <TableRow key={`${audit.timestamp}-${audit.action}-${audit.artifact ?? audit.gitSha ?? "record"}`}>
+                    <TableCell className="min-w-40 font-mono text-xs text-muted-foreground">
+                      <time dateTime={audit.timestamp}>
+                        <span className="block text-foreground/80">{formatDate(audit.timestamp)}</span>
+                        <span>{formatTime(audit.timestamp)} · {audit.user}</span>
+                      </time>
+                    </TableCell>
+                    <TableCell className="min-w-48">
+                      <p className="font-medium">{view.title}</p>
+                      <p className="mt-0.5 font-mono text-xs text-muted-foreground">{view.version ?? "No release identity recorded"}</p>
+                    </TableCell>
+                    <TableCell className="min-w-64 whitespace-normal py-3">
+                      <p className="text-sm leading-5">{view.summary}</p>
+                      {view.facts.length ? (
+                        <details className="mt-1.5 text-xs text-muted-foreground">
+                          <summary className="cursor-pointer select-none hover:text-foreground">Technical details</summary>
+                          <dl className="mt-2 grid gap-x-4 gap-y-1 border-l border-border pl-3 sm:grid-cols-[auto_1fr]">
+                            {view.facts.map((fact) => (
+                              <div key={fact.label} className="contents">
+                                <dt>{fact.label}</dt>
+                                <dd className="break-all font-mono text-foreground/80">{fact.value}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </details>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="text-right align-top py-3"><StatusBadge ok={audit.ok}>{view.result}</StatusBadge></TableCell>
+                  </TableRow>
+                );
+              }) : <TableRow><TableCell colSpan={4} className="h-24 text-center text-muted-foreground">No deployment history yet.</TableCell></TableRow>}
             </TableBody>
           </Table>
         </CardContent>
@@ -64,5 +90,9 @@ export default async function DeployPage() {
 }
 
 function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(value));
+}
+
+function formatTime(value: string) {
+  return new Intl.DateTimeFormat("en", { timeStyle: "medium" }).format(new Date(value));
 }

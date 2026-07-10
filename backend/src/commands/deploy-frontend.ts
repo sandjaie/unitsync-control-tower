@@ -140,7 +140,14 @@ export async function deployFrontends(
       });
     } catch (e) {
       reporter.stageFailed('invalidate', (e as Error).message);
-      results.push({ key, ok: false, failedStage: 'invalidate', bucket: app.bucket, reason: (e as Error).message });
+      results.push({
+        key,
+        ok: false,
+        failedStage: 'invalidate',
+        bucket: app.bucket,
+        distributionId: app.distributionId,
+        reason: (e as Error).message,
+      });
       break;
     }
   }
@@ -260,7 +267,14 @@ async function deployFrontendFromArtifactImpl(
       };
     } catch (e) {
       reporter.stageFailed('invalidate', (e as Error).message);
-      return { key, ok: false, failedStage: 'invalidate', bucket: app.bucket, reason: (e as Error).message };
+      return {
+        key,
+        ok: false,
+        failedStage: 'invalidate',
+        bucket: app.bucket,
+        distributionId: app.distributionId,
+        reason: (e as Error).message,
+      };
     }
   } finally {
     if (outDir) await rm(outDir, { recursive: true, force: true });

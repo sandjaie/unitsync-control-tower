@@ -344,6 +344,31 @@ describe('deployBackend gate table', () => {
     assert.equal((rolls[1]?.input as { taskDefinition?: string }).taskDefinition, OLD);
   });
 
+  it('does not report an unverified smoke-failure revert as completed', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD),
+        settled(NEW),
+        liveOn(NEW),
+        () => { throw new Error('revert verification failed'); },
+      ],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeRed },
+    );
+
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'smoke');
+    assert.equal(result.rolledBackTo, undefined);
+    assert.equal(result.preDeployLive, OLD);
+  });
+
   it('does not attempt a revert when there is no distinct prior revision', async () => {
     const { clients, calls } = fakeClients({
       DescribeServicesCommand: [liveOn(OLD), settled(OLD), liveOn(OLD)],

@@ -12,10 +12,12 @@ never fix them.
 
 Conditional — required whenever the diff touches any of:
 
-- `src/aws/` (SDK wrappers, account guard, clients)
-- `src/build/` (docker build/push, frontends)
-- `src/commands/deploy.ts`, `deploy-frontend.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`
-- `src/config/environments.ts`
+- `backend/src/aws/` (SDK wrappers, account guard, clients)
+- `backend/src/build/` (docker build/push, frontends)
+- `backend/src/control-tower.ts`
+- `backend/src/commands/deploy.ts`, `deploy-frontend.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`
+- `backend/src/config/environments.ts`
+- operation-launch API code under `web/`
 - `scripts/` or `.pre-commit-config.yaml`
 - `docs/deploy-sequence.md`
 
