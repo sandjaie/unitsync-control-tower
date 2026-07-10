@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { fetchStatusSnapshot, showStatus, frontendRowCells } from '../cli/src/commands/status.js';
+import { runningTasks } from '../backend/src/aws/status.js';
 import { resolveEnv, type EnvConfig } from '../backend/src/config/environments.js';
 import type { FrontendStatus } from '../backend/src/commands/status.js';
+import { fakeClients, testEnv } from './fixtures.js';
 
 // Minimal AWS stub: backend fetchers resolve to benign shapes so the snapshot
 // builds; we only assert on `frontends`. cloudfront/s3 vary per test.
@@ -16,6 +18,55 @@ function stubClients(over: Partial<Record<'s3' | 'cloudfront', unknown>> = {}) {
   } as never;
 }
 const smokeFn = () => Promise.resolve({ ok: true, results: [] });
+
+describe('ECS task details', () => {
+  it('reports the task placement and the backend container image actually running', async () => {
+    const env = testEnv();
+    const digest = `sha256:${'a'.repeat(64)}`;
+    const { clients } = fakeClients({
+      ListTasksCommand: { taskArns: ['arn:aws:ecs:region:account:task/cluster/task-1'] },
+      DescribeTasksCommand: {
+        tasks: [{
+          taskArn: 'arn:aws:ecs:region:account:task/cluster/task-1',
+          taskDefinitionArn: 'arn:aws:ecs:region:account:task-definition/backend-family:42',
+          lastStatus: 'RUNNING',
+          healthStatus: 'HEALTHY',
+          availabilityZone: 'ap-south-1a',
+          launchType: 'FARGATE',
+          platformVersion: '1.4.0',
+          cpu: '512',
+          memory: '1024',
+          startedAt: new Date('2026-07-10T10:00:00.000Z'),
+          containers: [
+            { name: 'sidecar', image: 'sidecar:latest' },
+            {
+              name: env.ecs.backendContainer,
+              lastStatus: 'RUNNING',
+              image: `${env.ecr.registry}/${env.ecr.backendRepo}:release`,
+              imageDigest: digest,
+            },
+          ],
+        }],
+      },
+    });
+
+    assert.deepEqual(await runningTasks(clients, env), [{
+      taskArn: 'arn:aws:ecs:region:account:task/cluster/task-1',
+      taskDef: 'arn:aws:ecs:region:account:task-definition/backend-family:42',
+      lastStatus: 'RUNNING',
+      health: 'HEALTHY',
+      startedAt: '2026-07-10T10:00:00.000Z',
+      availabilityZone: 'ap-south-1a',
+      launchType: 'FARGATE',
+      platformVersion: '1.4.0',
+      cpu: '512',
+      memory: '1024',
+      containerStatus: 'RUNNING',
+      containerImage: `${env.ecr.registry}/${env.ecr.backendRepo}:release`,
+      containerImageDigest: digest,
+    }]);
+  });
+});
 
 // Real staging env (so the backend fetchers have every field they read),
 // overriding only `frontends` for the two provisioned apps.

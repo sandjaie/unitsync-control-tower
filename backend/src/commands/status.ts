@@ -14,35 +14,53 @@ import type { AwsClients } from '../aws/clients.js';
 import { FRONTEND_KEYS, frontendApp, type EnvConfig, type FrontendAppKey } from '../config/environments.js';
 import { serviceStatus, runningTasks, rdsStatus, type ServiceStatus, type TaskStatus } from '../aws/status.js';
 import { liveBackendImage } from '../aws/ecs.js';
-import { imageTagsForDigest } from '../aws/ecr.js';
+import { imageTagsForDigest, isBuildVersionTag } from '../aws/ecr.js';
 import { headObject } from '../aws/s3.js';
 import { distributionStatus } from '../aws/cloudfront.js';
 import { deployTagSha } from '../build/docker.js';
 import { smoke } from '../aws/health.js';
 import type { ProbeResult } from '../aws/health.js';
 
-/** The live backend image's pushed tag + the sha extracted from it, when
- * derivable. The tag itself already visually encodes which ref kind built
+/** The live backend image declared by the service task definition, plus its
+ * pushed tag + source sha when ECR metadata makes them derivable. The tag
+ * itself already visually encodes which ref kind built
  * it (develop-…/release-…/ref-…/local-…, see build/docker.ts deployTag) —
  * shown as-is rather than re-parsed into a full SourceRef, since a raw ECR
  * tag has no reachable git history to resolve a label/branch name back from
  * once the source ref that built it may no longer exist. */
-async function liveImageTag(clients: AwsClients, env: EnvConfig): Promise<{ tag: string; sha: string } | null> {
+async function liveImageStatus(
+  clients: AwsClients,
+  env: EnvConfig,
+): Promise<LiveImageStatus | null> {
+  let image: string;
   try {
-    const image = await liveBackendImage(clients, env);
-    const digest = image.match(/@(sha256:[0-9a-f]{64})$/)?.[1];
-    if (!digest) return null;
-    const tags = await imageTagsForDigest(clients, env, env.ecr.backendRepo, digest);
-    for (const tag of tags) {
-      const sha = deployTagSha(tag);
-      if (sha) return { tag, sha };
-    }
-    return null;
+    image = await liveBackendImage(clients, env);
   } catch {
-    // Best-effort: status must still render if this lookup fails (e.g. the
-    // live image predates the tag scheme, or ECR/ECS is briefly unreachable).
     return null;
   }
+  const digest = image.match(/@(sha256:[0-9a-f]{64})$/)?.[1] ?? null;
+  if (!digest) return { ref: image, digest, tag: null, sha: null };
+  try {
+    const tags = (await imageTagsForDigest(clients, env, env.ecr.backendRepo, digest)).sort();
+    const sourceTag = tags.find((tag) => deployTagSha(tag));
+    return {
+      ref: image,
+      digest,
+      tag: tags.find(isBuildVersionTag) ?? sourceTag ?? tags[0] ?? null,
+      sha: sourceTag ? deployTagSha(sourceTag) : null,
+    };
+  } catch {
+    // ECR metadata is best-effort. The task-definition ref remains useful and
+    // must still render when the image predates the tag scheme or ECR is down.
+    return { ref: image, digest, tag: null, sha: null };
+  }
+}
+
+export interface LiveImageStatus {
+  readonly ref: string;
+  readonly digest: string | null;
+  readonly tag: string | null;
+  readonly sha: string | null;
 }
 
 /** Per-app deployed-frontend state for the status FRONTENDS section. `version`
@@ -69,14 +87,14 @@ export interface StatusSnapshot {
   readonly tasks: TaskStatus[];
   readonly rds: { readonly status: string; readonly endpoint: string | undefined };
   readonly health: { readonly ok: boolean; readonly results: ProbeResult[] };
-  readonly image: { readonly tag: string; readonly sha: string } | null;
+  readonly image: LiveImageStatus | null;
   readonly frontends: FrontendStatus[];
   readonly fetchedAt: string;
 }
 
 /** Per provisioned Vite app: the deployed stamp (index.html 'uct-version'
  * metadata), its last-modified time, and the CloudFront propagation state.
- * Best-effort like liveImageTag — gated off entirely when frontend deploy is
+ * Best-effort like liveImageStatus — gated off entirely when frontend deploy is
  * disabled, and a per-app read failure is captured in that row's `error`
  * (never thrown), so status still renders the backend + the other apps. */
 async function frontendStatuses(clients: AwsClients, env: EnvConfig): Promise<FrontendStatus[]> {
@@ -119,7 +137,7 @@ export async function fetchStatusSnapshot(
     runningTasks(clients, env),
     rdsStatus(clients, env),
     (deps.smokeFn ?? smoke)(env),
-    liveImageTag(clients, env),
+    liveImageStatus(clients, env),
     frontendStatuses(clients, env),
   ]);
   return { service, tasks, rds, health, image, frontends, fetchedAt: new Date().toISOString() };

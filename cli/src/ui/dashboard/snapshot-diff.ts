@@ -38,7 +38,7 @@ export function diffSnapshots(prev: StatusSnapshot, next: StatusSnapshot): Chang
     );
   }
   if (prev.service.taskDef !== next.service.taskDef) changed.set('service.taskDef', 'identity');
-  if ((prev.image?.tag ?? null) !== (next.image?.tag ?? null)) changed.set('image', 'identity');
+  if (imageIdentity(prev) !== imageIdentity(next)) changed.set('image', 'identity');
   if (prev.service.circuitBreakerEnabled !== next.service.circuitBreakerEnabled) {
     changed.set('breaker', next.service.circuitBreakerEnabled ? 'good' : 'bad');
   }
@@ -96,8 +96,8 @@ export function deriveEvents(prev: StatusSnapshot, next: StatusSnapshot): Dashbo
   if (prev.service.taskDef !== next.service.taskDef) {
     push(`taskDef → ${shortArn(next.service.taskDef)}`, 'info');
   }
-  if ((prev.image?.tag ?? null) !== (next.image?.tag ?? null)) {
-    push(`image → ${next.image?.tag ?? '(unknown)'}`, 'info');
+  if (imageIdentity(prev) !== imageIdentity(next)) {
+    push(`image → ${next.image?.tag ?? next.image?.digest ?? next.image?.ref ?? '(unknown)'}`, 'info');
   }
   if (counts(prev) !== counts(next)) {
     push(
@@ -141,6 +141,10 @@ export function deriveEvents(prev: StatusSnapshot, next: StatusSnapshot): Dashbo
     );
   }
   return events;
+}
+
+function imageIdentity(snapshot: StatusSnapshot): string | null {
+  return snapshot.image?.digest ?? snapshot.image?.ref ?? null;
 }
 
 export type StagePhase = 'pending' | 'active' | 'done' | 'failed' | 'unknown';

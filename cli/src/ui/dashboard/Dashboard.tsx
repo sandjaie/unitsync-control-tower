@@ -284,7 +284,8 @@ function Dashboard({ clients, env, onExit }: DashboardProps) {
             {'  '}
             <Text dimColor>image   </Text>
             <Flash id="image" flashes={flashes}>
-              {snap.image.tag} <Text dimColor>(sha {snap.image.sha})</Text>
+              {snap.image.tag ?? snap.image.ref}{' '}
+              {snap.image.sha && <Text dimColor>(sha {snap.image.sha})</Text>}
             </Flash>
           </Text>
         )}

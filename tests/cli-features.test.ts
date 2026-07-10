@@ -302,17 +302,78 @@ describe('--json output', () => {
         },
       },
       DescribeImagesCommand: {
-        imageDetails: [{ imageTags: [`release-v1-4-2-${sha.slice(0, 7)}-20260704120000-4242-a1b2c3`] }],
+        imageDetails: [{ imageTags: [`release-v1-4-2-${sha.slice(0, 7)}-20260704120000-4242-a1b2c3`, '1.4.2'] }],
       },
     });
     const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
-    const parsed = JSON.parse(out) as { image: { tag: string; sha: string } | null };
+    const parsed = JSON.parse(out) as { image: { tag: string; sha: string; ref: string; digest: string } | null };
     assert.ok(parsed.image);
     assert.equal(parsed.image?.sha, sha.slice(0, 7));
-    assert.match(parsed.image?.tag ?? '', /^release-v1-4-2-/);
+    assert.equal(parsed.image?.tag, '1.4.2');
+    assert.equal(parsed.image?.ref, `${env.ecr.registry}/${env.ecr.backendRepo}@sha256:${'d'.repeat(64)}`);
+    assert.equal(parsed.image?.digest, `sha256:${'d'.repeat(64)}`);
   });
 
-  it('status --json falls back to image: null when the live image lookup fails (e.g. no matching tag)', async () => {
+  it('status --json preserves an ECR tag outside the canonical version formats', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [{ taskDefinition: `${FAMILY}:42` }],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: {
+          containerDefinitions: [
+            { name: 'backend-api', image: `${env.ecr.registry}/${env.ecr.backendRepo}@sha256:${'e'.repeat(64)}` },
+          ],
+        },
+      },
+      DescribeImagesCommand: { imageDetails: [{ imageTags: ['staging-current'] }] },
+    });
+    const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as { image: { tag: string | null } | null };
+    assert.equal(parsed.image?.tag, 'staging-current');
+  });
+
+  it('status --json retains a task-definition image that has no digest', async () => {
+    const image = `${env.ecr.registry}/${env.ecr.backendRepo}:staging-current`;
+    const { clients } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: `${FAMILY}:42` }] },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: { containerDefinitions: [{ name: 'backend-api', image }] },
+      },
+    });
+    const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as {
+      image: { ref: string; digest: string | null; tag: string | null; sha: string | null } | null;
+    };
+    assert.deepEqual(parsed.image, { ref: image, digest: null, tag: null, sha: null });
+  });
+
+  it('status --json retains the immutable image ref when ECR tag lookup fails', async () => {
+    const digest = `sha256:${'f'.repeat(64)}`;
+    const image = `${env.ecr.registry}/${env.ecr.backendRepo}@${digest}`;
+    const { clients } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: `${FAMILY}:42` }] },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: { containerDefinitions: [{ name: 'backend-api', image }] },
+      },
+      DescribeImagesCommand: () => {
+        throw new Error('ECR unavailable');
+      },
+    });
+    const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as {
+      image: { ref: string; digest: string | null; tag: string | null; sha: string | null } | null;
+    };
+    assert.deepEqual(parsed.image, { ref: image, digest, tag: null, sha: null });
+  });
+
+  it('status --json falls back to image: null when the live task-definition image lookup fails', async () => {
     const { clients } = fakeClients({
       DescribeServicesCommand: {
         services: [
