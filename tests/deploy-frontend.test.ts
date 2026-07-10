@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -14,6 +14,18 @@ import { packArtifact } from '../backend/src/build/frontend-artifact.js';
 import { auditLogPath, configureAudit, type AuditRecord } from '../backend/src/audit.js';
 
 const sourceRef = { kind: 'local', path: '/tmp/does-not-matter' } as const;
+let auditDir: string;
+
+beforeEach(() => {
+  auditDir = mkdtempSync(join(tmpdir(), 'uct-deploy-frontend-audit-'));
+  process.env.UCT_AUDIT_DIR = auditDir;
+  configureAudit({ echo: false });
+});
+
+afterEach(() => {
+  delete process.env.UCT_AUDIT_DIR;
+  rmSync(auditDir, { recursive: true, force: true });
+});
 
 const IDENTITY_FIXTURE = fileURLToPath(new URL('./fixtures/deployment-identity.mjs', import.meta.url));
 
@@ -261,8 +273,8 @@ test('deployFrontendFromArtifact: a HeadObject throw right after a successful do
 });
 
 test('deployFrontendFromArtifact: records ONE audit entry with the artifact key (UCT-5 regression guard)', async () => {
-  const auditDir = mkdtempSync(join(tmpdir(), 'uct-audit-'));
-  process.env.UCT_AUDIT_DIR = auditDir;
+  const isolatedAuditDir = mkdtempSync(join(tmpdir(), 'uct-audit-'));
+  process.env.UCT_AUDIT_DIR = isolatedAuditDir;
   configureAudit({ echo: false });
   try {
     const env = resolveEnv('staging');
@@ -317,6 +329,6 @@ test('deployFrontendFromArtifact: records ONE audit entry with the artifact key 
     assert.equal(record.artifact, 'frontend/cac/develop-abc1234-staging.tar.gz');
   } finally {
     delete process.env.UCT_AUDIT_DIR;
-    rmSync(auditDir, { recursive: true, force: true });
+    rmSync(isolatedAuditDir, { recursive: true, force: true });
   }
 });
