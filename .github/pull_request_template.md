@@ -19,9 +19,17 @@
 
 ## Local Verification
 
-- [ ] `npm run verify`
+Merge-blocking (must pass on the final HEAD, or quote a user-approved exception):
+
+- [ ] `npm run verify` — record pass/fail and any residual risk below
 - [ ] `pre-commit run --all-files`
-- [ ] Other:
+
+`npm test` alone is **not** sufficient to merge.
+
+Results / notes:
+
+Other (optional while debugging):
+
 
 ## Required Reviewer Agents
 

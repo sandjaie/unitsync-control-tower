@@ -82,14 +82,22 @@ docs(workflow): define develop PR process
 
 ## Local Sanity Gates
 
-Run these before opening or updating a PR:
+Two tiers — do not collapse them:
+
+| Tier | When | Command | Purpose |
+|------|------|---------|---------|
+| Commit | Every commit (pre-commit hooks) | `npm run lint`, `npm run typecheck`, `npm test`, plus hygiene hooks | Fast feedback; keep hooks runnable so they are not skipped |
+| Merge | Before opening a PR, after review fixes, and before merge | `npm run verify` then `pre-commit run --all-files` | Full npm-only gate: backend/CLI lint + tests + typechecks + build + install smoke + web lint/typecheck/production build |
 
 ```bash
 npm run verify
 pre-commit run --all-files
 ```
 
-If a check cannot run, state the exact command, failure reason, and residual risk in the PR body.
+`npm test` alone is **not** enough to take a PR out of draft or to merge. Agents must
+record `npm run verify` (command + pass/fail) in the PR body's Local Verification section.
+If a check cannot run, state the exact command, failure reason, and residual risk in the PR
+body, and obtain an explicit user-approved exception before merge.
 
 Do not run AWS-mutating commands as a sanity check. Read-only commands such as `uct doctor`, `uct status`, or `uct logs` are allowed only when they are relevant and credentials are already available.
 
@@ -123,7 +131,7 @@ This loop is mandatory for every PR, regardless of which agent (Codex, Claude, o
 2. Fix every finding from every lane report — at any severity — in the same PR. Do not defer findings to follow-up PRs or "later".
 3. Only the user can waive a finding. A waiver must be quoted in the PR body, and any waived finding with residual risk must be recorded in `docs/GAP-REGISTER.md`.
 4. After fixing, re-run every lane that reported findings, plus any lane whose trigger paths the fixes touched, against the new HEAD. Repeat until every lane reports `Pass` with zero unfixed, unwaived findings.
-5. Keep the PR draft until the loop completes, and paste the final lane reports (or link to them) in the PR body.
+5. Keep the PR draft until the loop completes, and paste the final lane reports (or link to them) in the PR body. Do not take the PR out of draft or merge until `npm run verify` has passed on that same HEAD (see Local Sanity Gates).
 
 Reviewer lanes stay read-only: the lane reports, the implementer fixes. Never let the same session act as both reviewer and fixer of the same findings without a fresh re-review afterwards.
 
@@ -198,7 +206,8 @@ Every PR body must include:
 - Why it changed.
 - Base branch: `develop`.
 - Change type: one of `feature`, `fix`, `chore`, `docs`, `test`, `refactor`, `security`, `ci`, or `build`.
-- Local verification commands and results.
+- Local verification: `npm run verify` result on the final HEAD (required for merge), plus
+  any other commands run. `npm test` alone is not sufficient.
 - Reviewer-agent status for Code Reviewer, Security Reviewer, Test Auditor, and Code Rot Auditor — plus Deploy Safety Reviewer when its trigger paths changed.
 - AWS impact: none, read-only, or mutating.
 - Database migration impact: none, additive, or contract/destructive.
@@ -208,7 +217,9 @@ Every PR body must include:
 ## Merge Rules
 
 - Merge only into `develop` for normal work.
-- Required local checks must pass or have an explicit user-approved exception.
+- `npm run verify` must have passed on the PR's final HEAD (or carry an explicit
+  user-approved exception quoted in the PR body). Pre-commit / `npm test` alone is not
+  sufficient for merge.
 - Required reviewer-agent lanes must pass or have explicit user-approved exceptions.
 - Resolve review threads before merge.
 - Prefer squash merge for PRs with noisy or iterative commits.
