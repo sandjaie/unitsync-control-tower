@@ -13,6 +13,7 @@ import { listPublishedBuildVersions, type PublishedBuildVersion } from "../../..
 import { flywayTagsForBuildVersions } from "../../../dist/backend/src/build/release-pair.js";
 import { fetchStatusSnapshot, type StatusSnapshot } from "../../../dist/backend/src/commands/status.js";
 import { resolveEnv } from "../../../dist/backend/src/config/environments.js";
+import { selectAuditsFromLog, type AuditSelectOptions } from "./audit-records.js";
 
 const environment = resolveEnv("staging");
 const rootPackage = JSON.parse(
@@ -49,21 +50,14 @@ export async function loadRecentLogs(minutes = 30): Promise<{
   return { lines: result.data ?? [], error: result.error };
 }
 
-export async function loadAudits(limit = 50): Promise<AuditRecord[]> {
+export async function loadAudits(
+  options: number | AuditSelectOptions = 50,
+): Promise<AuditRecord[]> {
+  const select: AuditSelectOptions =
+    typeof options === "number" ? { limit: options } : options;
   try {
     const content = await readFile(auditLogPath(), "utf8");
-    return content
-      .trim()
-      .split("\n")
-      .slice(-limit)
-      .reverse()
-      .flatMap((line) => {
-        try {
-          return [JSON.parse(line) as AuditRecord];
-        } catch {
-          return [];
-        }
-      });
+    return selectAuditsFromLog(content, select);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;

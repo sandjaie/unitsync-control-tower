@@ -1,7 +1,13 @@
+/**
+ * File: web/src/components/deploy-launcher.tsx
+ * Purpose: Client deploy catalog UI that lazy-loads ECR/S3 options after paint.
+ * Consumers: web/src/app/deploy/page.tsx
+ * Feature: UnitSync control tower deploy catalog lazy load.
+ */
+
 "use client";
 
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { PackageCheck, RefreshCw, Rocket, RotateCcw, TerminalSquare, Trash2 } from "lucide-react";
 
 import { DeployOperationDialog } from "@/components/deploy-operation-dialog";
@@ -31,38 +37,76 @@ interface PublishedBuild {
   readonly pushedAt?: string;
 }
 
+interface DeployCatalogResponse {
+  readonly builds: PublishedBuild[];
+  readonly buildsError: string | null;
+  readonly artifacts: FrontendArtifactOption[];
+  readonly artifactsError: string | null;
+  readonly fetchedAt: string;
+}
+
 const FRONTEND_APPS = ["cac", "platform"] as const;
 
-export function DeployLauncher({
-  builds,
-  buildsError,
-  artifacts,
-  artifactsError,
-  catalogFetchedLabel,
-}: {
-  builds: PublishedBuild[];
-  buildsError: string | null;
-  artifacts: FrontendArtifactOption[];
-  artifactsError: string | null;
-  catalogFetchedLabel: string;
-}) {
-  const router = useRouter();
+export function DeployLauncher() {
   const operations = useOperations();
-  const [refreshing, startRefresh] = useTransition();
+  const [loading, setLoading] = useState(true);
+  const [builds, setBuilds] = useState<PublishedBuild[]>([]);
+  const [buildsError, setBuildsError] = useState<string | null>(null);
+  const [artifacts, setArtifacts] = useState<FrontendArtifactOption[]>([]);
+  const [artifactsError, setArtifactsError] = useState<string | null>(null);
+  const [catalogFetchedAt, setCatalogFetchedAt] = useState<string | null>(null);
   const [backendQuery, setBackendQuery] = useState("");
   const [monitorOpen, setMonitorOpen] = useState(false);
   const [artifactQueries, setArtifactQueries] = useState<Record<"cac" | "platform", string>>({ cac: "", platform: "" });
-  const [buildVersion, setBuildVersion] = useState(builds[0]?.version ?? "");
-  const [selectedArtifacts, setSelectedArtifacts] = useState<Record<"cac" | "platform", string>>({
-    cac: artifacts.find((artifact) => artifact.app === "cac")?.key ?? "",
-    platform: artifacts.find((artifact) => artifact.app === "platform")?.key ?? "",
-  });
+  const [buildVersion, setBuildVersion] = useState("");
+  const [selectedArtifacts, setSelectedArtifacts] = useState<Record<"cac" | "platform", string>>({ cac: "", platform: "" });
+  const refreshAbort = useRef<AbortController | null>(null);
   const selectedBuild = builds.find((build) => build.version === buildVersion) ?? builds[0];
   const selectedBuildVersion = selectedBuild?.version ?? "";
   const filteredBuilds = builds.filter((build) => catalogMatches(
     [build.version, build.backendDigest, build.migrateDigest],
     backendQuery,
   ));
+  const catalogFetchedLabel = catalogFetchedAt ? formatLocalDate(catalogFetchedAt) : null;
+
+  useEffect(() => {
+    void refreshCatalog();
+    return () => {
+      refreshAbort.current?.abort();
+    };
+  }, []);
+
+  async function refreshCatalog() {
+    refreshAbort.current?.abort();
+    const controller = new AbortController();
+    refreshAbort.current = controller;
+    setLoading(true);
+    setBuildsError(null);
+    setArtifactsError(null);
+    try {
+      const response = await fetch("/api/deploy-catalog", { cache: "no-store", signal: controller.signal });
+      const body = (await response.json()) as DeployCatalogResponse & { error?: string };
+      if (controller.signal.aborted) return;
+      if (!response.ok) throw new Error(body.error ?? "Deploy catalog is unavailable.");
+      setBuilds(body.builds);
+      setBuildsError(body.buildsError);
+      setArtifacts(body.artifacts);
+      setArtifactsError(body.artifactsError);
+      setCatalogFetchedAt(body.fetchedAt);
+      setBuildVersion((current) => current || body.builds[0]?.version || "");
+      setSelectedArtifacts((current) => ({
+        cac: current.cac || body.artifacts.find((artifact) => artifact.app === "cac")?.key || "",
+        platform: current.platform || body.artifacts.find((artifact) => artifact.app === "platform")?.key || "",
+      }));
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+      const message = error instanceof Error ? error.message : String(error);
+      setBuildsError(message);
+      setArtifactsError(message);
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -80,7 +124,9 @@ export function DeployLauncher({
             <span className="size-1.5 rounded-full bg-primary" /> Live AWS catalog
           </Badge>
           <p className="text-xs text-muted-foreground">
-            Complete backend release history from ECR and all frontend artifacts from S3 · fetched {catalogFetchedLabel}
+            {loading
+              ? "Loading complete ECR release history and S3 frontend artifacts…"
+              : `Complete backend release history from ECR and all frontend artifacts from S3 · fetched ${catalogFetchedLabel ?? "just now"}`}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
@@ -110,11 +156,11 @@ export function DeployLauncher({
             type="button"
             variant="outline"
             size="sm"
-            disabled={refreshing || operations.submitting}
-            onClick={() => startRefresh(() => router.refresh())}
+            disabled={loading || operations.submitting}
+            onClick={() => void refreshCatalog()}
           >
-            <RefreshCw data-icon="inline-start" className={cn(refreshing && "animate-spin")} />
-            {refreshing ? "Refreshing" : "Refresh catalog"}
+            <RefreshCw data-icon="inline-start" className={cn(loading && "animate-spin")} />
+            {loading ? "Refreshing" : "Refresh catalog"}
           </Button>
         </div>
       </div>
@@ -147,9 +193,9 @@ export function DeployLauncher({
                 spellCheck={false}
               />
               <label htmlFor="backend-release" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Release version</label>
-              <Select value={selectedBuildVersion} onValueChange={setBuildVersion} disabled={!filteredBuilds.length || operations.submitting}>
+              <Select value={selectedBuildVersion || undefined} onValueChange={setBuildVersion} disabled={loading || !filteredBuilds.length || operations.submitting}>
                 <SelectTrigger id="backend-release" className="w-full font-mono">
-                  <SelectValue placeholder="Choose a published release">{selectedBuildVersion || undefined}</SelectValue>
+                  <SelectValue placeholder={loading ? "Loading releases…" : "Choose a published release"} />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
@@ -178,7 +224,7 @@ export function DeployLauncher({
               title={`Deploy release ${selectedBuildVersion || ""}`.trim()}
               description="Deploy the selected backend API and Flyway image pair. Database migrations are forward-only and run before the ECS rollout."
               label="Deploy release"
-              disabled={!selectedBuildVersion || operations.submitting}
+              disabled={loading || !selectedBuildVersion || operations.submitting}
               onLaunch={async (confirmation) => {
                 if (await operations.launch({ action: "deploy", confirmation, buildVersion: selectedBuildVersion })) setMonitorOpen(true);
               }}
@@ -225,12 +271,12 @@ export function DeployLauncher({
                   </div>
                   <label htmlFor={`${app}-artifact`} className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Artifact version</label>
                   <Select
-                    value={selectedArtifactKey}
+                    value={selectedArtifactKey || undefined}
                     onValueChange={(value) => setSelectedArtifacts((current) => ({ ...current, [app]: value }))}
-                    disabled={!options.length || operations.submitting}
+                    disabled={loading || !options.length || operations.submitting}
                   >
                     <SelectTrigger id={`${app}-artifact`} className="w-full font-mono text-xs">
-                      <SelectValue placeholder="Choose a published artifact">{(selectedArtifact?.version ?? selectedArtifactKey) || undefined}</SelectValue>
+                      <SelectValue placeholder={loading ? "Loading artifacts…" : "Choose a published artifact"} />
                     </SelectTrigger>
                     <SelectContent><SelectGroup><SelectLabel>{options.length ? "Matching S3 artifacts" : "No matching artifacts"}</SelectLabel>
                       {options.map((artifact) => <SelectItem key={artifact.key} value={artifact.key}>{artifact.version ?? artifact.key}</SelectItem>)}
@@ -246,7 +292,7 @@ export function DeployLauncher({
                     title={`Deploy ${name}`}
                     description={`Sync the selected ${name} artifact to staging S3 and invalidate CloudFront /index.html.`}
                     label={`Deploy ${name}`}
-                    disabled={!selectedArtifactKey || operations.submitting}
+                    disabled={loading || !selectedArtifactKey || operations.submitting}
                     onLaunch={async (confirmation) => {
                       if (await operations.launch({ action: `deploy-${app}`, confirmation, artifactKey: selectedArtifactKey })) setMonitorOpen(true);
                     }}
@@ -334,6 +380,10 @@ function formatUtcDate(value?: string) {
     timeStyle: "short",
     timeZone: "UTC",
   }).format(new Date(value))} UTC`;
+}
+
+function formatLocalDate(value: string) {
+  return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
 }
 
 function catalogMatches(values: Array<string | null | undefined>, query: string) {
