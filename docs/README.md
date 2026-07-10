@@ -58,7 +58,8 @@ browser
   → shared audit (~/.uct/audit.log)
 ```
 
-Reads are server-rendered against staging. Mutations are started through the
+Reads are mostly server-rendered against staging; the Doctor page streams
+live preflight results from `/api/doctor` instead. Mutations are started through the
 operation API and continue in the local Next.js process while the browser polls
 run metadata and logs. Successful builds persist their exact ECR image refs or
 frontend artifact keys in that metadata so the run view can render a build

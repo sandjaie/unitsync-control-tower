@@ -29,7 +29,7 @@ export interface DoctorReport {
 
 export type DoctorStreamEvent =
   | { readonly type: 'check'; readonly name: string; readonly ok: boolean; readonly detail: string }
-  | { readonly type: 'done'; readonly ok: boolean; readonly env: string };
+  | { readonly type: 'done'; readonly ok: boolean; readonly env: string; readonly error?: string };
 
 /** Stable checklist order for UI pending rows (arrival order after credentials may vary). */
 export const DOCTOR_CHECK_NAMES = [
@@ -62,13 +62,13 @@ export async function* streamDoctorChecks(
 
   const checks: DoctorCheck[] = [credentials];
   const batches = [
-    checkEcr(clients, env),
-    checkService(clients, env),
-    checkAlb(clients, env),
-    checkRds(clients, env),
-    checkSecret(clients, env),
-    checkLogGroup(clients, env),
-    checkHttp(env, deps),
+    settleBatch('ecr', () => checkEcr(clients, env)),
+    settleBatch('service', () => checkService(clients, env)),
+    settleBatch('alb-healthcheck', () => checkAlb(clients, env)),
+    settleBatch('rds', () => checkRds(clients, env)),
+    settleBatch('secret', () => checkSecret(clients, env)),
+    settleBatch('log-group', () => checkLogGroup(clients, env)),
+    settleBatch('http:healthz', () => checkHttp(env, deps)),
   ];
 
   for await (const batch of yieldAsCompleted(batches)) {
@@ -96,6 +96,22 @@ export async function fetchDoctorReport(
   return { env: env.key, ok, checks };
 }
 
+function firstLine(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.split('\n')[0] ?? fallback;
+}
+
+async function settleBatch(
+  fallbackName: string,
+  run: () => Promise<DoctorCheck[]>,
+): Promise<DoctorCheck[]> {
+  try {
+    return await run();
+  } catch (error) {
+    return [{ name: fallbackName, ok: false, detail: firstLine(error, 'check failed') }];
+  }
+}
+
 async function* yieldAsCompleted<T>(promises: readonly Promise<T>[]): AsyncGenerator<T> {
   const pending = new Set(promises);
   while (pending.size > 0) {
@@ -112,7 +128,7 @@ async function checkCredentials(clients: AwsClients, env: EnvConfig): Promise<Do
     await assertAccount(clients, env);
     return { name: 'credentials', ok: true, detail: `account ${env.accountId} via ${env.profile}` };
   } catch (e) {
-    return { name: 'credentials', ok: false, detail: (e as Error).message.split('\n')[0] ?? 'not logged in' };
+    return { name: 'credentials', ok: false, detail: firstLine(e, 'not logged in') };
   }
 }
 
@@ -121,7 +137,7 @@ async function checkEcr(clients: AwsClients, env: EnvConfig): Promise<DoctorChec
     await ecrLogin(clients, env);
     return [{ name: 'ecr', ok: true, detail: 'authorization token obtained' }];
   } catch (e) {
-    return [{ name: 'ecr', ok: false, detail: (e as Error).message.split('\n')[0] ?? 'GetAuthorizationToken failed' }];
+    return [{ name: 'ecr', ok: false, detail: firstLine(e, 'GetAuthorizationToken failed') }];
   }
 }
 
@@ -143,7 +159,11 @@ async function checkService(clients: AwsClients, env: EnvConfig): Promise<Doctor
       },
     ];
   } catch (e) {
-    return [{ name: 'service', ok: false, detail: (e as Error).message }];
+    const detail = firstLine(e, 'service check failed');
+    return [
+      { name: 'service', ok: false, detail },
+      { name: 'circuit-breaker', ok: false, detail: 'skipped — service describe failed' },
+    ];
   }
 }
 
@@ -161,7 +181,7 @@ async function checkAlb(clients: AwsClients, env: EnvConfig): Promise<DoctorChec
       },
     ];
   } catch (e) {
-    return [{ name: 'alb-healthcheck', ok: false, detail: `could not read target group: ${(e as Error).message}` }];
+    return [{ name: 'alb-healthcheck', ok: false, detail: `could not read target group: ${firstLine(e, 'unknown')}` }];
   }
 }
 
@@ -170,23 +190,39 @@ async function checkRds(clients: AwsClients, env: EnvConfig): Promise<DoctorChec
     const rds = await rdsStatus(clients, env);
     return [{ name: 'rds', ok: rds.status === 'available', detail: `${env.rds.instanceId} → ${rds.status}` }];
   } catch (e) {
-    return [{ name: 'rds', ok: false, detail: (e as Error).message }];
+    return [{ name: 'rds', ok: false, detail: firstLine(e, 'rds check failed') }];
   }
 }
 
 async function checkSecret(clients: AwsClients, env: EnvConfig): Promise<DoctorCheck[]> {
-  return [{ name: 'secret', ok: await secretReachable(clients, env), detail: env.secrets.runtimeArn }];
+  try {
+    return [{ name: 'secret', ok: await secretReachable(clients, env), detail: env.secrets.runtimeArn }];
+  } catch (e) {
+    return [{ name: 'secret', ok: false, detail: firstLine(e, 'secret check failed') }];
+  }
 }
 
 async function checkLogGroup(clients: AwsClients, env: EnvConfig): Promise<DoctorCheck[]> {
-  return [{ name: 'log-group', ok: await logGroupExists(clients, env), detail: backendLogGroupName(env) }];
+  try {
+    return [{ name: 'log-group', ok: await logGroupExists(clients, env), detail: backendLogGroupName(env) }];
+  } catch (e) {
+    return [{ name: 'log-group', ok: false, detail: firstLine(e, 'log group check failed') }];
+  }
 }
 
 async function checkHttp(env: EnvConfig, deps: DoctorDeps): Promise<DoctorCheck[]> {
-  const health = await (deps.smokeFn ?? smoke)(env);
-  return health.results.map((result) => ({
-    name: `http:${result.path}`,
-    ok: result.ok,
-    detail: `${result.status}`,
-  }));
+  try {
+    const health = await (deps.smokeFn ?? smoke)(env);
+    return health.results.map((result) => ({
+      name: `http:${result.path}`,
+      ok: result.ok,
+      detail: `${result.status}`,
+    }));
+  } catch (e) {
+    const detail = firstLine(e, 'http check failed');
+    return [
+      { name: 'http:healthz', ok: false, detail },
+      { name: 'http:readyz', ok: false, detail },
+    ];
+  }
 }

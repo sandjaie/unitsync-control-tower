@@ -81,4 +81,4 @@
 
 ### Task 4: PR
 
-- [ ] Push `feature/doctor-streaming`, open PR vs `develop` with test plan and link to design spec
+- [x] Push `feature/doctor-streaming`, open PR vs `develop` with test plan and link to design spec

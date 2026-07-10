@@ -6,7 +6,7 @@
  */
 
 import { makeClients } from "../../../../../dist/backend/src/aws/clients.js";
-import { streamDoctorChecks } from "../../../../../dist/backend/src/commands/doctor.js";
+import { streamDoctorChecks, type DoctorStreamEvent } from "../../../../../dist/backend/src/commands/doctor.js";
 import { resolveEnv } from "../../../../../dist/backend/src/config/environments.js";
 
 export const runtime = "nodejs";
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const write = (value: unknown) => {
+      const write = (value: DoctorStreamEvent) => {
         controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`));
       };
       try {
@@ -27,18 +27,19 @@ export async function GET(request: Request) {
           write(event);
         }
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
         write({
           type: "done",
           ok: false,
           env: env.key,
-          error: error instanceof Error ? error.message : String(error),
+          error: message.split("\n")[0] ?? "Doctor stream failed",
         });
       } finally {
         controller.close();
       }
     },
     cancel() {
-      // Client disconnected; generator stops on next aborted check via signal in loop.
+      // Stops consuming the generator between yields; in-flight AWS calls may still finish.
     },
   });
 

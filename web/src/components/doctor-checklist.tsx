@@ -8,22 +8,12 @@ import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-
-type RowStatus = "pending" | "ok" | "fail" | "skipped";
-
-interface CheckRow {
-  readonly name: string;
-  status: RowStatus;
-  detail: string;
-}
-
-type StreamEvent =
-  | { type: "check"; name: string; ok: boolean; detail: string }
-  | { type: "done"; ok: boolean; env: string; error?: string };
-
-function pendingRows(checkNames: readonly string[]): CheckRow[] {
-  return checkNames.map((name) => ({ name, status: "pending" as const, detail: "Waiting…" }));
-}
+import {
+  applyDoctorStreamEvent,
+  pendingDoctorRows,
+  type DoctorRow,
+  type DoctorUiEvent,
+} from "@/lib/doctor-stream-ui";
 
 export function DoctorChecklist({
   checkNames,
@@ -60,7 +50,7 @@ function DoctorChecklistStream({
   checkNames: readonly string[];
   profile: string;
 }) {
-  const [rows, setRows] = useState<CheckRow[]>(() => pendingRows(checkNames));
+  const [rows, setRows] = useState<DoctorRow[]>(() => pendingDoctorRows(checkNames));
   const [error, setError] = useState<string | null>(null);
   const [doneOk, setDoneOk] = useState<boolean | null>(null);
   const [running, setRunning] = useState(true);
@@ -85,44 +75,26 @@ function DoctorChecklistStream({
           buffer = lines.pop() ?? "";
           for (const line of lines) {
             if (!line.trim()) continue;
-            applyEvent(JSON.parse(line) as StreamEvent);
+            applyEvent(JSON.parse(line) as DoctorUiEvent);
           }
         }
-        if (buffer.trim()) applyEvent(JSON.parse(buffer) as StreamEvent);
+        if (buffer.trim()) applyEvent(JSON.parse(buffer) as DoctorUiEvent);
       } catch (loadError) {
         if ((loadError as Error).name === "AbortError") return;
         setError(loadError instanceof Error ? loadError.message : String(loadError));
         setDoneOk(false);
-        setRows((current) =>
-          current.map((row) => (row.status === "pending" ? { ...row, status: "skipped", detail: "Skipped" } : row)),
-        );
+        setRows((current) => applyDoctorStreamEvent(current, { type: "done", ok: false, env: "staging", error: "client" }));
       } finally {
         if (!controller.signal.aborted) setRunning(false);
       }
     })();
 
-    function applyEvent(event: StreamEvent) {
-      if (event.type === "check") {
-        setRows((current) =>
-          current.map((row) =>
-            row.name === event.name
-              ? { ...row, status: event.ok ? "ok" : "fail", detail: event.detail }
-              : row,
-          ),
-        );
-        return;
-      }
+    function applyEvent(event: DoctorUiEvent) {
       if (event.type === "done") {
         setDoneOk(event.ok);
         if (event.error) setError(event.error);
-        setRows((current) => {
-          const failedCredentials = current.some((row) => row.name === "credentials" && row.status === "fail");
-          if (!failedCredentials) return current;
-          return current.map((row) =>
-            row.status === "pending" ? { ...row, status: "skipped", detail: "Skipped after credentials failure" } : row,
-          );
-        });
       }
+      setRows((current) => applyDoctorStreamEvent(current, event));
     }
 
     return () => controller.abort();
@@ -130,7 +102,6 @@ function DoctorChecklistStream({
 
   const completed = rows.filter((row) => row.status !== "pending").length;
   const total = rows.length;
-  const overallOk = doneOk === true;
 
   return (
     <>
@@ -151,7 +122,11 @@ function DoctorChecklistStream({
               <CardTitle>Preflight readiness</CardTitle>
               <CardDescription>Credential, infrastructure, service, and health checks</CardDescription>
             </div>
-            <StatusBadge ok={overallOk}>{running ? "Running" : overallOk ? "Ready" : "Attention"}</StatusBadge>
+            {running || doneOk === null ? (
+              <StatusBadge ok>Running</StatusBadge>
+            ) : (
+              <StatusBadge ok={doneOk}>{doneOk ? "Ready" : "Attention"}</StatusBadge>
+            )}
           </div>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -181,7 +156,7 @@ function DoctorChecklistStream({
   );
 }
 
-function RowIcon({ status }: { status: RowStatus }) {
+function RowIcon({ status }: { status: DoctorRow["status"] }) {
   if (status === "ok") return <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-400" />;
   if (status === "fail") return <XCircle className="mt-0.5 size-4 shrink-0 text-amber-400" />;
   if (status === "skipped") return <MinusCircle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />;
