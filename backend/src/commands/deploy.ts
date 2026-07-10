@@ -299,7 +299,13 @@ export async function deployBackend(
       reporter.stageFailed('smoke', `Rollback to ${shortArn(preDeployLive)} did NOT verify — check the service NOW.`);
       if (migrationApplied) logForwardOnlyNotice(reporter, preDeployLive, false);
     }
-    return { ok: false, failedStage: 'smoke', deployedTaskDef: newTaskDef, rolledBackTo: preDeployLive, preDeployLive };
+    return {
+      ok: false,
+      failedStage: 'smoke',
+      deployedTaskDef: newTaskDef,
+      ...(reverted ? { rolledBackTo: preDeployLive } : {}),
+      preDeployLive,
+    };
   }
 
   reporter.stageDone('smoke', probeSummary);

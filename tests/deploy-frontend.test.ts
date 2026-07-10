@@ -162,6 +162,7 @@ test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps
   const artifactBuf = await packArtifact(src);
 
   let putIndexMetadata: Record<string, string> | undefined;
+  let rejectInvalidation = false;
   const sends: string[] = [];
   const clients = {
     sts: { send: () => Promise.resolve({ Account: env.accountId }) },
@@ -196,6 +197,7 @@ test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps
       send: (cmd: { constructor: { name: string } }) => {
         if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
         if (cmd.constructor.name === 'CreateInvalidationCommand') {
+          if (rejectInvalidation) return Promise.reject(new Error('AccessDenied invalidation'));
           return Promise.resolve({ Invalidation: { Id: 'INV123' } });
         }
         return Promise.resolve({});
@@ -217,6 +219,23 @@ test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps
   assert.equal(result.uploaded, 2);
   assert.equal(result.invalidationId, 'INV123');
   assert.deepEqual(putIndexMetadata, { 'uct-version': '1.9.0+artifact.abc1234' });
+
+  rejectInvalidation = true;
+  const failed = await deployFrontendFromArtifact(clients, env, {
+    app: 'cac',
+    artifactKey: 'frontend/cac/develop-abc1234-staging.tar.gz',
+  });
+  const records = readFileSync(auditLogPath(), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as AuditRecord);
+  const failedAudit = records.at(-1)!;
+
+  assert.equal(failed.ok, false);
+  assert.equal(failed.failedStage, 'invalidate');
+  assert.equal(failed.distributionId, env.frontends.apps.cac!.distributionId);
+  assert.ok(failedAudit.detail?.includes(`bucket=${env.frontends.apps.cac!.bucket}`));
+  assert.ok(failedAudit.detail?.includes(`dist=${env.frontends.apps.cac!.distributionId}`));
 });
 
 test('deployFrontendFromArtifact: a HeadObject throw right after a successful download does not leak the unpacked temp dir', async () => {
