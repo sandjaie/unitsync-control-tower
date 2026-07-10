@@ -11,7 +11,7 @@ describe('deploymentStages', () => {
       'running',
     );
     assert.deepEqual(stages.map(({ status }) => status), [
-      'pending', 'succeeded', 'pending', 'succeeded', 'running', 'pending', 'pending', 'pending', 'pending',
+      'succeeded', 'succeeded', 'succeeded', 'succeeded', 'running', 'pending', 'pending', 'pending', 'pending',
     ]);
   });
 

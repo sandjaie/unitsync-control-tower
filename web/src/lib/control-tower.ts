@@ -1,6 +1,9 @@
 import "server-only";
 
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { auditLogPath, type AuditRecord } from "../../../dist/backend/src/audit.js";
 import { makeClients } from "../../../dist/backend/src/aws/clients.js";
@@ -13,6 +16,13 @@ import { fetchStatusSnapshot, type StatusSnapshot } from "../../../dist/backend/
 import { resolveEnv } from "../../../dist/backend/src/config/environments.js";
 
 const environment = resolveEnv("staging");
+const rootPackage = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../package.json"), "utf8"),
+) as { version: string };
+
+export function loadShellChrome(): { region: string; version: string } {
+  return { region: environment.region, version: rootPackage.version };
+}
 
 export async function loadOverview(): Promise<{
   environment: typeof environment;

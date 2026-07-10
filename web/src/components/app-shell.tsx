@@ -63,7 +63,15 @@ function isActivePath(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  children,
+  region,
+  version,
+}: {
+  children: React.ReactNode;
+  region: string;
+  version: string;
+}) {
   const pathname = usePathname();
 
   return (
@@ -86,10 +94,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <ThemeToggle />
             <Badge variant="outline" className="hidden sm:inline-flex">
               <Activity data-icon="inline-start" />
-              ap-south-1
+              {region}
             </Badge>
             <Badge variant="secondary" className="font-mono text-[10px]">
-              uct v0.4.0
+              uct v{version}
             </Badge>
           </div>
         </header>

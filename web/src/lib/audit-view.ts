@@ -1,4 +1,5 @@
-import type { AuditRecord } from "../../../backend/src/audit.js";
+import type { AuditRecord } from "../../../dist/backend/src/audit.js";
+import { stageLabel } from "./stage-labels";
 
 export interface AuditView {
   readonly title: string;
@@ -7,22 +8,6 @@ export interface AuditView {
   readonly result: string;
   readonly facts: readonly { readonly label: string; readonly value: string }[];
 }
-
-const stageLabels: Record<string, string> = {
-  gate: "configuration gate",
-  preflight: "AWS preflight",
-  build: "artifact download",
-  sync: "S3 publish",
-  invalidate: "CloudFront invalidation",
-  "migration-safety": "migration safety review",
-  "secret-preflight": "secret preflight",
-  migrate: "database migration",
-  roll: "ECS rollout",
-  "circuit-breaker-rollback": "circuit-breaker rollback",
-  "post-roll-verify": "rollout verification",
-  "rollout-timeout": "rollout timeout",
-  smoke: "health checks",
-};
 
 export function auditView(record: AuditRecord): AuditView {
   const artifact = record.artifact ? artifactIdentity(record.artifact) : null;
@@ -164,11 +149,6 @@ function fallbackFailedStage(record: AuditRecord): string | undefined {
   if (record.action === "prune") return "task-definition cleanup";
   if (record.detail?.startsWith("threw: ")) return "operation error";
   return undefined;
-}
-
-function stageLabel(stage: string | undefined): string {
-  if (!stage) return "unknown stage";
-  return stageLabels[stage] ?? stage.replaceAll("-", " ");
 }
 
 function revision(arn: string | undefined): string | undefined {

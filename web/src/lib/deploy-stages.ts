@@ -1,3 +1,12 @@
+/**
+ * File: web/src/lib/deploy-stages.ts
+ * Purpose: Infer deployment flight-path stage status from reporter log lines.
+ * Consumers: web/src/components/deploy-operation-dialog.tsx, tests/deploy-stages.test.ts
+ * Feature: UnitSync control tower web operations.
+ */
+
+import { stageLabel } from "./stage-labels";
+
 export type DeploymentAction = "deploy" | "migrate" | "rollback" | "prune" | "deploy-cac" | "deploy-platform";
 export type DeploymentStageStatus = "pending" | "running" | "succeeded" | "failed";
 
@@ -7,32 +16,27 @@ export interface DeploymentStage {
   readonly status: DeploymentStageStatus;
 }
 
-const STAGES: Record<DeploymentAction, ReadonlyArray<readonly [string, string]>> = {
+const STAGE_IDS: Record<DeploymentAction, readonly string[]> = {
   deploy: [
-    ["migration-plan", "Check database state"],
-    ["migration-safety", "Review migrations"],
-    ["secret-preflight", "Verify secrets"],
-    ["migrate", "Run Flyway"],
-    ["register", "Register backend"],
-    ["roll", "Roll ECS service"],
-    ["verify", "Verify revision"],
-    ["smoke", "Run smoke checks"],
-    ["prune", "Prune revisions"],
+    "migration-plan",
+    "migration-safety",
+    "secret-preflight",
+    "migrate",
+    "register",
+    "roll",
+    "verify",
+    "smoke",
+    "prune",
   ],
-  migrate: [
-    ["migration-plan", "Check database state"],
-    ["migration-safety", "Review migrations"],
-    ["migrate", "Run Flyway"],
-    ["prune", "Prune revisions"],
-  ],
-  "deploy-cac": [["build", "Prepare artifact"], ["sync", "Publish files"], ["invalidate", "Refresh CDN"]],
-  "deploy-platform": [["build", "Prepare artifact"], ["sync", "Publish files"], ["invalidate", "Refresh CDN"]],
-  rollback: [["roll", "Roll back service"]],
-  prune: [["prune", "Prune revisions"]],
+  migrate: ["migration-plan", "migration-safety", "migrate", "prune"],
+  "deploy-cac": ["build", "sync", "invalidate"],
+  "deploy-platform": ["build", "sync", "invalidate"],
+  rollback: ["roll"],
+  prune: ["prune"],
 };
 
 export function isDeploymentAction(action: string): action is DeploymentAction {
-  return action in STAGES;
+  return action in STAGE_IDS;
 }
 
 export function deploymentStages(
@@ -40,18 +44,19 @@ export function deploymentStages(
   log: string,
   runStatus: "running" | "succeeded" | "failed",
 ): DeploymentStage[] {
-  const stages = STAGES[action];
-  const seen = stages.map(([id]) => log.includes(`[${id}]`));
+  const ids = STAGE_IDS[action];
+  const seen = ids.map((id) => log.includes(`[${id}]`));
   const current = seen.lastIndexOf(true);
 
-  return stages.map(([id, label], index) => {
+  return ids.map((id, index) => {
+    const label = stageLabel(id);
     let status: DeploymentStageStatus = "pending";
-    if (seen[index] && index < current) status = "succeeded";
+    if (current >= 0 && index < current) status = "succeeded";
     if (index === current) {
       status = runStatus === "running" ? "running" : runStatus;
       if (log.includes(`[${id}] FAILED:`)) status = "failed";
     }
-    if (runStatus === "succeeded" && seen[index]) status = "succeeded";
+    if (runStatus === "succeeded" && current >= 0 && index <= current) status = "succeeded";
     return { id, label, status };
   });
 }

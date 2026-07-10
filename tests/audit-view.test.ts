@@ -135,7 +135,7 @@ describe('auditView', () => {
 
     assert.equal(view.title, 'CAC frontend');
     assert.equal(view.version, 'develop-abc1234-staging');
-    assert.equal(view.result, 'Failed · artifact download');
+    assert.equal(view.result, 'Failed · artifact prepare');
   });
 
   it('does not present an unverified manual rollback target as live', () => {

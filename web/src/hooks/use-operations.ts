@@ -20,15 +20,28 @@ export function useOperations() {
   useEffect(() => {
     if (!selected) return;
     void fetch(`/api/operations/${selected.id}`, { cache: "no-store" })
-      .then((response) => response.json())
-      .then((body: { log?: string }) => setRunLog({ id: selected.id, value: body.log ?? "" }));
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Could not load operation log (${response.status}).`);
+        return response.json() as Promise<{ log?: string }>;
+      })
+      .then((body) => {
+        setRunLog({ id: selected.id, value: body.log ?? "" });
+      })
+      .catch((loadError: unknown) => {
+        setError(loadError instanceof Error ? loadError.message : String(loadError));
+      });
   }, [selected, runs]);
 
   async function refreshRuns() {
-    const response = await fetch("/api/operations", { cache: "no-store" });
-    const body = (await response.json()) as { runs?: OperationRun[] };
-    setRuns(body.runs ?? []);
-    setSelected((current) => (current ? (body.runs?.find((run) => run.id === current.id) ?? current) : current));
+    try {
+      const response = await fetch("/api/operations", { cache: "no-store" });
+      if (!response.ok) throw new Error(`Could not refresh operations (${response.status}).`);
+      const body = (await response.json()) as { runs?: OperationRun[] };
+      setRuns(body.runs ?? []);
+      setSelected((current) => (current ? (body.runs?.find((run) => run.id === current.id) ?? current) : current));
+    } catch (refreshError) {
+      setError(refreshError instanceof Error ? refreshError.message : String(refreshError));
+    }
   }
 
   async function launch(input: {
@@ -60,7 +73,30 @@ export function useOperations() {
     }
   }
 
+  async function abandon(confirmation: string) {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/operations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ abandon: true, confirmation }),
+      });
+      const body = (await response.json()) as { run?: OperationRun; error?: string };
+      if (!response.ok || !body.run) throw new Error(body.error ?? "Could not abandon the running operation.");
+      setSelected(body.run);
+      await refreshRuns();
+      return body.run;
+    } catch (abandonError) {
+      setError(abandonError instanceof Error ? abandonError.message : String(abandonError));
+      return null;
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return {
+    abandon,
     error,
     log: selected && runLog.id === selected.id ? runLog.value : "",
     launch,
