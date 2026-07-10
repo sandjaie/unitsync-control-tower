@@ -1,15 +1,22 @@
+/**
+ * File: web/src/components/latest-build.tsx
+ * Purpose: Show the latest web-launched build and its live output.
+ * Consumers: web/src/components/build-launcher.tsx
+ * Feature: UnitSync control tower history page.
+ */
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, useEffect } from "react";
 import { Box, Database, PackageCheck } from "lucide-react";
 
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { latestBuildRun } from "@/lib/build-actions";
 import type { OperationRun } from "@/lib/operation-runs";
 
-export function OperationRunMonitor({
+export function LatestBuild({
   runs,
   selected,
   log,
@@ -20,60 +27,49 @@ export function OperationRunMonitor({
   log: string;
   onSelect: (run: OperationRun) => void;
 }) {
-  return (
-    <div className="grid gap-4 xl:grid-cols-[0.8fr_1.2fr]">
-      <Card className="border-border/70 bg-card/70">
-        <CardHeader>
-          <CardTitle>Operation runs</CardTitle>
-          <CardDescription>Local Control Tower operations</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-2">
-          {runs.length ? runs.map((run) => (
-            <button
-              key={run.id}
-              type="button"
-              onClick={() => onSelect(run)}
-              className="flex w-full items-center justify-between rounded-md border border-border/60 bg-background/30 p-3 text-left transition-colors hover:bg-accent"
-            >
-              <div>
-                <p className="text-sm font-medium capitalize">{run.action.replaceAll("-", " ")}</p>
-                <p className="font-mono text-[11px] text-muted-foreground">{run.buildVersion ?? run.outputs?.[0]?.version ?? run.source?.kind ?? run.id}</p>
-              </div>
-              <StatusBadge ok={run.status === "succeeded"}>{run.status}</StatusBadge>
-            </button>
-          )) : <p className="text-sm text-muted-foreground">No web-launched runs yet.</p>}
-        </CardContent>
-      </Card>
+  const run = latestBuildRun(runs);
 
-      <Card className="min-w-0 border-border/70 bg-card/70">
-        <CardHeader>
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <CardTitle>Run output</CardTitle>
-              <CardDescription>{selected ? selected.id : "Select a run"}</CardDescription>
-            </div>
-            {selected ? <StatusBadge ok={selected.status === "succeeded"}>{selected.status}</StatusBadge> : null}
+  useEffect(() => {
+    const latest = latestBuildRun(runs);
+    if (latest && selected?.id !== latest.id) onSelect(latest);
+  }, [runs, selected, onSelect]);
+
+  return (
+    <Card className="min-w-0 border-border/70 bg-card/70">
+      <CardHeader>
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <CardTitle>Latest build</CardTitle>
+            {run ? (
+              <CardDescription>
+                <span className="capitalize">{run.action.replaceAll("-", " ")}</span> · {run.id}
+              </CardDescription>
+            ) : null}
           </div>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          {selected?.status === "failed" && selected.error ? (
-            <Alert variant="destructive">
-              <AlertTitle>Operation failed</AlertTitle>
-              <AlertDescription>{selected.error}</AlertDescription>
-            </Alert>
-          ) : null}
-          {selected?.outputs?.length ? <BuildOutputSummary run={selected} /> : null}
-          {selected?.status === "succeeded" && selected.action.startsWith("build") && !selected.outputs?.length ? (
-            <p className="text-xs text-muted-foreground">
-              This run predates structured build receipts. New successful builds list their published outputs here.
-            </p>
-          ) : null}
+          {run ? <StatusBadge ok={run.status === "succeeded"}>{run.status}</StatusBadge> : null}
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {!run ? <p className="text-sm text-muted-foreground">No builds yet.</p> : null}
+        {run?.status === "failed" && run.error ? (
+          <Alert variant="destructive">
+            <AlertTitle>Build failed</AlertTitle>
+            <AlertDescription>{run.error}</AlertDescription>
+          </Alert>
+        ) : null}
+        {run?.status === "succeeded" && run.outputs?.length ? <BuildOutputSummary run={run} /> : null}
+        {run?.status === "succeeded" && !run.outputs?.length ? (
+          <p className="text-xs text-muted-foreground">
+            This run predates structured build receipts. New successful builds list their published outputs here.
+          </p>
+        ) : null}
+        {run ? (
           <pre className="h-80 overflow-auto rounded-md border border-border/60 bg-black/45 p-4 font-mono text-xs leading-relaxed text-zinc-300">
-            {selected ? (log || "Waiting for output…") : "No run selected."}
+            {log || "Waiting for output…"}
           </pre>
-        </CardContent>
-      </Card>
-    </div>
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }
 
