@@ -2,7 +2,8 @@
  * File: backend/src/aws/ecr.ts
  * Purpose: ECR helpers — obtain a docker-login password for the cross-account
  *   shared registry, and look up immutable image tags and digests.
- *   Deploy refs come from buildx metadata, never a tag→digest re-lookup.
+ *   Inline build+deploy refs come from buildx metadata; published-catalog
+ *   deploys deliberately resolve immutable tags to digests.
  * Consumers: backend/src/build/docker.ts, backend/src/commands/build.ts, backend/src/commands/doctor.ts, backend/src/commands/status.ts, backend/src/control-tower.ts
  * Feature: UnitSync deploy control tower — ECR auth + tag lookup.
  */
@@ -51,10 +52,10 @@ export async function ecrLogin(clients: AwsClients, env: EnvConfig): Promise<Ecr
   };
 }
 
-// NOTE: a tag→digest re-lookup helper (`imageDigest`) used to live here. It was
-// deliberately DELETED: deploy refs must come from the digest buildx just
-// pushed (`--metadata-file`), never a mutable-tag re-lookup (UCT-3). Do not
-// reintroduce that pattern on any deploy path.
+// NOTE: the old generic tag→digest helper (`imageDigest`) was deleted. Inline
+// build+deploy refs must come from the digest buildx just pushed
+// (`--metadata-file`), never a tag re-lookup (UCT-3). Published-catalog deploys
+// resolve known immutable tags through the narrower helpers below.
 
 /** Return tags currently attached to an immutable image digest. */
 export async function imageTagsForDigest(

@@ -72,6 +72,16 @@ export function assertInlineDeployDigestProvenance(built: BuildResult): void {
   }
 }
 
+export interface DeployOrchestrationDeps {
+  readonly buildTargetsForSelection: typeof buildTargetsForSelection;
+  readonly runDeployWithBuiltImages: typeof runDeployWithBuiltImages;
+}
+
+const deployOrchestrationDeps: DeployOrchestrationDeps = {
+  buildTargetsForSelection,
+  runDeployWithBuiltImages,
+};
+
 /**
  * Build the reporter-driven deploy closure both callers hand to their view.
  * Builds the required images, extracts the immutable digest refs, rolls the
@@ -86,10 +96,18 @@ export function makeRunDeploy(
   sourceRef: SourceRef,
   pruneKeep: number,
   options: { readonly allowContractMigrations?: boolean } = {},
+  deps: DeployOrchestrationDeps = deployOrchestrationDeps,
 ): (reporter: DeployReporter) => Promise<DeployResult> {
   const requiredTargets = requiredBuildTargets(plan);
   return async (reporter: DeployReporter): Promise<DeployResult> => {
-    const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, env.key, reporter);
+    const built = await deps.buildTargetsForSelection(
+      clients,
+      env,
+      requiredTargets,
+      sourceRef,
+      env.key,
+      reporter,
+    );
     assertInlineDeployDigestProvenance(built);
     let flywayTaskDefinitionArn: string | undefined;
     if (plan.runMigrate) {
@@ -105,7 +123,7 @@ export function makeRunDeploy(
       }
       flywayTaskDefinitionArn = safety.flywayTaskDefinitionArn;
     }
-    return runDeployWithBuiltImages(clients, env, plan, built, pruneKeep, reporter, {
+    return deps.runDeployWithBuiltImages(clients, env, plan, built, pruneKeep, reporter, {
       ...(flywayTaskDefinitionArn ? { flywayTaskDefinitionArn } : {}),
     });
   };
