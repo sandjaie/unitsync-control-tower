@@ -84,8 +84,9 @@ versioned migrations, not files inferred from the live backend Git commit.
 |---|---|
 | `/` | Live service, probes, database, frontend, and audit overview |
 | `/health` | Doctor/preflight checks (NDJSON live stream) |
-| `/build` | Select a live UnitSync branch or release tag and publish immutable backend/Flyway or frontend artifacts |
+| `/build` | Select a live UnitSync branch or release tag, publish immutable artifacts, and monitor the latest build |
 | `/deploy` | Search, select, and deploy the complete live ECR backend/Flyway or per-app S3 artifact catalogs; source is never rebuilt |
+| `/history` | Build and deploy history (web build runs + 30-day deploy audits) |
 | `/deployments` | Compatibility redirect to `/deploy` |
 | `/logs` | Recent backend CloudWatch logs |
 | `/resources` | Non-secret committed environment identifiers |

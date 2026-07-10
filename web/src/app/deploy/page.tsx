@@ -8,19 +8,11 @@
 import type { Metadata } from "next";
 import { Rocket } from "lucide-react";
 
-import { DeployHistory } from "@/components/deploy-history";
 import { DeployLauncher } from "@/components/deploy-launcher";
-import { DEPLOY_HISTORY_MAX_ROWS, DEPLOY_HISTORY_SINCE_DAYS } from "@/lib/audit-records";
-import { loadAudits } from "@/lib/control-tower";
 
 export const metadata: Metadata = { title: "Deploy" };
-export const dynamic = "force-dynamic";
 
-export default async function DeployPage() {
-  const audits = await loadAudits({
-    sinceDays: DEPLOY_HISTORY_SINCE_DAYS,
-    limit: DEPLOY_HISTORY_MAX_ROWS,
-  });
+export default function DeployPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -34,7 +26,6 @@ export default async function DeployPage() {
       </div>
 
       <DeployLauncher />
-      <DeployHistory audits={audits} sinceDays={DEPLOY_HISTORY_SINCE_DAYS} />
     </div>
   );
 }

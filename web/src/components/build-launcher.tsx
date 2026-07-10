@@ -3,8 +3,8 @@
 import { useState } from "react";
 import { Boxes, Hammer, MonitorUp, TerminalSquare } from "lucide-react";
 
+import { LatestBuild } from "@/components/latest-build";
 import { OperationConfirm } from "@/components/operation-confirm";
-import { OperationRunMonitor } from "@/components/operation-run-monitor";
 import { SourceRefPicker } from "@/components/source-ref-picker";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -72,7 +72,7 @@ export function BuildLauncher() {
         ))}
       </div>
 
-      <OperationRunMonitor
+      <LatestBuild
         runs={operations.runs}
         selected={operations.selected}
         log={operations.log}

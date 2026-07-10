@@ -122,7 +122,7 @@ export function abandonActiveOperation(confirmation: string): OperationRun {
   return markFailed(active, "Abandoned by operator. In-flight AWS work may still be running until the local execute finishes.");
 }
 
-export function listOperationRuns(limit = 20): OperationRun[] {
+export function listOperationRuns(limit = 50): OperationRun[] {
   reconcileAll();
   if (!existsSync(runsDir())) return [];
   return readdirSync(runsDir())
