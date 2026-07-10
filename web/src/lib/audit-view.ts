@@ -27,20 +27,18 @@ const stageLabels: Record<string, string> = {
 export function auditView(record: AuditRecord): AuditView {
   const artifact = record.artifact ? artifactIdentity(record.artifact) : null;
   const recordedFrontends = record.components?.filter((component) => component === "cac" || component === "platform") ?? [];
-  const legacyFrontend = legacyFrontendComponent(record.detail);
+  const legacyFrontend = legacyFrontendDetail(record.detail);
   const frontendComponents = artifact
     ? [artifact.app]
     : recordedFrontends.length
       ? [...new Set(recordedFrontends)]
-      : legacyFrontend
-        ? [legacyFrontend]
-        : [];
+      : legacyFrontend.components;
   const frontend = frontendComponents.length ? {
     components: frontendComponents,
     version: record.sourceRefLabel ?? record.gitSha?.slice(0, 7) ?? "Unversioned release",
   } : null;
   if (artifact && frontend) frontend.version = artifact.version;
-  const failedStage = record.failedStage ?? legacyFrontendStage(record.detail) ?? fallbackFailedStage(record);
+  const failedStage = record.failedStage ?? legacyFrontend.failedStage ?? fallbackFailedStage(record);
   const title = frontend
     ? frontendTitle(frontend.components)
     : record.action === "migrate"
@@ -128,13 +126,23 @@ function artifactIdentity(key: string): { app: string; version: string } {
   };
 }
 
-function legacyFrontendStage(detail: string | undefined): string | undefined {
-  return detail?.match(/^(?:cac|platform):([^\s;]+)/)?.[1]?.replace("ok", "") || undefined;
-}
-
-function legacyFrontendComponent(detail: string | undefined): "cac" | "platform" | undefined {
-  const component = detail?.match(/^(cac|platform):/)?.[1];
-  return component === "cac" || component === "platform" ? component : undefined;
+function legacyFrontendDetail(detail: string | undefined): {
+  readonly components: readonly ("cac" | "platform")[];
+  readonly failedStage?: string;
+} {
+  const segments = detail?.split(/;\s*(?=(?:cac|platform):)/) ?? [];
+  const parsed = segments.flatMap((segment) => {
+    const match = segment.match(/^(cac|platform):\s*([^\s;]+)/);
+    return match ? [{ component: match[1] as "cac" | "platform", state: match[2] ?? "" }] : [];
+  });
+  const failed = parsed.find(({ state }) => state !== "ok" && state !== "deployed");
+  const currentFailure = failed && segments
+    .find((segment) => segment.startsWith(`${failed.component}:`))
+    ?.match(/:\s*failed at ([^\s;]+)/)?.[1];
+  return {
+    components: [...new Set(parsed.map(({ component }) => component))],
+    ...(failed ? { failedStage: currentFailure ?? failed.state } : {}),
+  };
 }
 
 function frontendLabel(component: string): string {

@@ -86,6 +86,30 @@ describe('auditView', () => {
     assert.equal(view.version, 'develop (tip)');
   });
 
+  it('recognizes every frontend in a successful combined legacy record', () => {
+    const view = auditView({
+      ...base,
+      sourceRefLabel: 'develop (tip)',
+      detail: 'cac:ok bucket=cac-bucket dist=cac-dist inv=cac-inv; platform:ok bucket=platform-bucket dist=platform-dist inv=platform-inv',
+    });
+
+    assert.equal(view.title, 'CAC + Platform frontends');
+    assert.equal(view.result, 'Succeeded');
+  });
+
+  it('shows the failed component stage in a combined legacy record', () => {
+    const view = auditView({
+      ...base,
+      ok: false,
+      sourceRefLabel: 'develop (tip)',
+      detail: 'cac:ok bucket=cac-bucket dist=cac-dist inv=cac-inv; platform:invalidate bucket=platform-bucket dist=platform-dist inv=-',
+    });
+
+    assert.equal(view.title, 'CAC + Platform frontends');
+    assert.equal(view.result, 'Failed · CloudFront invalidation');
+    assert.match(view.summary, /Stopped during CloudFront invalidation/);
+  });
+
   it('names a frontend artifact and its exact failed stage', () => {
     const view = auditView({
       ...base,
