@@ -1,7 +1,7 @@
 /**
  * File: web/src/lib/build-actions.ts
  * Purpose: Shared predicates for web build operation runs.
- * Consumers: web/src/components/latest-build.tsx, tests/build-actions.test.ts
+ * Consumers: web/src/components/latest-build.tsx, web/src/components/build-history.tsx, tests/build-actions.test.ts
  * Feature: UnitSync control tower history page.
  */
 

@@ -1,7 +1,7 @@
 /**
  * File: web/src/components/deploy-history.tsx
  * Purpose: Filterable deployment audit table for a bounded recent window.
- * Consumers: web/src/app/deploy/page.tsx
+ * Consumers: web/src/components/history-tabs.tsx
  * Feature: UnitSync control tower deploy history filters.
  */
 

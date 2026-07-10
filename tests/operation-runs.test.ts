@@ -87,6 +87,22 @@ describe("operation-runs", () => {
     assert.match(runs[0]?.error ?? "", /exited before completion/);
   });
 
+  it("lists up to 50 recent runs by default", () => {
+    const home = process.env.UCT_HOME!;
+    for (let index = 0; index < 55; index += 1) {
+      writeStaleRunning(home, {
+        id: `${1_700_000_000_000 + index}-abcd1234`,
+        status: "succeeded",
+        finishedAt: new Date(1_700_000_000_000 + index).toISOString(),
+      });
+    }
+
+    const runs = listOperationRuns();
+
+    assert.equal(runs.length, 50);
+    assert.equal(runs[0]?.id, "1700000000054-abcd1234");
+  });
+
   it("reconciles a running run with a live pid but stale heartbeat when not in-flight", () => {
     const home = process.env.UCT_HOME!;
     writeStaleRunning(home, {

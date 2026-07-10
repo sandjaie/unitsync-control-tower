@@ -1,7 +1,7 @@
 /**
  * File: web/src/components/latest-build.tsx
  * Purpose: Show the latest web-launched build and its live output.
- * Consumers: web/src/components/build-launcher.tsx
+ * Consumers: web/src/components/build-launcher.tsx, web/src/components/build-history.tsx
  * Feature: UnitSync control tower history page.
  */
 "use client";
@@ -51,25 +51,31 @@ export function LatestBuild({
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {!run ? <p className="text-sm text-muted-foreground">No builds yet.</p> : null}
-        {run?.status === "failed" && run.error ? (
-          <Alert variant="destructive">
-            <AlertTitle>Build failed</AlertTitle>
-            <AlertDescription>{run.error}</AlertDescription>
-          </Alert>
-        ) : null}
-        {run?.status === "succeeded" && run.outputs?.length ? <BuildOutputSummary run={run} /> : null}
-        {run?.status === "succeeded" && !run.outputs?.length ? (
-          <p className="text-xs text-muted-foreground">
-            This run predates structured build receipts. New successful builds list their published outputs here.
-          </p>
-        ) : null}
-        {run ? (
-          <pre className="h-80 overflow-auto rounded-md border border-border/60 bg-black/45 p-4 font-mono text-xs leading-relaxed text-zinc-300">
-            {log || "Waiting for output…"}
-          </pre>
-        ) : null}
+        {run ? <BuildRunDetail run={run} log={log} /> : null}
       </CardContent>
     </Card>
+  );
+}
+
+export function BuildRunDetail({ run, log }: { run: OperationRun; log: string }) {
+  return (
+    <>
+      {run.status === "failed" && run.error ? (
+        <Alert variant="destructive">
+          <AlertTitle>Build failed</AlertTitle>
+          <AlertDescription>{run.error}</AlertDescription>
+        </Alert>
+      ) : null}
+      {run.status === "succeeded" && run.outputs?.length ? <BuildOutputSummary run={run} /> : null}
+      {run.status === "succeeded" && !run.outputs?.length ? (
+        <p className="text-xs text-muted-foreground">
+          This run predates structured build receipts. New successful builds list their published outputs here.
+        </p>
+      ) : null}
+      <pre className="h-80 overflow-auto rounded-md border border-border/60 bg-black/45 p-4 font-mono text-xs leading-relaxed text-zinc-300">
+        {log || "Waiting for output…"}
+      </pre>
+    </>
   );
 }
 
@@ -137,7 +143,7 @@ function outputTitle(output: NonNullable<OperationRun["outputs"]>[number]): stri
   return output.target === "cac" ? "Community Admin" : "Platform Admin";
 }
 
-function sourceLabel(run: OperationRun): string {
+export function sourceLabel(run: OperationRun): string {
   if (!run.source) return "the selected source";
   switch (run.source.kind) {
     case "develop": return "develop";

@@ -8,6 +8,7 @@ import {
   FileText,
   GalleryVerticalEnd,
   HeartPulse,
+  History,
   LayoutGrid,
   Package,
   Server,
@@ -54,6 +55,7 @@ const navGroups: { title: string; items: NavItem[] }[] = [
     items: [
       { href: "/build", label: "Build", icon: Package },
       { href: "/deploy", label: "Deploy", icon: CloudUpload },
+      { href: "/history", label: "History", icon: History },
       { href: "/resources", label: "Resources", icon: Server },
     ],
   },
