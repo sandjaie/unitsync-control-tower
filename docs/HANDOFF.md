@@ -90,9 +90,11 @@ managed clone before it builds. The CLI retains its complete `--ref` and
 
 ```bash
 npm run verify
-npm run web:verify
 pre-commit run --all-files
 ```
+
+`npm run verify` already includes `web:verify`. Do not treat `npm test` alone as
+merge-ready — see Local Sanity Gates in `docs/agent-workflow.md`.
 
 Before a UnitSync application release, also run
 `npm run verify:infra-contract` with current staging outputs.

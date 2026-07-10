@@ -44,7 +44,21 @@ Use the user's full question as the query, omit secrets from queries, and do not
 
 ## Commands
 
-Use these local checks before handing work back:
+**Every commit** (also enforced by pre-commit): lint, typecheck, and `npm test`. Keep this
+tier fast — do not move the full web production build into pre-commit.
+
+**Before opening a PR, after review fixes, and before merge**, run the full gate:
+
+```bash
+npm run verify
+pre-commit run --all-files
+```
+
+`npm run verify` is the merge-blocking local check: backend/CLI lint, tests, typechecks,
+build/install smoke test, and web lint/typecheck/production build. Record its result in the
+PR body. `npm test` alone is not enough to merge.
+
+Individual pieces when debugging:
 
 ```bash
 npm run lint
@@ -52,10 +66,7 @@ npm test
 npm run typecheck
 npm run build
 npm run web:verify
-pre-commit run --all-files
 ```
-
-Use `npm run verify` for the full npm-only gate: backend/CLI lint, tests, typechecks, build/install smoke test, and the web lint/typecheck/production build.
 
 Before a UnitSync application release, run `npm run verify:infra-contract`. It compares
 the live `unitsync-aws-infra` flat staging outputs with `backend/src/config/environments.ts`.

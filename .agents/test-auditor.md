@@ -53,6 +53,13 @@ Required on every PR, before merge into `develop`.
 - No newly skipped, commented-out, or `.only`-scoped tests.
 - `npm test` and `npm run test:typecheck` pass from a clean checkout of the branch.
 
+### Merge gate claim
+
+- Per `docs/agent-workflow.md`, merge requires `npm run verify` on the final HEAD (not
+  `npm test` alone). If the PR body claims merge-ready local verification, it must record
+  `npm run verify` (or an explicit user-approved exception). Claiming only `npm test` /
+  pre-commit for a merge-ready PR is a Medium finding.
+
 ### Gates and hooks
 
 - If the change alters pre-commit hooks, scripts, or CI behavior, something must exercise
