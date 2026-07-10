@@ -92,14 +92,19 @@ export function DeployLauncher({
             onOpenChange={setMonitorOpen}
             onSelect={operations.setSelected}
             onApproveContractMigrations={async (run) => {
+              if (!run.buildVersion) return;
               await operations.launch({
                 action: run.action,
                 allowContractMigrations: true,
                 confirmation: "staging",
-                ...(run.buildVersion ? { buildVersion: run.buildVersion } : {}),
+                buildVersion: run.buildVersion,
                 ...(run.source ? { source: run.source } : {}),
               });
             }}
+            onAbandon={async (confirmation) => {
+              await operations.abandon(confirmation);
+            }}
+            abandoning={operations.submitting}
           />
           <Button
             type="button"

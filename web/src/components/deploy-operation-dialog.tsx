@@ -28,6 +28,8 @@ export function DeployOperationDialog({
   onOpenChange,
   onSelect,
   onApproveContractMigrations,
+  onAbandon,
+  abandoning,
 }: {
   runs: OperationRun[];
   selected: OperationRun | null;
@@ -36,8 +38,11 @@ export function DeployOperationDialog({
   onOpenChange: (open: boolean) => void;
   onSelect: (run: OperationRun) => void;
   onApproveContractMigrations: (run: OperationRun) => Promise<void>;
+  onAbandon?: (confirmation: string) => Promise<void>;
+  abandoning?: boolean;
 }) {
   const [reviewText, setReviewText] = useState("");
+  const [abandonText, setAbandonText] = useState("");
   const [approving, setApproving] = useState(false);
   const deploymentRuns = runs.filter((run) => isDeploymentAction(run.action));
   const run = selected && isDeploymentAction(selected.action) ? selected : deploymentRuns[0] ?? null;
@@ -68,7 +73,10 @@ export function DeployOperationDialog({
   }
 
   function changeOpen(next: boolean) {
-    if (!next) setReviewText("");
+    if (!next) {
+      setReviewText("");
+      setAbandonText("");
+    }
     onOpenChange(next);
   }
 
@@ -142,7 +150,7 @@ export function DeployOperationDialog({
                       <Button
                         type="button"
                         variant="destructive"
-                        disabled={reviewText !== "reviewed" || approving}
+                        disabled={reviewText !== "reviewed" || approving || !run.buildVersion}
                         onClick={() => void approveContractMigrations()}
                       >
                         {approving ? "Starting…" : "Deploy after review"}
@@ -164,7 +172,34 @@ export function DeployOperationDialog({
           )}
 
           <DialogFooter className="mx-0 mb-0 px-4 py-3" showCloseButton>
-            {run?.status === "running" ? <p className="mr-auto text-xs text-muted-foreground">This operation continues if you close this window.</p> : null}
+            {run?.status === "running" ? (
+              <div className="mr-auto flex w-full max-w-xl flex-col gap-2">
+                <p className="text-xs text-muted-foreground">
+                  This operation continues if you close this window. Mark failed only stops tracking here; AWS work may keep running until the local execute finishes.
+                </p>
+                {onAbandon ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      aria-label="Abandon confirmation"
+                      className="max-w-[12rem]"
+                      value={abandonText}
+                      onChange={(event) => setAbandonText(event.target.value)}
+                      placeholder="Type staging"
+                      autoComplete="off"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={abandoning || abandonText !== "staging"}
+                      onClick={() => void onAbandon(abandonText)}
+                    >
+                      {abandoning ? "Marking failed…" : "Mark failed"}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>

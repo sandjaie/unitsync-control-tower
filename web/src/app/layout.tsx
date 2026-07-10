@@ -1,9 +1,17 @@
+/**
+ * File: web/src/app/layout.tsx
+ * Purpose: Root layout for the Control Tower console with env chrome from config.
+ * Consumers: Next.js App Router
+ * Feature: UnitSync control tower web console.
+ */
+
 import type { Metadata } from "next";
 import { Geist_Mono, Inter } from "next/font/google";
 
 import { AppShell } from "@/components/app-shell";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { loadShellChrome } from "@/lib/control-tower";
 
 import "./globals.css";
 import { cn } from "@/lib/utils";
@@ -31,6 +39,8 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const chrome = loadShellChrome();
+
   return (
     <html
       lang="en"
@@ -40,7 +50,7 @@ export default function RootLayout({
       <body className="min-h-full antialiased">
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
           <TooltipProvider>
-            <AppShell>{children}</AppShell>
+            <AppShell region={chrome.region} version={chrome.version}>{children}</AppShell>
           </TooltipProvider>
         </ThemeProvider>
       </body>

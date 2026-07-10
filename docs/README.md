@@ -34,14 +34,17 @@ unitsync-control-tower/
 │   └── src/
 │       ├── app/               Next.js App Router pages and operation APIs
 │       ├── components/        responsive shadcn operator UI
-│       └── lib/               server-only backend reads and run manager
-├── tests/                     backend and CLI regression suite
+│       ├── hooks/             client operation polling and launch helpers
+│       └── lib/               server-only reads/run manager + shared stage/audit helpers
+├── tests/                     backend, CLI, and web regression suite
 └── scripts/                   repository and release guardrails
 ```
 
 The Next.js build first compiles `backend/src` to `dist/backend`; server-only
-web modules import that compiled ESM. This keeps browser bundles clear of AWS
-SDK/runtime code while preserving one TypeScript implementation.
+web modules (`control-tower`, and the public `operation-runs` entry that wraps
+`operation-run-manager`) import that compiled ESM.
+Browser-safe helpers such as `deploy-stages` and `stage-labels` stay free of
+`server-only` so client components can import them.
 
 ## Request and operation flow
 
@@ -61,6 +64,9 @@ run metadata and logs. Successful builds persist their exact ECR image refs or
 frontend artifact keys in that metadata so the run view can render a build
 receipt without parsing log text. A dead prior process is detected and its
 unfinished run is marked failed instead of permanently blocking later work.
+A run whose Next.js process stays alive but stops heartbeating is also marked
+failed after a short TTL, and the operator can explicitly mark a stuck run
+failed from the deployment monitor.
 Deployment actions open a centered stage monitor over the catalog. Genuine
 contract-migration findings stop before Flyway and are persisted as a structured
 review request; the operator can inspect the complete log and explicitly
@@ -80,8 +86,9 @@ versioned migrations, not files inferred from the live backend Git commit.
 | `/deployments` | Compatibility redirect to `/deploy` |
 | `/logs` | Recent backend CloudWatch logs |
 | `/resources` | Non-secret committed environment identifiers |
-| `/api/operations` | Same-origin operation launch and run listing |
-| `/api/operations/[id]` | Run metadata and bounded log tail |
+| `/api/operations` | Same-origin operation launch, run listing, and abandon |
+| `/api/operations/[id]` | Run log (full log for contract-migration review) |
+| `/api/sources` | Live UnitSync branch/tag catalog for Build (credentials stay server-side) |
 
 ## Safety boundaries
 
