@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   captureReporter, clackReporter, silentReporter, type ClackSurface,
-} from '../src/ui/deploy-view/reporter.js';
+} from '../cli/src/ui/deploy-view/reporter.js';
 
 describe('captureReporter', () => {
   it('records each reporter call as a typed DeployEvent in order', () => {

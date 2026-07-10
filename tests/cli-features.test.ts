@@ -1,24 +1,26 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
-import { runAction, rejectsInteractiveDryRun, requiresAccount } from '../src/index.js';
-import { buildBackendImages } from '../src/commands/build.js';
-import { captureReporter } from '../src/ui/deploy-view/reporter.js';
-import { pruneCandidates } from '../src/aws/ecs.js';
-import { deployDryRun, rollbackDryRun, pruneDryRun } from '../src/commands/dry-run.js';
-import { showStatus, fetchStatusSnapshot } from '../src/commands/status.js';
-import { runDoctor } from '../src/commands/doctor.js';
-import type { smoke } from '../src/aws/health.js';
+import { fileURLToPath } from 'node:url';
+import { parseArgs, type ParsedArgs } from '../cli/src/cli/args.js';
+import { runAction, rejectsInteractiveDryRun, requiresAccount } from '../cli/src/index.js';
+import { buildBackendImages } from '../backend/src/commands/build.js';
+import { captureReporter } from '../cli/src/ui/deploy-view/reporter.js';
+import { pruneCandidates } from '../backend/src/aws/ecs.js';
+import { deployDryRun, rollbackDryRun, pruneDryRun } from '../cli/src/commands/dry-run.js';
+import { showStatus, fetchStatusSnapshot } from '../cli/src/commands/status.js';
+import { runDoctor } from '../cli/src/commands/doctor.js';
+import type { smoke } from '../backend/src/aws/health.js';
 import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
 
 muteStdoutForFile(); // clack note ANSI vs runner IPC (UCT-12)
 
 const env = testEnv();
 const FAMILY = 'arn:aws:ecs:ap-south-1:1:task-definition/backend-family';
+const IDENTITY_FIXTURE = fileURLToPath(new URL('./fixtures/deployment-identity.mjs', import.meta.url));
 
 const smokeGreen: typeof smoke = () =>
   Promise.resolve({
@@ -87,7 +89,7 @@ describe('uct --version', () => {
   it('prints the package.json version and exits cleanly', () => {
     const out = execFileSync(
       process.execPath,
-      ['--import', 'tsx', 'src/index.ts', '--version'],
+      ['--import', 'tsx', 'cli/src/index.ts', '--version'],
       { encoding: 'utf8', timeout: 15_000 }, // a routing regression falls into the interactive menu — fail, don't hang
     ).trim();
     const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
@@ -438,6 +440,7 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
       cwd: root,
     });
+    execFileSync('git', ['tag', 'v1.0.0'], { cwd: root });
     return root;
   }
 
@@ -452,7 +455,7 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
     ],
   };
 
-  it('deploy --dry-run (with migrate + a CONTRACT finding) mutates nothing and exits 1', async () => {
+  it('deploy --dry-run treats source-only CONTRACT findings as non-blocking hints', async () => {
     const root = appRepo(true);
     const savedExitCode = process.exitCode;
     try {
@@ -472,8 +475,9 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
         true,
         JSON.stringify(calls.map((c) => c.name)),
       );
-      // The contract finding is a blocking condition -> machine-readable exit 1.
-      assert.equal(process.exitCode, 1);
+      // Dry-run cannot run the selected Flyway image without placing an ECS
+      // task. Only the real run's Flyway-Pending plan is authoritative.
+      assert.notEqual(process.exitCode, 1);
     } finally {
       process.exitCode = savedExitCode;
       rmSync(root, { recursive: true, force: true });
@@ -542,6 +546,8 @@ describe('command-mode deploy/migrate uses the clack reporter path, never Ink', 
     mkdirSync(join(root, 'backend/src/db/migrations'), { recursive: true });
     writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
     writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+    mkdirSync(join(root, 'scripts'));
+    copyFileSync(IDENTITY_FIXTURE, join(root, 'scripts', 'deployment-identity.mjs'));
     // A clean, additive migration so the CI migration-safety preflight passes
     // (ok:true) without any interactive prompt and we reach the build step.
     writeFileSync(
@@ -553,6 +559,7 @@ describe('command-mode deploy/migrate uses the clack reporter path, never Ink', 
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
       cwd: root,
     });
+    execFileSync('git', ['tag', 'v1.0.0'], { cwd: root });
     return root;
   }
 

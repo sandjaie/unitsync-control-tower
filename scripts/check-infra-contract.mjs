@@ -9,12 +9,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ARTIFACTS_BUCKET, resolveEnv } from '../src/config/environments.ts';
+import { ARTIFACTS_BUCKET, resolveEnv } from '../backend/src/config/environments.ts';
 import {
   findInfraContractDrift,
   parseFlatInfraOutputs,
   stagingInfraContract,
-} from '../src/config/infra-contract.ts';
+} from '../backend/src/config/infra-contract.ts';
 
 const args = process.argv.slice(2);
 const inputIndex = args.indexOf('--input');

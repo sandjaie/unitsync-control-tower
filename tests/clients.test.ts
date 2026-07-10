@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { assertAccount, makeClients, isSsoExpired } from '../src/aws/clients.js';
+import { assertAccount, makeClients, isSsoExpired } from '../backend/src/aws/clients.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
 const env = testEnv();

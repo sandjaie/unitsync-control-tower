@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runAction } from '../src/index.js';
-import type { ParsedArgs } from '../src/cli/args.js';
+import { runAction } from '../cli/src/index.js';
+import type { ParsedArgs } from '../cli/src/cli/args.js';
 import { testEnv, fakeClients } from './fixtures.js';
 
 /**

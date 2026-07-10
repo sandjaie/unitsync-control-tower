@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { StatusSnapshot } from '../src/commands/status.js';
+import type { StatusSnapshot } from '../backend/src/commands/status.js';
 import {
   diffSnapshots,
   deriveEvents,
@@ -11,7 +11,7 @@ import {
   relativeAge,
   INITIAL_TRACKER,
   type StageTrackerState,
-} from '../src/ui/dashboard/snapshot-diff.js';
+} from '../cli/src/ui/dashboard/snapshot-diff.js';
 
 const ARN_A = 'arn:aws:ecs:ap-south-1:1:task/cluster/aaaa1111';
 const ARN_B = 'arn:aws:ecs:ap-south-1:1:task/cluster/bbbb2222';

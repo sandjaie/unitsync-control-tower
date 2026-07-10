@@ -5,7 +5,7 @@ import {
   requiredBuildTargets,
   auditActionFor,
   type DeployPlan,
-} from '../src/commands/deploy-orchestration.js';
+} from '../backend/src/commands/deploy-orchestration.js';
 
 // These pure decision functions are the part of the deploy orchestration that
 // BOTH command mode (index.ts) and interactive mode (Shell.tsx) share. They were

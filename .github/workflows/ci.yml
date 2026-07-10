@@ -1,5 +1,6 @@
 # CI quality gate: the same npm-only checks agents run locally (lint, both
-# test suites, typecheck, build, and an install-path smoke test — see
+# test suites, typecheck, builds for the shared backend/CLI and web console,
+# and an install-path smoke test — see
 # scripts/verify-install.mjs, all invoked via `npm run verify`) plus a
 # server-side secret scan. Deliberately NO AWS credentials and no Docker —
 # mirrors the pre-commit doctrine that automated gates never touch cloud
@@ -27,7 +28,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
       - run: npm ci
+      - run: npm --prefix web ci
       - run: npm run verify
       # Server-side backstop for the local secret-scan hook (which a
       # --no-verify commit or unhooked clone bypasses). pipefail so a failing

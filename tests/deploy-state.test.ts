@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { DeployEvent } from '../src/ui/deploy-view/reporter.js';
-import { captureReporter } from '../src/ui/deploy-view/reporter.js';
+import type { DeployEvent } from '../cli/src/ui/deploy-view/reporter.js';
+import { captureReporter } from '../cli/src/ui/deploy-view/reporter.js';
 import {
   reduceDeployEvent, deployTone, deployDone,
   INITIAL_DEPLOY_STATE, STAGE_ORDER, type DeployViewState,
-} from '../src/ui/deploy-view/deploy-state.js';
+} from '../cli/src/ui/deploy-view/deploy-state.js';
 
 const run = (events: DeployEvent[]): DeployViewState =>
   events.reduce(reduceDeployEvent, INITIAL_DEPLOY_STATE);
@@ -59,7 +59,10 @@ describe('reduceDeployEvent', () => {
   });
 
   it('a full success sequence ends ok=true with prune done', () => {
-    const stages = ['build', 'secret-preflight', 'migrate', 'register', 'roll', 'verify', 'smoke', 'prune'] as const;
+    const stages = [
+      'build', 'migration-plan', 'migration-safety', 'secret-preflight',
+      'migrate', 'register', 'roll', 'verify', 'smoke', 'prune',
+    ] as const;
     const s = run(stages.flatMap((stage) => [
       { t: 'start', stage, label: stage },
       { t: 'done', stage, summary: `${stage} ok` },

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { deployBackend, migrateOnly, type DeployDeps } from '../src/commands/deploy.js';
-import type { smoke } from '../src/aws/health.js';
-import { captureReporter, type DeployEvent } from '../src/ui/deploy-view/reporter.js';
+import { deployBackend, migrateOnly, type DeployDeps } from '../backend/src/commands/deploy.js';
+import type { smoke } from '../backend/src/aws/health.js';
+import { captureReporter, type DeployEvent } from '../cli/src/ui/deploy-view/reporter.js';
 import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
 
 muteStdoutForFile(); // clack spinner ANSI vs runner IPC (UCT-12)

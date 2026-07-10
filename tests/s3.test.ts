@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { join } from 'node:path';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { cacheControlFor, contentTypeFor, staleKeys, syncDir, headBucket, headObject } from '../src/aws/s3.js';
+import { cacheControlFor, contentTypeFor, staleKeys, syncDir, headBucket, headObject } from '../backend/src/aws/s3.js';
 
 describe('cacheControlFor', () => {
   it('is no-cache for index.html, immutable for a fingerprinted asset', () => {

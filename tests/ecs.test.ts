@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { selectStaleTaskDefinitions } from '../src/aws/ecs.js';
+import { selectStaleTaskDefinitions } from '../backend/src/aws/ecs.js';
 
 describe('selectStaleTaskDefinitions', () => {
   it('keeps the newest revisions and returns older revisions as stale', () => {

@@ -2,7 +2,7 @@
 /**
  * File: scripts/pre-commit/check-header-consumers.mjs
  * Purpose: Enforce that source-file `Consumers:` headers tell the truth
- *   (UCT-10). For every src/**\/*.{ts,tsx} file it computes the ACTUAL importers
+ *   (UCT-10). For every backend/src + cli/src TS/TSX file it computes the ACTUAL importers
  *   from relative import statements, then requires:
  *     1. every actual importer appears (as a src-relative path) in the
  *        Consumers text, and
@@ -15,10 +15,20 @@
  * Feature: UnitSync control tower agent guardrails.
  */
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, dirname, relative, resolve, sep } from 'node:path';
 
-const SRC = resolve('src');
+const ROOT = resolve('.');
+// Hook tests exercise the checker against an isolated legacy src/ fixture.
+// The real repository uses repo-relative backend/src and cli/src paths.
+const legacySourceRoot =
+  existsSync(resolve('src')) &&
+  !existsSync(resolve('backend/src')) &&
+  !existsSync(resolve('cli/src'));
+const SOURCE_ROOTS = legacySourceRoot
+  ? [resolve('src')]
+  : [resolve('backend/src'), resolve('cli/src')];
+const KEY_ROOT = legacySourceRoot ? resolve('src') : ROOT;
 
 // Dirent-based walk: lstat semantics, so symlinks are never followed (no
 // cycles, no walking outside the repo).
@@ -30,8 +40,8 @@ function walk(dir) {
   });
 }
 
-const files = walk(SRC);
-const fileKeys = new Set(files.map((f) => relative(SRC, f).split(sep).join('/')));
+const files = SOURCE_ROOTS.flatMap(walk);
+const fileKeys = new Set(files.map((f) => relative(KEY_ROOT, f).split(sep).join('/')));
 
 // importee (src-relative, posix) -> Set of importer src-relative paths.
 // Limitation: only static relative `from '…'` imports count; dynamic import()
@@ -43,10 +53,10 @@ for (const file of files) {
   const text = readFileSync(file, 'utf8');
   for (const match of text.matchAll(IMPORT_RE)) {
     const base = match[1].replace(/\.js$/, '');
-    const baseKey = relative(SRC, resolve(dirname(file), base)).split(sep).join('/');
+    const baseKey = relative(KEY_ROOT, resolve(dirname(file), base)).split(sep).join('/');
     const key = fileKeys.has(`${baseKey}.tsx`) ? `${baseKey}.tsx` : `${baseKey}.ts`;
     if (!importers.has(key)) importers.set(key, new Set());
-    importers.get(key).add(relative(SRC, file).split(sep).join('/'));
+    importers.get(key).add(relative(KEY_ROOT, file).split(sep).join('/'));
   }
 }
 
@@ -60,11 +70,25 @@ function consumersText(text) {
 
 const PATHISH = /[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.tsx?\b/g;
 
+if (process.argv.includes('--fix')) {
+  for (const file of files) {
+    const key = relative(KEY_ROOT, file).split(sep).join('/');
+    const actual = [...(importers.get(key) ?? [])].sort();
+    const value = actual.length > 0 ? actual.join(', ') : '(none)';
+    const text = readFileSync(file, 'utf8');
+    writeFileSync(
+      file,
+      text.replace(/^ \* Consumers:[\s\S]*?^ \* Feature:/m, ` * Consumers: ${value}\n * Feature:`),
+    );
+  }
+  process.exit(0);
+}
+
 let failed = false;
 const complaints = [];
 
 for (const file of files) {
-  const key = relative(SRC, file).split(sep).join('/');
+  const key = relative(KEY_ROOT, file).split(sep).join('/');
   const text = readFileSync(file, 'utf8');
   const consumers = consumersText(text);
   if (consumers === null) continue; // header presence is check-source-headers' job

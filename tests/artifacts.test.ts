@@ -6,12 +6,11 @@ import { join } from 'node:path';
 import {
   listArtifacts,
   downloadAndUnpack,
-  artifactPickerRows,
   liveArtifactKey,
-  rollbackArtifactRows,
   type ArtifactRow,
-} from '../src/aws/artifacts.js';
-import { packArtifact } from '../src/build/frontend-artifact.js';
+} from '../backend/src/aws/artifacts.js';
+import { artifactPickerRows, rollbackArtifactRows } from '../cli/src/commands/artifact-rows.js';
+import { packArtifact } from '../backend/src/build/frontend-artifact.js';
 
 describe('listArtifacts', () => {
   it('lists env-filtered artifacts newest-first with metadata', async () => {
@@ -21,9 +20,9 @@ describe('listArtifacts', () => {
       if (cmd.constructor.name === 'ListObjectsV2Command') {
         return Promise.resolve({
           Contents: [
-            { Key: 'frontend/platform/develop-aaa1111-staging.tar.gz', LastModified: older },
-            { Key: 'frontend/platform/develop-bbb2222-staging.tar.gz', LastModified: newer },
-            { Key: 'frontend/platform/develop-ccc3333-production.tar.gz', LastModified: newer }, // wrong env → filtered
+            { Key: 'frontend/platform/stg/1.3.0-develop.gaaa1111.tar.gz', LastModified: older },
+            { Key: 'frontend/platform/stg/1.4.0-develop.gbbb2222.tar.gz', LastModified: newer },
+            { Key: 'frontend/platform/prod/1.4.0-develop.gccc3333.tar.gz', LastModified: newer }, // wrong env → filtered
           ],
           IsTruncated: false,
         });
@@ -37,8 +36,33 @@ describe('listArtifacts', () => {
     const clients = { s3: { send: fakeSend } } as never;
     const rows = await listArtifacts(clients, 'platform', 'staging');
     assert.equal(rows.length, 2); // production one filtered out
-    assert.equal(rows[0]!.key, 'frontend/platform/develop-bbb2222-staging.tar.gz'); // newest first
+    assert.equal(rows[0]!.key, 'frontend/platform/stg/1.4.0-develop.gbbb2222.tar.gz'); // newest first
     assert.equal(rows[0]!.version, '1.4.0');
+  });
+
+  it('returns only the ten most recent artifacts by default', async () => {
+    const contents = Array.from({ length: 12 }, (_, index) => ({
+      Key: `frontend/cac/stg/1.4.${index}-develop.gabc1234.tar.gz`,
+      LastModified: new Date(Date.UTC(2026, 6, index + 1)),
+    }));
+    const fakeSend = (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      if (cmd.constructor.name === 'ListObjectsV2Command') {
+        return Promise.resolve({ Contents: contents, IsTruncated: false });
+      }
+      if (cmd.constructor.name === 'HeadObjectCommand') {
+        return Promise.resolve({ Metadata: { 'uct-version': cmd.input.Key }, LastModified: new Date() });
+      }
+      return Promise.resolve({});
+    };
+
+    const rows = await listArtifacts({ s3: { send: fakeSend } } as never, 'cac', 'staging');
+
+    assert.equal(rows.length, 10);
+    assert.match(rows[0]!.key, /1\.4\.11-/);
+    assert.match(rows[9]!.key, /1\.4\.2-/);
+
+    const allRows = await listArtifacts({ s3: { send: fakeSend } } as never, 'cac', 'staging', null);
+    assert.equal(allRows.length, 12);
   });
 });
 
@@ -57,7 +81,7 @@ describe('downloadAndUnpack', () => {
       return Promise.resolve({});
     };
     const clients = { s3: { send: fakeSend } } as never;
-    const outDir = await downloadAndUnpack(clients, 'frontend/platform/develop-abc123f-staging.tar.gz');
+    const outDir = await downloadAndUnpack(clients, 'frontend/platform/stg/1.4.0-develop.gabc123f.tar.gz');
     assert.ok(existsSync(join(outDir, 'index.html')));
     assert.equal(readFileSync(join(outDir, 'index.html'), 'utf8'), '<html>art</html>');
     assert.ok(existsSync(join(outDir, 'assets', 'a.js')));
@@ -73,12 +97,12 @@ describe('artifactPickerRows', () => {
 
   it('newest-first, legible label with version, no bare hash, all selectable, first selected', () => {
     const rows: ArtifactRow[] = [
-      { key: 'frontend/platform/develop-aaa1111-staging.tar.gz', app: 'platform', version: '1.3.0', builtAt: new Date(older), env: 'staging' },
-      { key: 'frontend/platform/develop-bbb2222-staging.tar.gz', app: 'platform', version: '1.4.0', builtAt: new Date(newer), env: 'staging' },
+      { key: 'frontend/platform/stg/1.3.0-develop.gaaa1111.tar.gz', app: 'platform', version: '1.3.0', builtAt: new Date(older), env: 'staging' },
+      { key: 'frontend/platform/stg/1.4.0-develop.gbbb2222.tar.gz', app: 'platform', version: '1.4.0', builtAt: new Date(newer), env: 'staging' },
     ];
     const picked = artifactPickerRows(rows, now);
     assert.equal(picked.length, 2);
-    assert.equal(picked[0]!.id, 'frontend/platform/develop-bbb2222-staging.tar.gz'); // newest first
+    assert.equal(picked[0]!.id, 'frontend/platform/stg/1.4.0-develop.gbbb2222.tar.gz'); // newest first
     assert.equal(picked[0]!.label, 'platform · 1.4.0 (bbb2222)');
     assert.match(picked[0]!.badges[0]!, /^built /);
     assert.equal(picked[0]!.badges[1], 'staging');
@@ -92,10 +116,10 @@ describe('artifactPickerRows', () => {
 
   it('falls back to the key stem when version is null (still no bare hash)', () => {
     const rows: ArtifactRow[] = [
-      { key: 'frontend/cac/develop-ccc3333-staging.tar.gz', app: 'cac', version: null, builtAt: new Date(older), env: 'staging' },
+      { key: 'frontend/cac/stg/1.4.0-develop.gccc3333.tar.gz', app: 'cac', version: null, builtAt: new Date(older), env: 'staging' },
     ];
     const picked = artifactPickerRows(rows, now);
-    assert.equal(picked[0]!.label, 'cac · develop-ccc3333-staging (ccc3333)');
+    assert.equal(picked[0]!.label, 'cac · 1.4.0-develop.gccc3333 (ccc3333)');
   });
 });
 
@@ -115,18 +139,13 @@ describe('rollback artifact rows', () => {
     assert.equal(other.selected, true); // newest non-live preselected
   });
 
-  // Both deploy paths (rebuild + from-artifact) now stamp uct-version with the
-  // SAME full `<version>+<slug>.<sha7>` format (see frontend-artifact.ts's
-  // artifactMetadata) — this proves liveArtifactKey's exact match works
-  // regardless of which path put the current index.html live.
-  it('matches a full-stamp liveVersion against an artifact stamped the same way', () => {
+  it('matches the canonical build version against an artifact stamped the same way', () => {
     const stampedRows: ArtifactRow[] = [
-      { key: 'k-a', app: 'platform' as const, version: '1.4.0+develop.abc123f', builtAt: new Date('2026-07-08'), env: 'staging' },
-      { key: 'k-b', app: 'platform' as const, version: '1.4.0+develop.def456a', builtAt: new Date('2026-07-01'), env: 'staging' },
+      { key: 'k-a', app: 'platform' as const, version: '1.4.0-develop.gabc123f', builtAt: new Date('2026-07-08'), env: 'staging' },
+      { key: 'k-b', app: 'platform' as const, version: '1.4.0-develop.gdef456a', builtAt: new Date('2026-07-01'), env: 'staging' },
     ];
-    // A rebuild deploy wrote this exact full stamp to live index.html.
-    assert.equal(liveArtifactKey(stampedRows, '1.4.0+develop.abc123f'), 'k-a');
+    assert.equal(liveArtifactKey(stampedRows, '1.4.0-develop.gabc123f'), 'k-a');
     // A different commit's stamp must not match.
-    assert.equal(liveArtifactKey(stampedRows, '1.4.0+develop.zzzzzzz'), null);
+    assert.equal(liveArtifactKey(stampedRows, '1.4.0-develop.gzzzzzzz'), null);
   });
 });

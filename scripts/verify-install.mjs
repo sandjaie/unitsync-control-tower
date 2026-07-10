@@ -45,7 +45,12 @@ function run(cmd, args, opts = {}) {
 // default, which would ship the ENTIRE tree — including tests/, docs/, and
 // anything gitignored-but-locally-present like .claude/settings.local.json —
 // into every release artifact of this PRIVATE repo.
-const ALLOWED_PACKED_PATTERNS = [/^dist\//, /^package\.json$/, /^README\.md$/, /^LICENSE(\..*)?$/];
+const ALLOWED_PACKED_PATTERNS = [
+  /^dist\/(?:backend|cli)\//,
+  /^package\.json$/,
+  /^README\.md$/,
+  /^LICENSE(\..*)?$/,
+];
 
 try {
   console.log(`Packing the current tree into ${packDir}...`);
@@ -64,7 +69,7 @@ try {
     .filter((path) => !ALLOWED_PACKED_PATTERNS.some((re) => re.test(path)));
   if (unexpected.length > 0) {
     throw new Error(
-      `Tarball packs ${unexpected.length} file(s) outside the expected dist/` +
+      `Tarball packs ${unexpected.length} file(s) outside the expected dist/backend + dist/cli ` +
         `+package.json+README allowlist — the "files" field in package.json ` +
         `may be missing/reverted, which would leak repo contents into every ` +
         `release: ${unexpected.slice(0, 10).join(', ')}${unexpected.length > 10 ? ', ...' : ''}`,

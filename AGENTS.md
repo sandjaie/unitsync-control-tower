@@ -16,7 +16,7 @@ review a PR or run a review lane. Before any PR merges, every required lane must
 every finding must be fixed in that same PR (or explicitly waived by the user), per the
 Review-and-Fix Loop in `docs/agent-workflow.md`.
 
-This repository is the UnitSync Control Tower (`uct`): a standalone TypeScript CLI for building, deploying, and operating the UnitSync backend on AWS. It is not the UnitSync app repo and not the Terraform/Terragrunt infra repo.
+This repository is the UnitSync Control Tower: a full-stack local operator console for building, deploying, and operating UnitSync on AWS. The primary interface is the Next.js app in `web/`; the fallback `uct` CLI lives in `cli/`; shared control-plane behavior lives in `backend/`. It is not the UnitSync app repo and not the Terraform/Terragrunt infra repo.
 
 ## Current Documentation
 
@@ -40,7 +40,7 @@ Use the user's full question as the query, omit secrets from queries, and do not
 - For GitHub PR feedback or failing CI, inspect the actual PR/check/log context first; do not infer failures from filenames or stale local state.
 - For code review requests, run the lane definitions in `.agents/` (see `.agents/README.md`); lead with bugs, regressions, risks, and missing tests, with file/line references where possible.
 - For AWS behavior, prefer typed SDK/API documentation and this repo's AWS wrappers over AWS CLI text parsing.
-- For frontend or browser work, first confirm it belongs in this repo. Frontend deploy is live for CAC + Platform on staging (build → S3 → CloudFront); docs-site and production remain unprovisioned. Frontend app source itself belongs in the app repo.
+- Control Tower console frontend work belongs in `web/`. UnitSync product frontend source still belongs in the app repo. CAC + Platform delivery is live on staging (build → S3 → CloudFront); docs-site and production remain unprovisioned.
 
 ## Commands
 
@@ -51,13 +51,14 @@ npm run lint
 npm test
 npm run typecheck
 npm run build
+npm run web:verify
 pre-commit run --all-files
 ```
 
-Use `npm run verify` for the full npm-only gate: lint, tests, typecheck (src and tests), and build.
+Use `npm run verify` for the full npm-only gate: backend/CLI lint, tests, typechecks, build/install smoke test, and the web lint/typecheck/production build.
 
 Before a UnitSync application release, run `npm run verify:infra-contract`. It compares
-the live `unitsync-aws-infra` flat staging outputs with `src/config/environments.ts`.
+the live `unitsync-aws-infra` flat staging outputs with `backend/src/config/environments.ts`.
 When AWS SSO is unavailable, pass an operator-provided dump with
 `npm run verify:infra-contract -- --input <file>`.
 
@@ -82,7 +83,7 @@ The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any
 - Do not run mutating AWS operations unless the user explicitly asks for that action. Read-only orientation commands are fine when needed.
 - The only live environment today is `staging`. `production` intentionally fails until Epic 62 Phase E.
 - The staging AWS profile is `unitsync-staging-admin`, account `928747699841`, region `ap-south-1`. The tool's `assertAccount()` guard must stay in front of mutations.
-- Resource names belong only in `src/config/environments.ts`; do not scatter AWS names through commands or docs as new source of truth.
+- Resource names belong only in `backend/src/config/environments.ts`; do not scatter AWS names through commands, web code, or docs as new source of truth.
 - Database migrations are forward-only. If Flyway succeeds and app rollout fails, do not suggest a DB rollback; roll forward with a compatible fix.
 - Frontend deploy is gated per env by `frontends.deployEnabled` and per app by whether it is provisioned in `frontends.apps`. Staging is enabled with CAC + Platform provisioned; docs-site and production are not. Do not deploy an app the config does not provision.
 - If you find a gap and do not fix it in the same change, record it in `docs/GAP-REGISTER.md` with evidence and a corrective seed.
@@ -91,8 +92,8 @@ The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any
 
 - Keep source file headers with `File:`, `Purpose:`, `Consumers:`, and `Feature:`.
 - This is strict TypeScript, ESM, and `NodeNext`; use `.js` suffixes in relative imports.
-- Keep AWS SDK access in `src/aws/` wrappers. Command modules orchestrate behavior and should not parse AWS CLI text.
-- Keep operator prompts and display details in `src/ui/`.
+- Keep AWS SDK access in `backend/src/aws/` wrappers. Backend command modules orchestrate behavior and should not parse AWS CLI text.
+- Keep CLI-only prompts and terminal display details in `cli/src/`; keep browser presentation in `web/src/`. Neither interface should duplicate backend operations.
 - Build/deploy code must use immutable image digests, not mutable tags, when mutating ECS revisions.
 - Do not introduce hidden production behavior or fallback to default AWS credentials.
 
