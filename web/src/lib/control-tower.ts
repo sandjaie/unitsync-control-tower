@@ -49,21 +49,30 @@ export async function loadRecentLogs(minutes = 30): Promise<{
   return { lines: result.data ?? [], error: result.error };
 }
 
-export async function loadAudits(limit = 50): Promise<AuditRecord[]> {
+export async function loadAudits(
+  options: number | { readonly limit?: number; readonly sinceDays?: number } = 50,
+): Promise<AuditRecord[]> {
+  const limit = typeof options === "number" ? options : options.limit ?? 50;
+  const sinceDays = typeof options === "number" ? undefined : options.sinceDays;
   try {
     const content = await readFile(auditLogPath(), "utf8");
-    return content
+    const newestFirst = content
       .trim()
       .split("\n")
-      .slice(-limit)
-      .reverse()
       .flatMap((line) => {
         try {
           return [JSON.parse(line) as AuditRecord];
         } catch {
           return [];
         }
-      });
+      })
+      .reverse();
+
+    if (sinceDays != null) {
+      const cutoff = Date.now() - sinceDays * 86_400_000;
+      return newestFirst.filter((record) => Date.parse(record.timestamp) >= cutoff);
+    }
+    return newestFirst.slice(0, limit);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;

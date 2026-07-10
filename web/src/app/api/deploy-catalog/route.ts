@@ -1,0 +1,29 @@
+/**
+ * File: web/src/app/api/deploy-catalog/route.ts
+ * Purpose: Same-origin JSON catalog of published ECR builds and S3 frontend artifacts.
+ * Consumers: web/src/components/deploy-launcher.tsx
+ * Feature: UnitSync control tower deploy catalog lazy load.
+ */
+
+import { loadFrontendArtifacts, loadPublishedBuildVersions } from "@/lib/control-tower";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** Live ECR + S3 deploy catalogs. Credentials stay on the local server. */
+export async function GET() {
+  const [frontendArtifacts, publishedBuilds] = await Promise.all([
+    loadFrontendArtifacts(),
+    loadPublishedBuildVersions(),
+  ]);
+  return Response.json(
+    {
+      builds: publishedBuilds.builds,
+      buildsError: publishedBuilds.error,
+      artifacts: frontendArtifacts.artifacts,
+      artifactsError: frontendArtifacts.error,
+      fetchedAt: new Date().toISOString(),
+    },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}

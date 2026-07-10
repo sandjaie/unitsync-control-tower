@@ -91,6 +91,7 @@ versioned migrations, not files inferred from the live backend Git commit.
 | `/api/operations` | Same-origin operation launch, run listing, and abandon |
 | `/api/operations/[id]` | Run log (full log for contract-migration review) |
 | `/api/sources` | Live UnitSync branch/tag catalog for Build (credentials stay server-side) |
+| `/api/deploy-catalog` | Live ECR + S3 deploy catalogs for Deploy (credentials stay server-side) |
 
 ## Safety boundaries
 
