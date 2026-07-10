@@ -21,7 +21,7 @@ Implemented web surfaces:
   paginated backend release history from ECR and frontend artifact history from
   S3, with client-side filters, and never rebuilds source. A backend version
   always means the matching API + Flyway pair; its source commit deterministically
-  derives the Flyway content tag (migration SQL + Flyway config/Dockerfile), so
+  derives the Flyway content tag (the complete migrations directory + Flyway config/Dockerfile), so
   identical migration sets legitimately reuse one Flyway digest. The
   normal deploy flow runs Flyway first.
 - CAC and Platform artifact builds and artifact-selected deploys.

@@ -4,8 +4,14 @@ import {
   frontendsSafeToRun,
   requiredBuildTargets,
   auditActionFor,
+  assertInlineDeployDigestProvenance,
+  makeRunDeploy,
   type DeployPlan,
+  type DeployOrchestrationDeps,
 } from '../backend/src/commands/deploy-orchestration.js';
+import type { BuildResult } from '../backend/src/commands/build.js';
+import { silentReporter } from '../backend/src/reporter.js';
+import { testEnv } from './fixtures.js';
 
 // These pure decision functions are the part of the deploy orchestration that
 // BOTH command mode (index.ts) and interactive mode (Shell.tsx) share. They were
@@ -57,5 +63,68 @@ describe('auditActionFor', () => {
     assert.equal(auditActionFor(plan({ deployBackend: true })), 'deploy');
     assert.equal(auditActionFor(plan({ deployBackend: true, runMigrate: true })), 'deploy');
     assert.equal(auditActionFor(plan({ runMigrate: true })), 'migrate');
+  });
+});
+
+describe('assertInlineDeployDigestProvenance', () => {
+  const built = (digestSource: 'buildx' | 'ecr-tag'): BuildResult => ({
+    images: [{
+      target: 'backend',
+      tag: '1.0.0-develop.gabcdef0',
+      digest: `sha256:${'a'.repeat(64)}`,
+      digestSource,
+      ref: `registry/backend@sha256:${'a'.repeat(64)}`,
+    }],
+    frontends: [],
+  });
+
+  it('accepts only digests captured from the inline buildx run', () => {
+    assert.doesNotThrow(() => assertInlineDeployDigestProvenance(built('buildx')));
+    assert.throws(
+      () => assertInlineDeployDigestProvenance(built('ecr-tag')),
+      /Refusing inline deploy.*Deploy catalog/,
+    );
+  });
+});
+
+describe('makeRunDeploy digest provenance boundary', () => {
+  const env = testEnv();
+  const sourceRef = { kind: 'develop', sha: 'abcdef0', label: 'develop' } as const;
+  const deployPlan = plan({ deployBackend: true });
+  const built = (digestSource: 'buildx' | 'ecr-tag'): BuildResult => ({
+    images: [{
+      target: 'backend',
+      tag: '1.0.0-develop.gabcdef0',
+      digest: `sha256:${'a'.repeat(64)}`,
+      digestSource,
+      ref: `registry/backend@sha256:${'a'.repeat(64)}`,
+    }],
+    frontends: [],
+  });
+
+  function deps(result: BuildResult, deployCalls: number[]): DeployOrchestrationDeps {
+    return {
+      buildTargetsForSelection: () => Promise.resolve(result),
+      runDeployWithBuiltImages: () => {
+        deployCalls.push(1);
+        return Promise.resolve({ ok: true });
+      },
+    };
+  }
+
+  it('rejects a reused digest before the deploy boundary', async () => {
+    const deployCalls: number[] = [];
+    const run = makeRunDeploy({} as never, env, deployPlan, sourceRef, 10, {}, deps(built('ecr-tag'), deployCalls));
+
+    await assert.rejects(() => run(silentReporter()), /Refusing inline deploy/);
+    assert.deepEqual(deployCalls, []);
+  });
+
+  it('passes a digest from this buildx run to the deploy boundary', async () => {
+    const deployCalls: number[] = [];
+    const run = makeRunDeploy({} as never, env, deployPlan, sourceRef, 10, {}, deps(built('buildx'), deployCalls));
+
+    assert.deepEqual(await run(silentReporter()), { ok: true });
+    assert.deepEqual(deployCalls, [1]);
   });
 });

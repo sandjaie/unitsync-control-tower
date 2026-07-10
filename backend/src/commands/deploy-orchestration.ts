@@ -61,6 +61,27 @@ export function frontendsSafeToRun(plan: DeployPlan, backendOk: boolean): boolea
   return (!plan.deployBackend && !plan.runMigrate) || backendOk;
 }
 
+/** Inline build+deploy may use only digests captured from that buildx run. */
+export function assertInlineDeployDigestProvenance(built: BuildResult): void {
+  const reused = built.images.filter((image) => image.digestSource !== 'buildx');
+  if (reused.length > 0) {
+    throw new Error(
+      `Refusing inline deploy with reused ${reused.map((image) => image.target).join(', ')} image digest(s). ` +
+        'Deploy the already-published release from the Deploy catalog instead.',
+    );
+  }
+}
+
+export interface DeployOrchestrationDeps {
+  readonly buildTargetsForSelection: typeof buildTargetsForSelection;
+  readonly runDeployWithBuiltImages: typeof runDeployWithBuiltImages;
+}
+
+const deployOrchestrationDeps: DeployOrchestrationDeps = {
+  buildTargetsForSelection,
+  runDeployWithBuiltImages,
+};
+
 /**
  * Build the reporter-driven deploy closure both callers hand to their view.
  * Builds the required images, extracts the immutable digest refs, rolls the
@@ -75,10 +96,19 @@ export function makeRunDeploy(
   sourceRef: SourceRef,
   pruneKeep: number,
   options: { readonly allowContractMigrations?: boolean } = {},
+  deps: DeployOrchestrationDeps = deployOrchestrationDeps,
 ): (reporter: DeployReporter) => Promise<DeployResult> {
   const requiredTargets = requiredBuildTargets(plan);
   return async (reporter: DeployReporter): Promise<DeployResult> => {
-    const built = await buildTargetsForSelection(clients, env, requiredTargets, sourceRef, env.key, reporter);
+    const built = await deps.buildTargetsForSelection(
+      clients,
+      env,
+      requiredTargets,
+      sourceRef,
+      env.key,
+      reporter,
+    );
+    assertInlineDeployDigestProvenance(built);
     let flywayTaskDefinitionArn: string | undefined;
     if (plan.runMigrate) {
       const migrateRef = built.images.find((image) => image.target === 'flyway')?.ref;
@@ -93,7 +123,7 @@ export function makeRunDeploy(
       }
       flywayTaskDefinitionArn = safety.flywayTaskDefinitionArn;
     }
-    return runDeployWithBuiltImages(clients, env, plan, built, pruneKeep, reporter, {
+    return deps.runDeployWithBuiltImages(clients, env, plan, built, pruneKeep, reporter, {
       ...(flywayTaskDefinitionArn ? { flywayTaskDefinitionArn } : {}),
     });
   };
