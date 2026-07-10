@@ -12,7 +12,7 @@ import { ARTIFACTS_BUCKET, type FrontendAppKey, type EnvKey } from '../config/en
 import type { BuildIdentityEnv } from './deployment-env.js';
 import type { AwsClients } from '../aws/clients.js';
 
-/** The S3 key is version-aligned with the backend and Flyway ECR tags. Frontend
+/** The S3 key is version-aligned with the backend ECR tag. Frontend
  * bundles are environment-locked, so staging uses `stg` rather than promoting a
  * bundle across environments. */
 export function artifactKey(

@@ -7,6 +7,7 @@ import { makeClients } from "../../../dist/backend/src/aws/clients.js";
 import { recentLogs, type LogLine } from "../../../dist/backend/src/aws/logs.js";
 import { listArtifacts } from "../../../dist/backend/src/aws/artifacts.js";
 import { listPublishedBuildVersions, type PublishedBuildVersion } from "../../../dist/backend/src/aws/ecr.js";
+import { flywayTagsForBuildVersions } from "../../../dist/backend/src/build/release-pair.js";
 import { fetchDoctorReport, type DoctorReport } from "../../../dist/backend/src/commands/doctor.js";
 import { fetchStatusSnapshot, type StatusSnapshot } from "../../../dist/backend/src/commands/status.js";
 import { resolveEnv } from "../../../dist/backend/src/config/environments.js";
@@ -100,7 +101,7 @@ export async function loadPublishedBuildVersions(): Promise<{
   builds: PublishedBuildVersion[];
   error: string | null;
 }> {
-  const result = await settle(() => listPublishedBuildVersions(makeClients(environment), environment, null));
+  const result = await settle(() => listPublishedBuildVersions(makeClients(environment), environment, flywayTagsForBuildVersions, null));
   return { builds: result.data ?? [], error: result.error };
 }
 

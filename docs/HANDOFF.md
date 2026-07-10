@@ -20,9 +20,9 @@ Implemented web surfaces:
   release tag and publishes immutable versions; Deploy reads the complete
   paginated backend release history from ECR and frontend artifact history from
   S3, with client-side filters, and never rebuilds source. A backend version
-  always means the matching API + Flyway pair; backend ECR tags drive the
-  release list and the corresponding Flyway digest is resolved by that exact
-  version tag. One unchanged Flyway digest may carry several release tags. The
+  always means the matching API + Flyway pair; its source commit deterministically
+  derives the Flyway content tag (migration SQL + Flyway config/Dockerfile), so
+  identical migration sets legitimately reuse one Flyway digest. The
   normal deploy flow runs Flyway first.
 - CAC and Platform artifact builds and artifact-selected deploys.
 - Background operation status/logs, a centered deployment flight-path window

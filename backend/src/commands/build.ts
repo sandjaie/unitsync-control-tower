@@ -20,7 +20,7 @@ import {
   buildAndPush,
   assertAppRepo,
   deployTag,
-  floatingTagsFor,
+  flywayTag,
   type BackendImage,
 } from '../build/docker.js';
 import { materializeSourceRef, cleanGitEnv, type SourceRef } from '../build/source-ref.js';
@@ -98,7 +98,6 @@ export async function buildBackendImages(
   if (buildEnv.UNITSYNC_VERSION === 'dev') {
     throw new Error('Refusing to publish version dev. Fetch the selected ref with full tags before building.');
   }
-  const tag = deployTag(buildEnv.UNITSYNC_VERSION);
   const selectedTargets: BackendImage[] = targets.includes('backend') || targets.includes('flyway')
     ? ['backend', 'flyway']
     : [];
@@ -113,15 +112,19 @@ export async function buildBackendImages(
   }
   reporter.stageProgress('build', 'ECR login ✔');
 
+  const tags: Record<BackendImage, string> = {
+    backend: deployTag(buildEnv.UNITSYNC_VERSION),
+    flyway: await flywayTag(root),
+  };
+
   const existing = new Map<BackendImage, string | null>();
   for (const key of selectedTargets) {
-    existing.set(key, await imageDigestForTag(clients, env, all[key].repo, tag));
+    existing.set(key, await imageDigestForTag(clients, env, all[key].repo, tags[key]));
   }
   const existingCount = [...existing.values()].filter(Boolean).length;
   if (existingCount === selectedTargets.length) {
-    throw new Error(`Refusing to re-publish existing UnitSync build version ${tag}.`);
+    reporter.stageDetail('build', ['All selected immutable images already exist; reusing their digests.']);
   }
-  const repairingOneSide = existingCount > 0;
 
   const built: BuiltImage[] = [];
   for (const key of selectedTargets) {
@@ -130,11 +133,11 @@ export async function buildBackendImages(
     if (existingDigest) {
       built.push({
         target: key,
-        tag,
+        tag: tags[key],
         digest: existingDigest,
         ref: `${env.ecr.registry}/${target.repo}@${existingDigest}`,
       });
-      reporter.stageDetail('build', [`${key} already has ${tag}; preserving it during one-sided repair`]);
+      reporter.stageDetail('build', [`${key} already has ${tags[key]}; reusing its immutable digest`]);
       continue;
     }
     reporter.stageProgress('build', `Building ${key} (linux/amd64) → ECR`);
@@ -145,8 +148,7 @@ export async function buildBackendImages(
         env,
         root,
         sha,
-        tag,
-        repairingOneSide ? [] : floatingTagsFor(sourceRef, tag, identity.sourceSlug),
+        tags[key],
         buildEnv,
         (line) => reporter.stageLog('build', line),
       ));
@@ -155,8 +157,8 @@ export async function buildBackendImages(
       throw e;
     }
     const ref = `${env.ecr.registry}/${target.repo}@${digest}`;
-    built.push({ target: key, tag, digest, ref });
-    reporter.stageDetail('build', [`${key} pushed ${tag} (${digest.slice(0, 19)}…) ✔`]);
+    built.push({ target: key, tag: tags[key], digest, ref });
+    reporter.stageDetail('build', [`${key} pushed ${tags[key]} (${digest.slice(0, 19)}…) ✔`]);
   }
   reporter.stageDone('build', `Built + pushed ${built.map((b) => b.target).join(', ')} ✔`);
   return { images: built, gitSha: sha };
