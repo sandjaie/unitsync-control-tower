@@ -51,7 +51,7 @@ describe('published build pairs', () => {
         },
       ],
     });
-    const builds = await listPublishedBuildVersions(clients, env);
+    const builds = await listPublishedBuildVersions(clients, env, (versions) => Promise.resolve(new Map(versions.map((version) => [version, version]))));
     assert.deepEqual(builds, [{
       version: '1.4.0-develop.gabc1234',
       backendDigest,
@@ -73,13 +73,13 @@ describe('published build pairs', () => {
       ],
     });
 
-    const builds = await listPublishedBuildVersions(clients, env);
+    const builds = await listPublishedBuildVersions(clients, env, (versions) => Promise.resolve(new Map(versions.map((version) => [version, version]))));
 
     assert.equal(builds.length, 10);
     assert.equal(builds[0]?.version, '1.4.11-develop.gabc1234');
     assert.equal(builds[9]?.version, '1.4.2-develop.gabc1234');
 
-    const allBuilds = await listPublishedBuildVersions(clients, env, null);
+    const allBuilds = await listPublishedBuildVersions(clients, env, (versions) => Promise.resolve(new Map(versions.map((version) => [version, version]))), null);
     assert.equal(allBuilds.length, 12);
   });
 
@@ -97,7 +97,7 @@ describe('published build pairs', () => {
       ],
     });
 
-    const builds = await listPublishedBuildVersions(clients, env, null);
+    const builds = await listPublishedBuildVersions(clients, env, (versions) => Promise.resolve(new Map(versions.map((version) => [version, version]))), null);
 
     assert.deepEqual(builds.map(({ version, migrateDigest: digest }) => ({ version, digest })), [
       { version: '0.15.0-develop.gabc1234', digest: migrateDigest },
@@ -114,7 +114,7 @@ describe('published build pairs', () => {
     });
 
     assert.deepEqual(
-      await resolvePublishedBuildPair(clients, env, '0.15.0-develop.gabc1234'),
+      await resolvePublishedBuildPair(clients, env, '0.15.0-develop.gabc1234', 'flyway-v0298-aaaaaaaa'),
       { version: '0.15.0-develop.gabc1234', backendDigest, migrateDigest },
     );
   });

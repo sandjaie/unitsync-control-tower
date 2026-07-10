@@ -9,7 +9,7 @@ import {
   buildxArgs,
   deployTag,
   digestFromBuildMetadata,
-  floatingTagsFor,
+  flywayTag,
   repoRoot,
   shaFromDeployTag,
   shaFromImageRefTag,
@@ -63,20 +63,22 @@ describe('UnitSync build tag contract', () => {
     assert.throws(() => deployTag('dev'), /not publishable/);
   });
 
-  it('moves only the allowed human-friendly floats', () => {
-    assert.deepEqual(
-      floatingTagsFor({ kind: 'branch', name: 'feature/demo', sha: 'a'.repeat(40), label: 'feature/demo' }, '0.15.0-feature-demo.gabcdef0', 'feature-demo'),
-      ['feature-demo'],
-    );
-    assert.deepEqual(
-      floatingTagsFor({ kind: 'release', tag: 'v1.2.3', sha: 'a'.repeat(40), label: 'v1.2.3' }, '1.2.3', 'master'),
-      ['v1.2.3', 'latest'],
-    );
-    assert.deepEqual(
-      floatingTagsFor({ kind: 'release', tag: 'v1.2.3-rc.1', sha: 'a'.repeat(40), label: 'v1.2.3-rc.1' }, '1.2.3-rc.1', 'master'),
-      ['v1.2.3-rc.1'],
-    );
-    assert.deepEqual(floatingTagsFor({ kind: 'develop', sha: 'a'.repeat(40), label: 'develop' }, '0.15.0-develop.gabcdef0', 'latest'), []);
+  it('derives the Flyway tag only from the migration image inputs', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'uct-flyway-tag-'));
+    try {
+      mkdirSync(join(root, 'backend/src/db/migrations'), { recursive: true });
+      writeFileSync(join(root, 'backend/src/db/migrations/V0001__base.sql'), 'CREATE TABLE things (id int);\n');
+      writeFileSync(join(root, 'backend/flyway.conf'), 'locations=filesystem:/flyway/sql\n');
+      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM flyway:12\n');
+      const first = await flywayTag(root);
+      writeFileSync(join(root, 'backend/src/db/migrations/V0002__next.sql'), 'CREATE TABLE more_things (id int);\n');
+      const second = await flywayTag(root);
+      assert.match(first, /^flyway-v0001-[0-9a-f]{8}$/);
+      assert.match(second, /^flyway-v0002-[0-9a-f]{8}$/);
+      assert.notEqual(first, second);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('recovers a commit from new canonical and legacy tags for migration safety', () => {

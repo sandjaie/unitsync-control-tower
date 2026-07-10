@@ -15,12 +15,11 @@ import { assertNoRolloutInFlight, previousBackendRevision, liveTaskDef, pruneCan
 import { assertAppRepo, buildTargets } from '../../../backend/src/build/docker.js';
 import { materializeSourceRef, sourceRefLabel, type SourceRef } from '../../../backend/src/build/source-ref.js';
 import { gitSha } from '../../../backend/src/commands/build.js';
-import { scanCandidateMigrations } from '../../../backend/src/commands/migration-safety.js';
 import { shortArn } from '../../../backend/src/format.js';
 
 /**
  * Preview a deploy/migrate: resolved repo + SHA, images that WOULD be built,
- * source-only migration hints, in-flight state, and the revision that would be
+ * in-flight state, and the revision that would be
  * captured as the revert target. Exits before any build or mutation — a real
  * Flyway plan needs an ECS task, and a build already pushes to ECR.
  */
@@ -29,7 +28,7 @@ export async function deployDryRun(
   env: EnvConfig,
   sourceRef: SourceRef,
   plan: { deployBackend: boolean; runMigrate: boolean; frontends?: FrontendAppKey[] },
-  options: { allowContractMigrations?: boolean } = {},
+  _options: { allowContractMigrations?: boolean } = {},
 ): Promise<void> {
   const frontends = plan.frontends ?? [];
   const root = await materializeSourceRef(sourceRef);
@@ -52,29 +51,7 @@ export async function deployDryRun(
   // preview as a machine preflight without scraping text.
   let blocking = false;
 
-  if (plan.runMigrate) {
-    const scan = await scanCandidateMigrations(clients, env, sourceRef);
-    if (scan.findings.length === 0) {
-      lines.push(
-        `source hint scanned ${scan.scannedFiles.length} possible migration file(s) — no contract SQL; ` +
-          'the real run asks Flyway which migrations are Pending',
-      );
-    } else if (options.allowContractMigrations) {
-      lines.push(
-        `source hint ${scan.findings.length} possible CONTRACT finding(s) — ` +
-          '--allow-contract-migrations supplied; the real run still checks Flyway Pending rows: ' +
-          `${scan.findings
-            .map((f) => `${f.file} (${f.rule})`)
-            .join('; ')}`,
-      );
-    } else {
-      lines.push(
-        `source hint ${scan.findings.length} possible CONTRACT finding(s), not authoritative: ` +
-          `${scan.findings.map((f) => `${f.file} (${f.rule})`).join('; ')}; ` +
-          'the real run blocks only when Flyway reports those files as Pending',
-      );
-    }
-  }
+  if (plan.runMigrate) lines.push('migration   the real run asks the selected Flyway image which migrations are Pending');
 
   try {
     const live = await assertNoRolloutInFlight(clients, env);

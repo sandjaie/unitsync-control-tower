@@ -8,20 +8,20 @@
  *   backend/src/version.ts on /internal/version). Captures the pushed immutable
  *   digest from buildx metadata for deploy. UnitSync's app-owned build version
  *   is the immutable identity tag; Control Tower never appends its own suffix.
- * Consumers: backend/src/aws/ecs.ts, backend/src/commands/build.ts, backend/src/commands/migration-safety.ts, backend/src/commands/status.ts, cli/src/commands/dry-run.ts, cli/src/index.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: backend/src/aws/ecs.ts, backend/src/build/release-pair.ts, backend/src/commands/build.ts, backend/src/commands/migration-safety.ts, backend/src/commands/status.ts, backend/src/control-tower.ts, cli/src/commands/dry-run.ts, cli/src/index.ts, cli/src/ui/shell/Shell.tsx
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 import type { EnvConfig } from '../config/environments.js';
 import type { EcrLogin } from '../aws/ecr.js';
 import type { BuildIdentityEnv } from './deployment-env.js';
-import type { SourceRef } from './source-ref.js';
 
 /** The two backend images this tool builds. */
 export type BackendImage = 'backend' | 'flyway';
@@ -139,19 +139,26 @@ export function deployTag(version: string): string {
   return version;
 }
 
-/** Human-friendly aliases move only after a complete first publish. Digest
- * deploys never consume them. `latest` is reserved for stable releases. */
-export function floatingTagsFor(
-  ref: SourceRef,
-  identityTag: string,
-  sourceSlug: string,
-): string[] {
-  if (ref.kind === 'release') {
-    const aliases = [ref.tag];
-    if (/^v\d+\.\d+\.\d+$/.test(ref.tag)) aliases.push('latest');
-    return [...new Set(aliases.filter((tag) => tag !== identityTag))];
+/**
+ * The Flyway image represents the migration set, not the backend commit.
+ * Keep its immutable tag a deterministic function of the files baked into it.
+ */
+export async function flywayTag(root: string): Promise<string> {
+  const migrations = join(root, 'backend/src/db/migrations');
+  const names = await readdir(migrations);
+  const files = names
+    .filter((name) => /^V[0-9]{4}__.+\.sql$/.test(name))
+    .sort()
+    .map((name) => `backend/src/db/migrations/${name}`);
+  const latest = files.at(-1)?.match(/V([0-9]{4})__/)?.[1] ?? 'empty';
+  const inputs = [...files, 'backend/flyway.conf', 'backend/flyway.Dockerfile'].sort();
+  const hash = createHash('sha256');
+  for (const file of inputs) {
+    hash.update(file);
+    hash.update('\0');
+    hash.update(await readFile(join(root, file)));
   }
-  return sourceSlug === 'latest' || sourceSlug === identityTag ? [] : [sourceSlug];
+  return `flyway-v${latest}-${hash.digest('hex').slice(0, 8)}`;
 }
 
 /** The (short) git sha encoded in a deploy tag, or null if not a deploy tag. */
@@ -236,9 +243,8 @@ export function buildxArgs(
 }
 
 /**
- * Build ONE image for linux/amd64 and push it under a unique tag encoding the
- * ref kind (see deployTag). Returns the tag and immutable digest from
- * buildx's metadata file.
+ * Build ONE image for linux/amd64 and push it under its immutable identity
+ * tag. Returns the tag and immutable digest from buildx's metadata file.
  */
 export async function buildAndPush(
   target: BuildTarget,
@@ -246,11 +252,10 @@ export async function buildAndPush(
   root: string,
   gitSha: string,
   tag: string,
-  floatingTags: readonly string[],
   identity: BuildIdentityEnv,
   onLine?: (line: string) => void,
 ): Promise<{ tag: string; digest: string }> {
-  const refs = [tag, ...floatingTags].map((value) => `${env.ecr.registry}/${target.repo}:${value}`);
+  const refs = [`${env.ecr.registry}/${target.repo}:${tag}`];
   const metaDir = await mkdtemp(join(tmpdir(), 'uct-docker-'));
   const metadataFile = join(metaDir, `${target.image}.json`);
 

@@ -21,6 +21,9 @@ import { acceptPendingMigrationSafety, scanPendingMigrations } from './commands/
 import { deployFrontendFromArtifact } from './commands/deploy-frontend.js';
 import { resolveEnv, type EnvKey, type FrontendAppKey } from './config/environments.js';
 import { resolveSourceRef, type SourceRefRequest } from './build/source-ref.js';
+import { flywayTag } from './build/docker.js';
+import { sourceRequestForBuildVersion } from './build/release-pair.js';
+import { materializeSourceRef } from './build/source-ref.js';
 import { resolvePublishedBuildPair } from './aws/ecr.js';
 import type { DeployReporter } from './reporter.js';
 
@@ -186,8 +189,13 @@ export class ControlTowerBackend {
     if (!operation.buildVersion) {
       return { ok: false, detail: 'Choose a published backend build version before deploying.' };
     }
-    const pair = await resolvePublishedBuildPair(this.clients, this.env, operation.buildVersion);
-    const sourceRef = await resolveSourceRef(sourceRequestForBuildVersion(pair.version));
+    const sourceRef = await resolveSourceRef(sourceRequestForBuildVersion(operation.buildVersion));
+    const pair = await resolvePublishedBuildPair(
+      this.clients,
+      this.env,
+      operation.buildVersion,
+      await flywayTag(await materializeSourceRef(sourceRef)),
+    );
     const migrateRef = `${this.env.ecr.registry}/${this.env.ecr.migrateRepo}@${pair.migrateDigest}`;
     let flywayTaskDefinitionArn: string | undefined;
     if (plan.runMigrate) {
@@ -289,11 +297,6 @@ export class ControlTowerBackend {
       return { ok: false, detail };
     }
   }
-}
-
-function sourceRequestForBuildVersion(version: string): Exclude<SourceRefRequest, { readonly kind: 'local' }> {
-  const commit = version.match(/\.g([0-9a-f]{7})$/i)?.[1];
-  return commit ? { kind: 'custom', value: commit } : { kind: 'release', tag: `v${version}` };
 }
 
 function shortArn(arn: string): string {

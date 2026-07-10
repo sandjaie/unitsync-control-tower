@@ -1,10 +1,9 @@
 /**
  * File: backend/src/aws/ecr.ts
  * Purpose: ECR helpers — obtain a docker-login password for the cross-account
- *   shared registry, and look up tags attached to an immutable digest (used by
- *   the migration-safety preflight to recover the live backend commit).
+ *   shared registry, and look up immutable image tags and digests.
  *   Deploy refs come from buildx metadata, never a tag→digest re-lookup.
- * Consumers: backend/src/build/docker.ts, backend/src/commands/build.ts, backend/src/commands/doctor.ts, backend/src/commands/migration-safety.ts, backend/src/commands/status.ts, backend/src/control-tower.ts
+ * Consumers: backend/src/build/docker.ts, backend/src/commands/build.ts, backend/src/commands/doctor.ts, backend/src/commands/status.ts, backend/src/control-tower.ts
  * Feature: UnitSync deploy control tower — ECR auth + tag lookup.
  */
 
@@ -140,14 +139,15 @@ export async function resolvePublishedBuildPair(
   clients: AwsClients,
   env: EnvConfig,
   version: string,
+  migrateTag: string,
 ): Promise<PublishedBuildVersion> {
   if (!BUILD_VERSION.test(version)) throw new Error(`Unsupported backend build version ${version}.`);
-  const [backendDigest, migrateDigest] = await Promise.all([
-    imageDigestForTag(clients, env, env.ecr.backendRepo, version),
-    imageDigestForTag(clients, env, env.ecr.migrateRepo, version),
-  ]);
+  const backendDigest = await imageDigestForTag(clients, env, env.ecr.backendRepo, version);
+  const migrateDigest =
+    await imageDigestForTag(clients, env, env.ecr.migrateRepo, migrateTag) ??
+    (migrateTag === version ? null : await imageDigestForTag(clients, env, env.ecr.migrateRepo, version));
   if (!backendDigest) throw new Error(`Backend build ${version} no longer exists in ECR.`);
-  if (!migrateDigest) throw new Error(`Backend build ${version} has no corresponding Flyway image in ECR.`);
+  if (!migrateDigest) throw new Error(`Backend build ${version} has no corresponding Flyway image (${migrateTag}) in ECR.`);
   return { version, backendDigest, migrateDigest };
 }
 
@@ -155,29 +155,40 @@ export async function resolvePublishedBuildPair(
 export async function listPublishedBuildVersions(
   clients: AwsClients,
   env: EnvConfig,
+  migrateTagsForVersions: (versions: readonly string[]) => Promise<ReadonlyMap<string, string>>,
   limit: number | null = 10,
 ): Promise<PublishedBuildVersion[]> {
   const [backend, migrate] = await Promise.all([
     taggedBuildImages(clients, env, env.ecr.backendRepo),
-    taggedBuildImages(clients, env, env.ecr.migrateRepo),
+    taggedImages(clients, env, env.ecr.migrateRepo),
   ]);
-  const builds = [...backend.entries()]
-    .flatMap(([version, backendImage]) => {
-      const migrateImage = migrate.get(version);
-      return migrateImage
-        ? [{
-            version,
-            backendDigest: backendImage.digest,
-            migrateDigest: migrateImage.digest,
-            ...(backendImage.pushedAt ? { pushedAt: backendImage.pushedAt } : {}),
-          }]
-        : [];
-    })
+  const migrateTags = await migrateTagsForVersions([...backend.keys()]);
+  const builds: PublishedBuildVersion[] = [];
+  for (const [version, backendImage] of backend) {
+    const migrateImage = migrate.get(migrateTags.get(version) ?? '') ?? migrate.get(version);
+    if (!migrateImage) continue;
+    builds.push({
+      version,
+      backendDigest: backendImage.digest,
+      migrateDigest: migrateImage.digest,
+      ...(backendImage.pushedAt ? { pushedAt: backendImage.pushedAt } : {}),
+    });
+  }
+  builds
     .sort((a, b) => (b.pushedAt ?? '').localeCompare(a.pushedAt ?? ''));
   return limit === null ? builds : builds.slice(0, limit);
 }
 
 async function taggedBuildImages(
+  clients: AwsClients,
+  env: EnvConfig,
+  repository: string,
+): Promise<Map<string, { digest: string; pushedAt?: string }>> {
+  const all = await taggedImages(clients, env, repository);
+  return new Map([...all].filter(([tag]) => BUILD_VERSION.test(tag)));
+}
+
+async function taggedImages(
   clients: AwsClients,
   env: EnvConfig,
   repository: string,
@@ -196,9 +207,8 @@ async function taggedBuildImages(
     for (const detail of response.imageDetails ?? []) {
       const digest = detail.imageDigest;
       if (!digest || !/^sha256:[0-9a-f]{64}$/.test(digest)) continue;
-      const versions = (detail.imageTags ?? []).filter((tag) => BUILD_VERSION.test(tag));
-      for (const version of versions) {
-        images.set(version, { digest, ...(detail.imagePushedAt ? { pushedAt: detail.imagePushedAt.toISOString() } : {}) });
+      for (const tag of detail.imageTags ?? []) {
+        images.set(tag, { digest, ...(detail.imagePushedAt ? { pushedAt: detail.imagePushedAt.toISOString() } : {}) });
       }
     }
     nextToken = response.nextToken;

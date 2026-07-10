@@ -15,7 +15,7 @@ const builds: { action: OperationAction; title: string; description: string; ico
   {
     action: "build",
     title: "Backend release pair",
-    description: "Build and publish the backend API and Flyway migrator together under one UnitSync version.",
+    description: "Build and publish the backend API with its matching Flyway migration set.",
     icon: Boxes,
   },
   {
