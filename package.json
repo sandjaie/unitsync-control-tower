@@ -1,6 +1,6 @@
 {
   "name": "unitsync-control-tower",
-  "version": "0.4.0",
+  "version": "1.0.0",
   "description": "UnitSync Control Tower — a local web console and fallback CLI for building, deploying, and operating UnitSync on AWS.",
   "type": "module",
   "private": true,
