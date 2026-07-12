@@ -31,6 +31,7 @@
     "verify:install": "node scripts/verify-install.mjs",
     "verify:infra-contract": "node --import tsx scripts/check-infra-contract.mjs",
     "analyze:code-health": "node scripts/analysis/code-health.mjs",
+    "verify:ci": "npm run lint && npm test && npm run typecheck && npm run test:typecheck && npm run build && npm run web:verify",
     "verify": "npm run lint && npm test && npm run typecheck && npm run test:typecheck && npm run build && npm run verify:install && npm run web:verify"
   },
   "dependencies": {
