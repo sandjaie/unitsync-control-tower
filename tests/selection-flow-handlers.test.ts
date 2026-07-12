@@ -130,7 +130,7 @@ describe('createSelectionFlowHandlers', () => {
 
     const deploy = harness({
       next: 'deploy',
-      sourceRef: { kind: 'develop' },
+      sourceRef: { kind: 'develop', sha: 'abc1234deadbeef', label: 'develop (tip)' },
     });
     deploy.run((handlers) => handlers.onEnvPick('staging'));
     assert.deepEqual(deploy.dispatches.at(-1), { kind: 'push', screen: { kind: 'deployPlan' } });
@@ -138,11 +138,17 @@ describe('createSelectionFlowHandlers', () => {
     deploy.run((handlers) => handlers.onDeployPlanPick(plan));
     assert.deepEqual(deploy.flow.plan, plan);
     deploy.run((handlers) => handlers.onConfirm());
-    assert.deepEqual(deploy.resolved, [{ kind: 'deploy', sourceRef: { kind: 'develop' }, plan }]);
+    assert.deepEqual(deploy.resolved, [
+      {
+        kind: 'deploy',
+        sourceRef: { kind: 'develop', sha: 'abc1234deadbeef', label: 'develop (tip)' },
+        plan,
+      },
+    ]);
 
     const migrate = harness({
       next: 'migrate',
-      sourceRef: { kind: 'develop' },
+      sourceRef: { kind: 'develop', sha: 'abc1234deadbeef', label: 'develop (tip)' },
     });
     migrate.run((handlers) => handlers.onEnvPick('staging'));
     assert.deepEqual(migrate.dispatches.at(-1), { kind: 'push', screen: { kind: 'confirm' } });
@@ -150,7 +156,7 @@ describe('createSelectionFlowHandlers', () => {
     assert.deepEqual(migrate.resolved, [
       {
         kind: 'migrate',
-        sourceRef: { kind: 'develop' },
+        sourceRef: { kind: 'develop', sha: 'abc1234deadbeef', label: 'develop (tip)' },
         plan: { deployBackend: false, runMigrate: true, frontends: [] },
       },
     ]);

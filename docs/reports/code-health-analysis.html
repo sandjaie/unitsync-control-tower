@@ -160,7 +160,7 @@
     <h1>UnitSync Control Tower</h1>
     <p><strong>Point-in-time snapshot</strong> — not a source of truth. Regenerate with <code>npm run analyze:code-health</code> before acting on findings.</p>
     <p>Repository code-health analysis: dead / unused / unwanted code, AST complexity hotspots, and reduction recommendations. Static TypeScript AST + import-graph scan (no runtime execution).</p>
-    <div class="meta">Generated 2026-07-12T15:07:58.908Z · 238 files · 29,539 lines · regenerate before acting</div>
+    <div class="meta">Generated 2026-07-12T15:25:53.498Z · 240 files · 29,876 lines · regenerate before acting</div>
     <nav class="toc">
       <a href="#summary">Summary</a>
       <a href="#recommendations">Recommendations</a>
@@ -179,10 +179,10 @@
       <h2>Executive summary</h2>
       <p class="lead">Scan covers <code>backend/</code>, <code>cli/</code>, <code>web/src/</code>, <code>tests/</code>, and <code>scripts/</code>. Entry points (CLI index, control-tower facade, Next.js app routes) are treated as live roots. Findings are candidates for cleanup — confirm dynamic use before deleting.</p>
       <div class="cards">
-        <div class="card"><div class="n">238</div><div class="l">Files scanned</div></div>
+        <div class="card"><div class="n">240</div><div class="l">Files scanned</div></div>
         <div class="card"><div class="n">0</div><div class="l">Orphan modules</div></div>
         <div class="card"><div class="n">0</div><div class="l">Dead / unused exports</div></div>
-        <div class="card"><div class="n">69</div><div class="l">Over-exported locals</div></div>
+        <div class="card"><div class="n">70</div><div class="l">Over-exported locals</div></div>
         <div class="card"><div class="n">103</div><div class="l">Product complexity hits</div></div>
         <div class="card"><div class="n">0</div><div class="l">Product duplicates</div></div>
         <div class="card"><div class="n">0</div><div class="l">Unused deps</div></div>
@@ -192,17 +192,17 @@
       <table>
         <thead><tr><th>Area</th><th>Files</th><th>Lines</th></tr></thead>
         <tbody>
-          <tr><td>tests</td><td class="mono">55</td><td class="mono">8,914</td></tr><tr><td>web</td><td class="mono">88</td><td class="mono">7,054</td></tr><tr><td>backend</td><td class="mono">31</td><td class="mono">6,195</td></tr><tr><td>cli</td><td class="mono">53</td><td class="mono">5,280</td></tr><tr><td>scripts</td><td class="mono">10</td><td class="mono">2,013</td></tr><tr><td>other</td><td class="mono">1</td><td class="mono">83</td></tr>
+          <tr><td>tests</td><td class="mono">57</td><td class="mono">9,187</td></tr><tr><td>web</td><td class="mono">88</td><td class="mono">7,121</td></tr><tr><td>backend</td><td class="mono">31</td><td class="mono">6,195</td></tr><tr><td>cli</td><td class="mono">53</td><td class="mono">5,277</td></tr><tr><td>scripts</td><td class="mono">10</td><td class="mono">2,013</td></tr><tr><td>other</td><td class="mono">1</td><td class="mono">83</td></tr>
         </tbody>
       </table>
     </section>
 
     <section id="recommendations">
-      <h2>Complexity reduction plan <span class="count">1</span></h2>
+      <h2>Complexity reduction plan <span class="count">2</span></h2>
       <table>
         <thead><tr><th>Priority</th><th>Action</th><th>Detail</th></tr></thead>
         <tbody>
-          <tr><td class="prio">P2</td><td>Keep complexity under thresholds</td><td>Target cyclomatic complexity ≤ 15 and function LOC ≤ 80 for new code. Enforce via review checklist / optional eslint complexity rule.</td></tr>
+          <tr><td class="prio">P1</td><td>Un-export same-module-only symbols</td><td>1 symbols are exported but only used inside their defining file. Drop `export` to shrink the public surface (especially backend AWS helpers).</td></tr><tr><td class="prio">P2</td><td>Keep complexity under thresholds</td><td>Target cyclomatic complexity ≤ 15 and function LOC ≤ 80 for new code. Enforce via review checklist / optional eslint complexity rule.</td></tr>
         </tbody>
       </table>
       <h3>Suggested refactor order</h3>
@@ -227,7 +227,7 @@
     </section>
 
     <section id="over-exports">
-      <h2>Over-exported locals <span class="count">69</span></h2>
+      <h2>Over-exported locals <span class="count">70</span></h2>
       <p class="lead">Symbols marked <code>export</code> but only referenced inside their defining module (or unused shadcn kit surface). Not dead — candidates to drop <code>export</code> / thin kits. Severity <code>info</code> = reserved shadcn primitives.</p>
       <table>
         <thead><tr><th>Severity</th><th>Symbol</th><th>Kind</th><th>Location</th><th>Notes</th></tr></thead>
@@ -252,7 +252,6 @@
 <tr><td><span class="sev sev-info">info</span></td><td><code>InfraContractEntry</code></td><td>interface</td><td><code>backend/src/config/infra-contract.ts:11</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>InfraContractDrift</code></td><td>interface</td><td><code>backend/src/config/infra-contract.ts:17</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>FlatInfraOutputs</code></td><td>type</td><td><code>backend/src/config/infra-contract.ts:21</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
-<tr><td><span class="sev sev-info">info</span></td><td><code>DeployPlan</code></td><td>interface</td><td><code>cli/src/commands/run-action-handlers.ts:53</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>DashboardBodyProps</code></td><td>interface</td><td><code>cli/src/ui/dashboard/DashboardBody.tsx:100</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>DashboardPollState</code></td><td>interface</td><td><code>cli/src/ui/dashboard/use-dashboard-poll.ts:27</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>DeployViewOutcome</code></td><td>type</td><td><code>cli/src/ui/deploy-view/run.ts:22</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
@@ -294,6 +293,8 @@
 <tr><td><span class="sev sev-info">info</span></td><td><code>TableCaption</code></td><td>re-export</td><td><code>web/src/components/ui/table.tsx:115</code></td><td>shadcn/ui kit export unused by app code today — keep unless deliberately thinning the kit.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>tabsListVariants</code></td><td>re-export</td><td><code>web/src/components/ui/tabs.tsx:90</code></td><td>shadcn/ui kit export unused by app code today — keep unless deliberately thinning the kit.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>AuditView</code></td><td>interface</td><td><code>web/src/lib/audit-view.ts:4</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
+<tr><td><span class="sev sev-info">info</span></td><td><code>FrontendArtifactOption</code></td><td>interface</td><td><code>web/src/lib/control-tower.ts:67</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
+<tr><td><span class="sev sev-medium">medium</span></td><td><code>artifactsForApp</code></td><td>function</td><td><code>web/src/lib/deploy-catalog.ts:71</code></td><td>Exported but only referenced inside its defining module — candidate to un-export (keep local).</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>DeploymentAction</code></td><td>type</td><td><code>web/src/lib/deploy-stages.ts:10</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>DoctorRowStatus</code></td><td>type</td><td><code>web/src/lib/doctor-stream-ui.ts:8</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>OperationStartBody</code></td><td>interface</td><td><code>web/src/lib/operation-request.ts:10</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
@@ -315,9 +316,9 @@
 <tr><td><span class="pill">43</span></td><td><span class="mono">16</span></td><td><span class="mono">48</span></td><td><span class="mono">9</span></td><td><span class="mono">1</span></td><td><code>ListPicker</code></td><td><code>cli/src/ui/list-picker/ListPicker.tsx:21</code></td></tr>
 <tr><td><span class="pill">43</span></td><td><span class="mono">16</span></td><td><span class="mono">94</span></td><td><span class="mono">7</span></td><td><span class="mono">1</span></td><td><code>SourceRefPicker</code></td><td><code>web/src/components/source-ref-picker.tsx:26</code></td></tr>
 <tr><td><span class="pill">43</span></td><td><span class="mono">15</span></td><td><span class="mono">99</span></td><td><span class="mono">9</span></td><td><span class="mono">1</span></td><td><code>DeployView</code></td><td><code>cli/src/ui/deploy-view/DeployView.tsx:35</code></td></tr>
-<tr><td><span class="pill">42</span></td><td><span class="mono">15</span></td><td><span class="mono">122</span></td><td><span class="mono">6</span></td><td><span class="mono">0</span></td><td><code>DeployLauncher</code></td><td><code>web/src/components/deploy-launcher.tsx:28</code></td></tr>
+<tr><td><span class="pill">42</span></td><td><span class="mono">15</span></td><td><span class="mono">122</span></td><td><span class="mono">6</span></td><td><span class="mono">0</span></td><td><code>DeployLauncher</code></td><td><code>web/src/components/deploy-launcher.tsx:29</code></td></tr>
 <tr><td><span class="pill">42</span></td><td><span class="mono">14</span></td><td><span class="mono">94</span></td><td><span class="mono">8</span></td><td><span class="mono">6</span></td><td><code>buildTargetsForSelection</code></td><td><code>backend/src/commands/build.ts:190</code></td></tr>
-<tr><td><span class="pill">41</span></td><td><span class="mono">16</span></td><td><span class="mono">56</span></td><td><span class="mono">4</span></td><td><span class="mono">7</span></td><td><code>runDeployWithBuiltImages</code></td><td><code>backend/src/commands/deploy-orchestration.ts:134</code></td></tr>
+<tr><td><span class="pill">41</span></td><td><span class="mono">16</span></td><td><span class="mono">56</span></td><td><span class="mono">4</span></td><td><span class="mono">7</span></td><td><code>runDeployWithBuiltImages</code></td><td><code>backend/src/commands/deploy-orchestration.ts:135</code></td></tr>
 <tr><td><span class="pill">40</span></td><td><span class="mono">17</span></td><td><span class="mono">28</span></td><td><span class="mono">5</span></td><td><span class="mono">2</span></td><td><code>runningTasks</code></td><td><code>backend/src/aws/status.ts:66</code></td></tr>
 <tr><td><span class="pill">39</span></td><td><span class="mono">15</span></td><td><span class="mono">61</span></td><td><span class="mono">6</span></td><td><span class="mono">3</span></td><td><code>waitServiceStable</code></td><td><code>backend/src/aws/ecs.ts:435</code></td></tr>
 <tr><td><span class="pill">39</span></td><td><span class="mono">15</span></td><td><span class="mono">74</span></td><td><span class="mono">6</span></td><td><span class="mono">3</span></td><td><code>syncDir</code></td><td><code>backend/src/aws/s3.ts:114</code></td></tr>
@@ -330,14 +331,13 @@
 <tr><td><span class="pill">35</span></td><td><span class="mono">13</span></td><td><span class="mono">47</span></td><td><span class="mono">7</span></td><td><span class="mono">2</span></td><td><code>validateTaskDefinitionSecrets</code></td><td><code>backend/src/aws/ecs.ts:170</code></td></tr>
 <tr><td><span class="pill">35</span></td><td><span class="mono">12</span></td><td><span class="mono">109</span></td><td><span class="mono">6</span></td><td><span class="mono">1</span></td><td><code>DeployOperationDialog</code></td><td><code>web/src/components/deploy-operation-dialog.tsx:30</code></td></tr>
 <tr><td><span class="pill">34</span></td><td><span class="mono">13</span></td><td><span class="mono">31</span></td><td><span class="mono">7</span></td><td><span class="mono">4</span></td><td><code>flywayTaskLog</code></td><td><code>backend/src/aws/logs.ts:72</code></td></tr>
-<tr><td><span class="pill">34</span></td><td><span class="mono">12</span></td><td><span class="mono">75</span></td><td><span class="mono">7</span></td><td><span class="mono">0</span></td><td><code>useDeployCatalog</code></td><td><code>web/src/hooks/use-deploy-catalog.ts:15</code></td></tr>
-<tr><td><span class="pill">33</span></td><td><span class="mono">13</span></td><td><span class="mono">96</span></td><td><span class="mono">3</span></td><td><span class="mono">1</span></td><td><code>BackendReleaseCard</code></td><td><code>web/src/components/deploy/backend-release-card.tsx:27</code></td></tr>
+<tr><td><span class="pill">34</span></td><td><span class="mono">12</span></td><td><span class="mono">75</span></td><td><span class="mono">7</span></td><td><span class="mono">0</span></td><td><code>useDeployCatalog</code></td><td><code>web/src/hooks/use-deploy-catalog.ts:14</code></td></tr>
 <tr><td><span class="pill">33</span></td><td><span class="mono">13</span></td><td><span class="mono">35</span></td><td><span class="mono">6</span></td><td><span class="mono">0</span></td><td><code>reconcileAll</code></td><td><code>web/src/lib/operation-run-manager.ts:158</code></td></tr>
 <tr><td><span class="pill">33</span></td><td><span class="mono">12</span></td><td><span class="mono">88</span></td><td><span class="mono">5</span></td><td><span class="mono">4</span></td><td><code>deployBackend</code></td><td><code>backend/src/commands/deploy.ts:98</code></td></tr>
 <tr><td><span class="pill">33</span></td><td><span class="mono">10</span></td><td><span class="mono">88</span></td><td><span class="mono">7</span></td><td><span class="mono">6</span></td><td><code>buildBackendImages</code></td><td><code>backend/src/commands/build.ts:100</code></td></tr>
-<tr><td><span class="pill">32</span></td><td><span class="mono">13</span></td><td><span class="mono">77</span></td><td><span class="mono">3</span></td><td><span class="mono">1</span></td><td><code>FrontendAppPanel</code></td><td><code>web/src/components/deploy/frontend-app-panel.tsx:24</code></td></tr>
 <tr><td><span class="pill">32</span></td><td><span class="mono">11</span></td><td><span class="mono">97</span></td><td><span class="mono">6</span></td><td><span class="mono">4</span></td><td><code>deployFrontendFromArtifactImpl</code></td><td><code>backend/src/commands/deploy-frontend.ts:186</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">12</span></td><td><span class="mono">50</span></td><td><span class="mono">5</span></td><td><span class="mono">2</span></td><td><code>reduceDeployEvent</code></td><td><code>cli/src/ui/deploy-view/deploy-state.ts:76</code></td></tr>
+<tr><td><span class="pill">31</span></td><td><span class="mono">12</span></td><td><span class="mono">93</span></td><td><span class="mono">3</span></td><td><span class="mono">1</span></td><td><code>BackendReleaseCard</code></td><td><code>web/src/components/deploy/backend-release-card.tsx:27</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">11</span></td><td><span class="mono">87</span></td><td><span class="mono">4</span></td><td><span class="mono">5</span></td><td><code>runFlywayTask</code></td><td><code>backend/src/aws/ecs.ts:317</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">11</span></td><td><span class="mono">50</span></td><td><span class="mono">6</span></td><td><span class="mono">5</span></td><td><code>scanPendingMigrations</code></td><td><code>backend/src/commands/migration-safety.ts:141</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">11</span></td><td><span class="mono">70</span></td><td><span class="mono">6</span></td><td><span class="mono">3</span></td><td><code>deploy</code></td><td><code>backend/src/control-tower.ts:185</code></td></tr>
@@ -345,8 +345,9 @@
 <tr><td><span class="pill">31</span></td><td><span class="mono">10</span></td><td><span class="mono">47</span></td><td><span class="mono">9</span></td><td><span class="mono">4</span></td><td><code>createRolloutReporter</code></td><td><code>backend/src/commands/deploy-stages.ts:342</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">9</span></td><td><span class="mono">67</span></td><td><span class="mono">7</span></td><td><span class="mono">7</span></td><td><code>verifyRolloutSettledStage</code></td><td><code>backend/src/commands/deploy-stages.ts:128</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">13</span></td><td><span class="mono">39</span></td><td><span class="mono">3</span></td><td><span class="mono">1</span></td><td><code>OverviewMetrics</code></td><td><code>web/src/components/overview/overview-metrics.tsx:16</code></td></tr>
+<tr><td><span class="pill">30</span></td><td><span class="mono">12</span></td><td><span class="mono">77</span></td><td><span class="mono">3</span></td><td><span class="mono">1</span></td><td><code>FrontendAppPanel</code></td><td><code>web/src/components/deploy/frontend-app-panel.tsx:29</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">11</span></td><td><span class="mono">22</span></td><td><span class="mono">7</span></td><td><span class="mono">1</span></td><td><code>latestReleaseTag</code></td><td><code>backend/src/build/source-ref.ts:268</code></td></tr>
-<tr><td><span class="pill">30</span></td><td><span class="mono">10</span></td><td><span class="mono">39</span></td><td><span class="mono">8</span></td><td><span class="mono">5</span></td><td><code>runDeployOrMigrate</code></td><td><code>cli/src/ui/shell/run-deploy-or-migrate.ts:40</code></td></tr>
+<tr><td><span class="pill">30</span></td><td><span class="mono">10</span></td><td><span class="mono">39</span></td><td><span class="mono">8</span></td><td><span class="mono">5</span></td><td><code>runDeployOrMigrate</code></td><td><code>cli/src/ui/shell/run-deploy-or-migrate.ts:41</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">9</span></td><td><span class="mono">50</span></td><td><span class="mono">7</span></td><td><span class="mono">7</span></td><td><code>runSmokeWithRollbackStage</code></td><td><code>backend/src/commands/deploy-stages.ts:196</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">9</span></td><td><span class="mono">31</span></td><td><span class="mono">11</span></td><td><span class="mono">0</span></td><td><code>tick</code></td><td><code>cli/src/ui/dashboard/use-dashboard-poll.ts:51</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">9</span></td><td><span class="mono">95</span></td><td><span class="mono">8</span></td><td><span class="mono">1</span></td><td><code>SidebarProvider</code></td><td><code>web/src/components/ui/sidebar.tsx:55</code></td></tr>
@@ -422,7 +423,7 @@
       <table>
         <thead><tr><th>Package</th><th>Import sites</th></tr></thead>
         <tbody>
-          <tr><td><code>react</code></td><td class="mono">54</td></tr><tr><td><code>node:assert</code></td><td class="mono">53</td></tr><tr><td><code>node:test</code></td><td class="mono">53</td></tr><tr><td><code>node:fs</code></td><td class="mono">45</td></tr><tr><td><code>node:path</code></td><td class="mono">36</td></tr><tr><td><code>lucide-react</code></td><td class="mono">32</td></tr><tr><td><code>node:os</code></td><td class="mono">27</td></tr><tr><td><code>node:child_process</code></td><td class="mono">23</td></tr><tr><td><code>ink</code></td><td class="mono">20</td></tr><tr><td><code>@clack/prompts</code></td><td class="mono">17</td></tr><tr><td><code>next</code></td><td class="mono">13</td></tr><tr><td><code>radix-ui</code></td><td class="mono">11</td></tr><tr><td><code>node:url</code></td><td class="mono">7</td></tr><tr><td><code>class-variance-authority</code></td><td class="mono">5</td></tr><tr><td><code>@aws-sdk/client-s3</code></td><td class="mono">4</td></tr><tr><td><code>@aws-sdk/client-ecs</code></td><td class="mono">3</td></tr><tr><td><code>@aws-sdk/client-secrets-manager</code></td><td class="mono">3</td></tr><tr><td><code>node:crypto</code></td><td class="mono">3</td></tr><tr><td><code>@aws-sdk/client-elastic-load-balancing-v2</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-ecr</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-cloudwatch-logs</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-rds</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-ssm</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-cloudfront</code></td><td class="mono">2</td></tr><tr><td><code>node:util</code></td><td class="mono">2</td></tr>
+          <tr><td><code>node:assert</code></td><td class="mono">55</td></tr><tr><td><code>node:test</code></td><td class="mono">55</td></tr><tr><td><code>react</code></td><td class="mono">54</td></tr><tr><td><code>node:fs</code></td><td class="mono">45</td></tr><tr><td><code>node:path</code></td><td class="mono">36</td></tr><tr><td><code>lucide-react</code></td><td class="mono">32</td></tr><tr><td><code>node:os</code></td><td class="mono">27</td></tr><tr><td><code>node:child_process</code></td><td class="mono">23</td></tr><tr><td><code>ink</code></td><td class="mono">20</td></tr><tr><td><code>@clack/prompts</code></td><td class="mono">17</td></tr><tr><td><code>next</code></td><td class="mono">13</td></tr><tr><td><code>radix-ui</code></td><td class="mono">11</td></tr><tr><td><code>node:url</code></td><td class="mono">7</td></tr><tr><td><code>class-variance-authority</code></td><td class="mono">5</td></tr><tr><td><code>@aws-sdk/client-s3</code></td><td class="mono">4</td></tr><tr><td><code>@aws-sdk/client-ecs</code></td><td class="mono">3</td></tr><tr><td><code>@aws-sdk/client-secrets-manager</code></td><td class="mono">3</td></tr><tr><td><code>node:crypto</code></td><td class="mono">3</td></tr><tr><td><code>@aws-sdk/client-elastic-load-balancing-v2</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-ecr</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-cloudwatch-logs</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-rds</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-ssm</code></td><td class="mono">2</td></tr><tr><td><code>@aws-sdk/client-cloudfront</code></td><td class="mono">2</td></tr><tr><td><code>node:util</code></td><td class="mono">2</td></tr>
         </tbody>
       </table>
     </section>

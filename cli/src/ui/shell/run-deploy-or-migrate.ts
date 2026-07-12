@@ -34,7 +34,8 @@ import { runDeployFromArtifact } from './run-deploy-from-artifact.js';
  * artifact → deployFrontendFromArtifact, the same flow the standalone "Deploy
  * frontend from artifact" menu action uses) rather than a rebuild — the
  * operator never wants an interactive `uct deploy` to build inline. Command
- * mode's `--ci` still rebuilds via deployFrontendsIfSafe in run-action-handlers.
+ * mode / `--ci` currently leave `frontends: []` (UCT-18), so run-action-handlers'
+ * deployFrontendsIfSafe call is a no-op until a non-interactive selector lands.
  * Returns the first app with no artifact (if any), so the shell can seed the
  * empty-artifact → Go-to-Build hand-off exactly like the deployArtifact leaf. */
 export async function runDeployOrMigrate(

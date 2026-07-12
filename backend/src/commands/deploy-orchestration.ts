@@ -6,12 +6,12 @@
  *   run/render the backend rollout (command mode branches clackReporter vs the
  *   Ink deploy view; interactive always uses the Ink view) — the
  *   build→deploy→audit closure and the result renderers are identical and live
- *   here so they can't drift. They also differ on frontends: command mode
- *   (incl. `--ci`) calls deployFrontendsIfSafe here, which rebuilds via
- *   deploy-frontend.ts's deployFrontends; interactive mode only reuses the pure
- *   frontendsSafeToRun gate and deploys ticked frontends from an existing
- *   artifact instead (deployFrontendFromArtifact, no rebuild — an interactive
- *   `uct deploy` never builds inline).
+ *   here so they can't drift. They also differ on frontends: interactive mode
+ *   reuses the pure frontendsSafeToRun gate and deploys ticked frontends from an
+ *   existing artifact (deployFrontendFromArtifact — never builds inline).
+ *   Command mode / `--ci` currently resolve `frontends: []` (UCT-18), so
+ *   deployFrontendsIfSafe is a no-op until a non-interactive frontend selector
+ *   lands; when that lands it will rebuild via deploy-frontend.ts.
  *   No deploy/migration/digest logic is reimplemented — this only assembles calls
  *   to deploy.ts / deploy-frontend.ts / audit.ts in the exact order both callers used.
  * Consumers: backend/src/control-tower.ts, cli/src/commands/deploy-orchestration.ts
