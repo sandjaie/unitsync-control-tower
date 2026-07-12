@@ -88,7 +88,7 @@ export async function deployDryRun(
     const app = frontendApp(env, key);
     lines.push(
       app
-        ? `frontend    would deploy ${key}: build → sync s3://${app.bucket} → invalidate ${app.distributionId}`
+        ? `frontend    would deploy ${key} from a published artifact → sync s3://${app.bucket} → invalidate ${app.distributionId}`
         : `frontend    would SKIP ${key} (not provisioned)`,
     );
   }

@@ -6,7 +6,7 @@
  *   VITE_* into the build process env, and reports the output directories. The
  *   deploy itself (S3 sync + CloudFront invalidation) lives in
  *   commands/deploy-frontend.ts.
- * Consumers: backend/src/commands/build.ts, backend/src/commands/deploy-frontend.ts
+ * Consumers: backend/src/commands/build.ts
  * Feature: UnitSync deploy control tower — frontend local builds.
  */
 

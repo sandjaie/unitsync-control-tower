@@ -6,7 +6,7 @@
  *   or an arbitrary tag/branch/sha) into a reusable worktree for building.
  *   `--repo`/UNITSYNC_REPO bypass this module entirely (SourceRef kind
  *   'local') and never require UNITSYNC_READ_TOKEN.
- * Consumers: backend/src/build/deployment-env.ts, backend/src/build/release-pair.ts, backend/src/commands/build.ts, backend/src/commands/deploy-frontend.ts, backend/src/commands/deploy-orchestration.ts, backend/src/commands/migration-safety.ts, backend/src/control-tower.ts, cli/src/commands/deploy-orchestration.ts, cli/src/commands/dry-run.ts, cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/SourceRefScreen.tsx, cli/src/ui/shell/run-build-leaf.ts, cli/src/ui/shell/run-deploy-or-migrate.ts, cli/src/ui/shell/selection-flow-handlers.ts, cli/src/ui/shell/selection-types.ts, cli/src/ui/shell/use-selection-effects.ts, cli/src/ui/shell/use-selection-flow.ts, cli/src/ui/wizard.ts
+ * Consumers: backend/src/build/deployment-env.ts, backend/src/build/release-pair.ts, backend/src/commands/build.ts, backend/src/commands/deploy-orchestration.ts, backend/src/commands/migration-safety.ts, backend/src/control-tower.ts, cli/src/commands/dry-run.ts, cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/SourceRefScreen.tsx, cli/src/ui/shell/run-build-leaf.ts, cli/src/ui/shell/run-deploy-or-migrate.ts, cli/src/ui/shell/selection-flow-handlers.ts, cli/src/ui/shell/selection-types.ts, cli/src/ui/shell/use-selection-effects.ts, cli/src/ui/shell/use-selection-flow.ts, cli/src/ui/wizard.ts
  * Feature: UnitSync deploy control tower — source-ref selection.
  */
 

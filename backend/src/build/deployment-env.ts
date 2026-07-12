@@ -2,7 +2,7 @@
  * File: backend/src/build/deployment-env.ts
  * Purpose: Invoke UnitSync's own deployment-identity module so every Control
  *   Tower build uses the app-owned version, branch slug, and commit identity.
- * Consumers: backend/src/build/docker.ts, backend/src/build/frontend-artifact.ts, backend/src/build/frontend-identity.ts, backend/src/commands/build.ts, backend/src/commands/deploy-frontend.ts
+ * Consumers: backend/src/build/docker.ts, backend/src/build/frontend-artifact.ts, backend/src/build/frontend-identity.ts, backend/src/commands/build.ts
  * Feature: UnitSync build version identity.
  */
 

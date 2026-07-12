@@ -225,8 +225,8 @@ describe('--dry-run previews issue no mutating calls', () => {
           { deployBackend: false, runMigrate: false, frontends: ['cac', 'platform'] },
         ),
       );
-      // Provisioned app previews the full build → sync → invalidate line.
-      assert.match(out, /would deploy cac: build → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
+      // Provisioned app previews the artifact → sync → invalidate line.
+      assert.match(out, /would deploy cac from a published artifact → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
       // Unprovisioned platform (absent from feEnv.frontends.apps) is reported as SKIP, not silently dropped.
       assert.match(out, /would SKIP platform \(not provisioned\)/);
       // Still read-only — no mutating AWS call slips in.
