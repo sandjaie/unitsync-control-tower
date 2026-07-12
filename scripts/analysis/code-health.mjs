@@ -830,11 +830,14 @@ function main() {
   // Recommendations synthesized from findings
   const recommendations = [];
   if (productComplexity.some((h) => h.complexity >= 35 || h.loc >= 200)) {
+    const top = productComplexity
+      .slice(0, 5)
+      .map((h) => `${h.name} (${h.file}:${h.line}, c=${h.complexity})`)
+      .join('; ');
     recommendations.push({
       priority: 'P0',
       title: 'Split highest-complexity product functions',
-      detail:
-        'Extract stage/gate helpers from CLI Shell/SelectionApp, DeployLauncher, deployBackend, ControlTowerBackend, and CLI runAction. Prefer pure helpers with single responsibility.',
+      detail: `Extract stage/gate helpers from the current top hotspots: ${top}. Prefer pure helpers with single responsibility.`,
     });
   }
   if (unusedExports.filter((e) => e.severity === 'high').length > 0) {

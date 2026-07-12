@@ -160,7 +160,7 @@
     <h1>UnitSync Control Tower</h1>
     <p><strong>Point-in-time snapshot</strong> — not a source of truth. Regenerate with <code>npm run analyze:code-health</code> before acting on findings.</p>
     <p>Repository code-health analysis: dead / unused / unwanted code, AST complexity hotspots, and reduction recommendations. Static TypeScript AST + import-graph scan (no runtime execution).</p>
-    <div class="meta">Generated 2026-07-12T13:35:57.330Z · branch analysis · 197 files · 27,620 lines</div>
+    <div class="meta">Generated 2026-07-12T13:41:10.458Z · branch analysis · 197 files · 27,613 lines</div>
     <nav class="toc">
       <a href="#summary">Summary</a>
       <a href="#recommendations">Recommendations</a>
@@ -192,7 +192,7 @@
       <table>
         <thead><tr><th>Area</th><th>Files</th><th>Lines</th></tr></thead>
         <tbody>
-          <tr><td>tests</td><td class="mono">55</td><td class="mono">8,903</td></tr><tr><td>web</td><td class="mono">63</td><td class="mono">6,093</td></tr><tr><td>backend</td><td class="mono">30</td><td class="mono">6,037</td></tr><tr><td>cli</td><td class="mono">38</td><td class="mono">4,538</td></tr><tr><td>scripts</td><td class="mono">10</td><td class="mono">1,966</td></tr><tr><td>other</td><td class="mono">1</td><td class="mono">83</td></tr>
+          <tr><td>tests</td><td class="mono">55</td><td class="mono">8,889</td></tr><tr><td>web</td><td class="mono">63</td><td class="mono">6,093</td></tr><tr><td>backend</td><td class="mono">30</td><td class="mono">6,037</td></tr><tr><td>cli</td><td class="mono">38</td><td class="mono">4,538</td></tr><tr><td>scripts</td><td class="mono">10</td><td class="mono">1,973</td></tr><tr><td>other</td><td class="mono">1</td><td class="mono">83</td></tr>
         </tbody>
       </table>
     </section>
@@ -202,7 +202,7 @@
       <table>
         <thead><tr><th>Priority</th><th>Action</th><th>Detail</th></tr></thead>
         <tbody>
-          <tr><td class="prio">P0</td><td>Split highest-complexity product functions</td><td>Extract stage/gate helpers from CLI Shell/SelectionApp, DeployLauncher, deployBackend, ControlTowerBackend, and CLI runAction. Prefer pure helpers with single responsibility.</td></tr><tr><td class="prio">P1</td><td>Delete high-confidence dead exports</td><td>1 high-confidence dead export with no importers and no external references. Remove after a quick dynamic-use check.</td></tr><tr><td class="prio">P1</td><td>Un-export same-module-only symbols</td><td>81 symbols are exported but only used inside their defining file. Drop `export` to shrink the public surface (especially backend AWS helpers).</td></tr><tr><td class="prio">P2</td><td>Collapse duplicate product helpers</td><td>4 exact duplicate bodies span product files (e.g. artifactEnv, httpStatusText). Keep one copy in backend and import it.</td></tr><tr><td class="prio">P2</td><td>Keep complexity under thresholds</td><td>Target cyclomatic complexity ≤ 15 and function LOC ≤ 80 for new code. Enforce via review checklist / optional eslint complexity rule.</td></tr>
+          <tr><td class="prio">P0</td><td>Split highest-complexity product functions</td><td>Extract stage/gate helpers from the current top hotspots: SelectionApp (cli/src/ui/shell/Shell.tsx:221, c=68); DeployLauncher (web/src/components/deploy-launcher.tsx:50, c=55); parseArgs (cli/src/cli/args.ts:36, c=41); runAction (cli/src/index.ts:160, c=44); Dashboard (cli/src/ui/dashboard/Dashboard.tsx:123, c=38). Prefer pure helpers with single responsibility.</td></tr><tr><td class="prio">P1</td><td>Delete high-confidence dead exports</td><td>1 high-confidence dead export with no importers and no external references. Remove after a quick dynamic-use check.</td></tr><tr><td class="prio">P1</td><td>Un-export same-module-only symbols</td><td>81 symbols are exported but only used inside their defining file. Drop `export` to shrink the public surface (especially backend AWS helpers).</td></tr><tr><td class="prio">P2</td><td>Collapse duplicate product helpers</td><td>4 exact duplicate bodies span product files (e.g. artifactEnv, httpStatusText). Keep one copy in backend and import it.</td></tr><tr><td class="prio">P2</td><td>Keep complexity under thresholds</td><td>Target cyclomatic complexity ≤ 15 and function LOC ≤ 80 for new code. Enforce via review checklist / optional eslint complexity rule.</td></tr>
         </tbody>
       </table>
       <h3>Suggested refactor order</h3>
@@ -410,22 +410,22 @@
       <table>
         <thead><tr><th>Score</th><th>Complexity</th><th>LOC</th><th>Symbol</th><th>Location</th></tr></thead>
         <tbody>
-          <tr><td><span class="pill">280</span></td><td><span class="mono">114</span></td><td><span class="mono">852</span></td><td><code>main</code></td><td><code>scripts/analysis/code-health.mjs:508</code></td></tr>
-<tr><td><span class="pill">110</span></td><td><span class="mono">46</span></td><td><span class="mono">121</span></td><td><code>collectExportsAndFns</code></td><td><code>scripts/analysis/code-health.mjs:271</code></td></tr>
-<tr><td><span class="pill">89</span></td><td><span class="mono">38</span></td><td><span class="mono">72</span></td><td><code>visit</code></td><td><code>scripts/analysis/code-health.mjs:307</code></td></tr>
-<tr><td><span class="pill">79</span></td><td><span class="mono">31</span></td><td><span class="mono">91</span></td><td><code>collectImports</code></td><td><code>scripts/analysis/code-health.mjs:393</code></td></tr>
-<tr><td><span class="pill">37</span></td><td><span class="mono">14</span></td><td><span class="mono">34</span></td><td><code>cyclomaticComplexity</code></td><td><code>scripts/analysis/code-health.mjs:179</code></td></tr>
-<tr><td><span class="pill">35</span></td><td><span class="mono">14</span></td><td><span class="mono">29</span></td><td><code>visit</code></td><td><code>scripts/analysis/code-health.mjs:181</code></td></tr>
-<tr><td><span class="pill">35</span></td><td><span class="mono">14</span></td><td><span class="mono">22</span></td><td><code>fnName</code></td><td><code>scripts/analysis/code-health.mjs:239</code></td></tr>
-<tr><td><span class="pill">35</span></td><td><span class="mono">14</span></td><td><span class="mono">22</span></td><td><code>unusedPackageDeps</code></td><td><code>scripts/analysis/code-health.mjs:757</code></td></tr>
-<tr><td><span class="pill">33</span></td><td><span class="mono">11</span></td><td><span class="mono">44</span></td><td><code>resolveModule</code></td><td><code>scripts/analysis/code-health.mjs:90</code></td></tr>
-<tr><td><span class="pill">29</span></td><td><span class="mono">12</span></td><td><span class="mono">34</span></td><td><code>visitDyn</code></td><td><code>scripts/analysis/code-health.mjs:446</code></td></tr>
-<tr><td><span class="pill">29</span></td><td><span class="mono">11</span></td><td><span class="mono">24</span></td><td><code>maxNestDepth</code></td><td><code>scripts/analysis/code-health.mjs:214</code></td></tr>
-<tr><td><span class="pill">26</span></td><td><span class="mono">11</span></td><td><span class="mono">19</span></td><td><code>visit</code></td><td><code>scripts/analysis/code-health.mjs:216</code></td></tr>
+          <tr><td><span class="pill">280</span></td><td><span class="mono">114</span></td><td><span class="mono">855</span></td><td><code>main</code></td><td><code>scripts/analysis/code-health.mjs:511</code></td></tr>
+<tr><td><span class="pill">110</span></td><td><span class="mono">46</span></td><td><span class="mono">121</span></td><td><code>collectExportsAndFns</code></td><td><code>scripts/analysis/code-health.mjs:274</code></td></tr>
+<tr><td><span class="pill">89</span></td><td><span class="mono">38</span></td><td><span class="mono">72</span></td><td><code>visit</code></td><td><code>scripts/analysis/code-health.mjs:310</code></td></tr>
+<tr><td><span class="pill">79</span></td><td><span class="mono">31</span></td><td><span class="mono">91</span></td><td><code>collectImports</code></td><td><code>scripts/analysis/code-health.mjs:396</code></td></tr>
+<tr><td><span class="pill">37</span></td><td><span class="mono">14</span></td><td><span class="mono">34</span></td><td><code>cyclomaticComplexity</code></td><td><code>scripts/analysis/code-health.mjs:182</code></td></tr>
+<tr><td><span class="pill">35</span></td><td><span class="mono">14</span></td><td><span class="mono">29</span></td><td><code>visit</code></td><td><code>scripts/analysis/code-health.mjs:184</code></td></tr>
+<tr><td><span class="pill">35</span></td><td><span class="mono">14</span></td><td><span class="mono">22</span></td><td><code>fnName</code></td><td><code>scripts/analysis/code-health.mjs:242</code></td></tr>
+<tr><td><span class="pill">35</span></td><td><span class="mono">14</span></td><td><span class="mono">22</span></td><td><code>unusedPackageDeps</code></td><td><code>scripts/analysis/code-health.mjs:760</code></td></tr>
+<tr><td><span class="pill">33</span></td><td><span class="mono">11</span></td><td><span class="mono">44</span></td><td><code>resolveModule</code></td><td><code>scripts/analysis/code-health.mjs:93</code></td></tr>
+<tr><td><span class="pill">29</span></td><td><span class="mono">12</span></td><td><span class="mono">34</span></td><td><code>visitDyn</code></td><td><code>scripts/analysis/code-health.mjs:449</code></td></tr>
+<tr><td><span class="pill">29</span></td><td><span class="mono">11</span></td><td><span class="mono">24</span></td><td><code>maxNestDepth</code></td><td><code>scripts/analysis/code-health.mjs:217</code></td></tr>
+<tr><td><span class="pill">26</span></td><td><span class="mono">11</span></td><td><span class="mono">19</span></td><td><code>visit</code></td><td><code>scripts/analysis/code-health.mjs:219</code></td></tr>
 <tr><td><span class="pill">26</span></td><td><span class="mono">9</span></td><td><span class="mono">40</span></td><td><code>fakeClients</code></td><td><code>tests/fixtures.ts:130</code></td></tr>
 <tr><td><span class="pill">23</span></td><td><span class="mono">10</span></td><td><span class="mono">27</span></td><td><code>deploymentIdentity</code></td><td><code>tests/fixtures/deployment-identity.mjs:75</code></td></tr>
-<tr><td><span class="pill">23</span></td><td><span class="mono">8</span></td><td><span class="mono">21</span></td><td><code>visitFp</code></td><td><code>scripts/analysis/code-health.mjs:562</code></td></tr>
-<tr><td><span class="pill">22</span></td><td><span class="mono">8</span></td><td><span class="mono">12</span></td><td><code>walk</code></td><td><code>scripts/analysis/code-health.mjs:45</code></td></tr>
+<tr><td><span class="pill">23</span></td><td><span class="mono">8</span></td><td><span class="mono">21</span></td><td><code>visitFp</code></td><td><code>scripts/analysis/code-health.mjs:565</code></td></tr>
+<tr><td><span class="pill">20</span></td><td><span class="mono">7</span></td><td><span class="mono">11</span></td><td><code>walk</code></td><td><code>scripts/analysis/code-health.mjs:49</code></td></tr>
         </tbody>
       </table></details>
     </section>
