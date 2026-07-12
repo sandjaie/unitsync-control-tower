@@ -42,6 +42,10 @@ const ENTRY_HINTS = [
 /** @typedef {{ file: string; name: string; kind: string; line: number; reason: string; severity: string }} Finding */
 /** @typedef {{ file: string; name: string; line: number; complexity: number; loc: number; nestDepth: number; params: number; score: number }} ComplexityHit */
 
+function isScannableSourceFile(name) {
+  return /\.(ts|tsx|js|mjs|cjs)$/.test(name) && !name.endsWith('.d.ts');
+}
+
 function walk(dir, acc = []) {
   for (const name of readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(name.name)) continue;
@@ -49,8 +53,7 @@ function walk(dir, acc = []) {
     // Do not follow directory symlinks out of the tree.
     if (name.isSymbolicLink()) continue;
     if (name.isDirectory()) walk(abs, acc);
-    else if (name.isFile() && /\.(ts|tsx|js|mjs|cjs)$/.test(name.name) && !name.name.endsWith('.d.ts'))
-      acc.push(abs);
+    else if (name.isFile() && isScannableSourceFile(name.name)) acc.push(abs);
   }
   return acc;
 }
@@ -1364,6 +1367,7 @@ export {
   resolveModule,
   cyclomaticComplexity,
   isProductSource,
+  isScannableSourceFile,
   FRAMEWORK_EXPORTS,
 };
 
