@@ -65,15 +65,15 @@
   - `taskMatchesDeployed(taskDigest, deployedDigest): boolean`
   - `imageShortCommit(image: { sha?: string \| null; tag?: string \| null } \| null): string`
 
-- [ ] **Step 1:** Write failing tests covering relative age / stale threshold, shortCommit from tag, frontendAppLabel, ecs/probes tones, failing paths, task match helper
+- [x] **Step 1:** Write failing tests covering relative age / stale threshold, shortCommit from tag, frontendAppLabel, ecs/probes tones, failing paths, task match helper
 
-- [ ] **Step 2:** Run `node --import tsx --test tests/overview-format.test.ts tests/overview-status.test.ts` → expect FAIL
+- [x] **Step 2:** Run `node --import tsx --test tests/overview-format.test.ts tests/overview-status.test.ts` → expect FAIL
 
-- [ ] **Step 3:** Implement helpers. For commit-from-tag, either import `deployTagSha` from `../../../dist/backend/src/build/docker.js` in the web helper, or copy the exact `DEPLOY_TAG` regex + function into `overview-format.ts` with a comment pointing at the backend source — prefer import from dist if the web package already resolves it (see `control-tower.ts` pattern).
+- [x] **Step 3:** Implement helpers. For commit-from-tag, extract `.g` SHA (same as `release-pair.ts`), not `deployTagSha` (live tags are `0.15.0-develop.g…`).
 
-- [ ] **Step 4:** Tests green
+- [x] **Step 4:** Tests green
 
-- [ ] **Step 5:** Commit `test: add overview format and status helpers`
+- [x] **Step 5:** Commit `test: add overview format and status helpers`
 
 ---
 
@@ -88,10 +88,10 @@
 - Visual: ok=green circle, warn=amber diamond/square, fail=red circle with distinct mark; include `aria-label` from tone
 - `CopyValue({ value, display?, className? })` — button copies `value`, shows truncated `display ?? value`, brief “Copied” via local state (~1.5s)
 
-- [ ] **Step 1:** Implement `StatusBadge` tones; keep existing `ok` callers compiling
-- [ ] **Step 2:** Implement `CopyValue`
-- [ ] **Step 3:** `npm --prefix web run typecheck` (or `npm run web:verify` if fast enough) passes
-- [ ] **Step 4:** Commit `feat(web): add status tones and copy-value control`
+- [x] **Step 1:** Implement `StatusBadge` tones; keep existing `ok` callers compiling
+- [x] **Step 2:** Implement `CopyValue`
+- [x] **Step 3:** `npm --prefix web run typecheck` (or `npm run web:verify` if fast enough) passes
+- [x] **Step 4:** Commit `feat(web): add status tones and copy-value control`
 
 ---
 
@@ -109,10 +109,10 @@
   3. Versions → `/deploy` — three lines Backend / CAC / Platform with `CopyValue` on stamps; tone always `ok` (informational)
   4. Latest operation → `/history` — needs `latestAudit` prop threaded from dashboard; action + succeeded/failed + relative age; tone from `latestOperationTone`
 
-- [ ] **Step 1:** Update `MetricCard` to Link wrapper + tone indicator (shape+color+sr-only text)
-- [ ] **Step 2:** Rewrite `OverviewMetrics` for four cards; extend props with `latestAudit`
-- [ ] **Step 3:** Typecheck / lint clean for these files
-- [ ] **Step 4:** Commit `feat(web): overview metric cards as linked entry points`
+- [x] **Step 1:** Update `MetricCard` to Link wrapper + tone indicator (shape+color+sr-only text)
+- [x] **Step 2:** Rewrite `OverviewMetrics` for four cards; extend props with `latestAudit`
+- [x] **Step 3:** Typecheck / lint clean for these files
+- [x] **Step 4:** Commit `feat(web): overview metric cards as linked entry points`
 
 ---
 
@@ -128,10 +128,10 @@
 - `OverviewAutoRefresh`: client component, `useEffect` interval 60s calling `router.refresh()`; skip tick if `document.hidden`; poll `/api/operations` (or lightweight fetch of runs) / reuse pattern from `useOperations` — simplest: fetch `GET /api/operations` each tick and skip refresh when any run `status === "running"`; also listen `visibilitychange`
 - Region can stay in header subtitle or drop with footer — prefer small muted region next to age if useful, else omit
 
-- [ ] **Step 1:** Client-ize age display (needs `Date.now()`); keep RefreshButton
-- [ ] **Step 2:** Add auto-refresh island with pause rules
-- [ ] **Step 3:** Remove bottom `Snapshot …` paragraph from dashboard
-- [ ] **Step 4:** Commit `feat(web): overview snapshot age and auto-refresh`
+- [x] **Step 1:** Client-ize age display (needs `Date.now()`); keep RefreshButton
+- [x] **Step 2:** Add auto-refresh island with pause rules
+- [x] **Step 3:** Remove bottom `Snapshot …` paragraph from dashboard
+- [x] **Step 4:** Commit `feat(web): overview snapshot age and auto-refresh`
 
 ---
 
@@ -145,9 +145,9 @@
 - Task card: short id + health tone; compact meta row (placement · resources · started · lastStatus); if digest matches deployed → “matches deployed image”; else show mismatch digest + `CopyValue` + warn
 - Bump micro labels to `text-xs` (12px)
 
-- [ ] **Step 1:** Implement DeployedImage per spec sketch
-- [ ] **Step 2:** Implement RuntimeTaskCard without repeated digest when matched
-- [ ] **Step 3:** Commit `feat(web): declutter overview ECS runtime identity`
+- [x] **Step 1:** Implement DeployedImage per spec sketch
+- [x] **Step 2:** Implement RuntimeTaskCard without repeated digest when matched
+- [x] **Step 3:** Commit `feat(web): declutter overview ECS runtime identity`
 
 ---
 
@@ -164,17 +164,17 @@
 - Latest op: one **Release** fact = `sourceRefLabel ?? gitSha?.slice(0,7) ?? "—"`; tone fail when `!ok`
 - Service config: `CopyValue` on cluster/service/image refs; optional tone on circuit breaker
 
-- [ ] **Step 1:** Apply polish changes
-- [ ] **Step 2:** Ensure dashboard wires metrics + header + auto-refresh
-- [ ] **Step 3:** Commit `feat(web): overview polish for frontends audit and config`
+- [x] **Step 1:** Apply polish changes
+- [x] **Step 2:** Ensure dashboard wires metrics + header + auto-refresh
+- [x] **Step 3:** Commit `feat(web): overview polish for frontends audit and config`
 
 ---
 
 ### Task 7: Verify
 
-- [ ] **Step 1:** `npm test` (includes new overview tests)
-- [ ] **Step 2:** `npm run web:verify` (or full `npm run verify` before PR)
-- [ ] **Step 3:** Fix any fallout from StatusBadge signature at other call sites
+- [x] **Step 1:** `npm test` (includes new overview tests)
+- [x] **Step 2:** `npm run web:verify` (or full `npm run verify` before PR)
+- [x] **Step 3:** Fix any fallout from StatusBadge signature at other call sites
 - [ ] **Step 4:** Ready for PR vs `develop`
 
 ## Spec coverage checklist
