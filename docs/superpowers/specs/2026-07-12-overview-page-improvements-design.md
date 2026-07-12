@@ -11,7 +11,9 @@ easy to miss or easy to misread:
 
 - Live versions for backend, CAC, and Platform are scattered; there is no single
   glanceable identity strip.
-- Digests dominate headlines while version tags and short commits are demoted.
+- Digests dominate headlines while version tags and short commits are demoted;
+  the ECS runtime block repeats the same digest and repo under Deployed image
+  and again under each task’s Running image when already converged.
 - The same digest is repeated when tasks already match the deployed image.
 - Snapshot age is a tiny absolute timestamp, so stale data looks current.
 - Metric cards summarize state but are not entry points to detail pages.
@@ -60,6 +62,8 @@ monorepo). It must not be framed as unhealthy.
 | Identity headline | Tag + short commit first; digest secondary | Human-readable first |
 | Per-task digest | “matches deployed image” when converged; raw digest only on mismatch | Cut noise |
 | Missing image SHA | Derive via `deployTagSha(tag)` when tag encodes commit | Stop showing `—` for known data |
+| ECS runtime layout | One digest owner (Deployed image); tag headline; converged tasks drop Running-image panel | Screenshot showed digest + repo repeated three times when healthy |
+| Deployed image primary line | Version tag + short commit; long ECR repo muted/secondary or tooltip | Operators read the tag, not the registry path |
 | Audit facts | Single **Release** row (`sourceRefLabel` else short `gitSha`) | Collapse duplicate Source/Commit |
 | CAC label | `CAC` (not `Cac` / capitalize) | Correct acronym |
 | Copy | Click-to-copy on digests, ARNs/names, endpoints, version strings | Strings exist to paste |
@@ -78,8 +82,8 @@ Overview (/)
     MetricCard → /deploy      (Backend / CAC / Platform versions)
     MetricCard → /history     (latest audit action + outcome)
   OverviewEcsRuntime
-    DeployedImage (tag+sha headline; digest secondary; derive sha)
-    Task cards (matches deployed image | mismatch digest)
+    DeployedImage (tag+sha headline; one digest; muted repo)
+    Task cards (compact meta; matches deployed image | mismatch digest only)
   OverviewServiceConfig / OverviewFrontends / OverviewLatestOperation
     polish: CAC casing, Release fact, copy affordances, label sizes
 ```
@@ -130,12 +134,35 @@ Control overview
 └─────────────┘ └─────────────┘ └──────────────────┘ └─────────────────┘
 ```
 
-**Deployed image / tasks**
+**ECS runtime (Deployed image + tasks)**
 
-- Headline: `repo:tag` + short commit
-- Secondary: truncated digest + copy
-- Converged task: “matches deployed image”
-- Diverged task: show differing digest + warn tone
+```text
+ECS runtime                                    ACTIVE
+
+┌ Deployed image ──────────────── Tasks match ─┐
+│ 0.15.0-develop.g705051c · 705051c            │  ← tag + short commit
+│ digest sha256:af0d…0626  [copy]              │  ← sole digest on the page when converged
+│ repo …-backend-api-reg-01 (muted)            │
+└──────────────────────────────────────────────┘
+
+Desired capacity     1 running · 0 pending
+████████████████████
+
+┌ Task b80c8297… ────────────────── HEALTHY ───┐
+│ task def …:12                                │
+│ FARGATE · ap-south-1b · 0.5 vCPU · 1 GiB     │
+│ Started 09:48 PM · RUNNING                   │
+│ Image: matches deployed image                │  ← no second digest/repo
+└──────────────────────────────────────────────┘
+```
+
+Rules:
+
+1. **One digest owner** — only Deployed image prints the digest (truncated + copy).
+2. **Headline is the tag** — version tag + short commit (derive commit from tag when `sha` is null). Long ECR repository path is muted secondary text or tooltip, not the hero line.
+3. **Converged tasks** — replace the “Running image” mini-panel with one line: **matches deployed image**.
+4. **Diverged tasks only** — show that task’s digest (+ copy) and warn tone; omit repeating the full repo string when the repository is unchanged.
+5. **Task chrome** — keep short task id + health badge; fold placement / resources / started into a compact meta row.
 
 ## Error / empty states
 
