@@ -1,10 +1,10 @@
 /**
  * File: cli/src/ui/wizard.ts
- * Purpose: The interactive @clack/prompts flows still used by index.ts's
- *   command-mode dispatch (a plain `uct deploy`/`uct build` with no --ci/--ref/
+ * Purpose: The interactive @clack/prompts flows still used by command-mode
+ *   run-action-handlers (a plain `uct deploy`/`uct build` with no --ci/--ref/
  *   --targets still prompts) — build/deploy target selection, the deploy
  *   confirm gate, and the source-ref picker. The top-level action menu prompt
- *   is gone (interactive mode now goes through ui/shell/Shell.tsx); this file
+ *   is gone (interactive mode now goes through the unified Ink shell); this file
  *   also keeps the pure option-builders/types the shell screens reuse.
  * Consumers: cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/BuildTargetsScreen.tsx, cli/src/ui/shell/DeployPlanScreen.tsx, cli/src/ui/shell/MenuScreen.tsx, cli/src/ui/shell/SourceRefScreen.tsx, cli/src/ui/shell/selection-flow-handlers.ts, cli/src/ui/shell/use-selection-flow.ts
  * Feature: UnitSync deploy control tower — interactive wizard.

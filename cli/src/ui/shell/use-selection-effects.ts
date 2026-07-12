@@ -74,7 +74,7 @@ export function useRefCatalogLoader({
   readonly setLatestRelease: React.Dispatch<React.SetStateAction<string | null>>;
 }): void {
   // Lazily fetch the ref catalog the first time a sourceRef screen is needed
-  // (mirrors index.ts's resolveActionSourceRef: ensureManagedClone + listRefs).
+  // (same ensureManagedClone + listRefs path as resolveActionSourceRef).
   React.useEffect(() => {
     if (topKind !== 'sourceRef' || catalog || usingLocalOverride) return;
     let cancelled = false;

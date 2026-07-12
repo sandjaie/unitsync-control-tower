@@ -20,7 +20,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useDeployCatalog } from "@/hooks/use-deploy-catalog";
 import { useOperations } from "@/hooks/use-operations";
-import { formatLocalDateTime, FRONTEND_APPS, type FrontendAppKey } from "@/lib/deploy-catalog";
+import { formatLocalDateTime } from "@/lib/format-local";
+import { backendDeployLaunchArgs, FRONTEND_APPS, frontendDeployLaunchArgs, type FrontendAppKey } from "@/lib/deploy-catalog";
 import { cn } from "@/lib/utils";
 
 const EMPTY_FRONTEND_STATE: Record<FrontendAppKey, string> = { cac: "", platform: "" };
@@ -102,7 +103,7 @@ export function DeployLauncher() {
         onBackendQueryChange={setBackendQuery}
         onBuildVersionChange={setBuildVersion}
         onDeploy={async (confirmation, selectedBuildVersion) => {
-          if (await operations.launch({ action: "deploy", confirmation, buildVersion: selectedBuildVersion })) setMonitorOpen(true);
+          if (await operations.launch({ ...backendDeployLaunchArgs(selectedBuildVersion), confirmation })) setMonitorOpen(true);
         }}
       />
 
@@ -127,7 +128,7 @@ export function DeployLauncher() {
                 onQueryChange={(query) => setArtifactQueries((current) => ({ ...current, [app]: query }))}
                 onSelectedArtifactChange={(key) => setSelectedArtifacts((current) => ({ ...current, [app]: key }))}
                 onDeploy={async (confirmation, artifactKey) => {
-                  if (await operations.launch({ action: `deploy-${app}`, confirmation, artifactKey })) setMonitorOpen(true);
+                  if (await operations.launch({ ...frontendDeployLaunchArgs(app, artifactKey), confirmation })) setMonitorOpen(true);
                 }}
               />
             ))}

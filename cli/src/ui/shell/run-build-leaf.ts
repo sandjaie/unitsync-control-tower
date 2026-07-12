@@ -1,8 +1,8 @@
 /**
  * File: cli/src/ui/shell/run-build-leaf.ts
  * Purpose: Build action leaf for the interactive shell, preserving the same
- *   source-ref, target, env, and visible reporter behavior as the former inline
- *   Shell.tsx implementation.
+ *   source-ref, target, env, and visible reporter behavior as command-mode
+ *   handleBuildAction.
  * Consumers: cli/src/ui/shell/dispatch-resolved-action.ts
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
@@ -14,11 +14,11 @@ import { resolveEnv, type EnvKey } from '../../../../backend/src/config/environm
 import type { SourceRef } from '../../../../backend/src/build/source-ref.js';
 import { clackReporter } from '../deploy-view/reporter.js';
 
-/** The build leaf — mirrors index.ts's runAction 'build' case verbatim. Takes
- * the envKey chosen on the (now build-routed) env screen and resolves it so
- * the produced artifact is keyed by the chosen env (Steps 0–2: staging is the
- * only env stood up, so resolveEnv returns the same config the shell already
- * runs under — but future envs thread correctly from here). */
+/** The interactive build leaf — same sequence as handleBuildAction. Takes the
+ * envKey chosen on the build-routed env screen and resolves it so the produced
+ * artifact is keyed by the chosen env (Steps 0–2: staging is the only env stood
+ * up, so resolveEnv returns the same config the shell already runs under — but
+ * future envs thread correctly from here). */
 export async function runBuild(
   clients: AwsClients,
   sourceRef: SourceRef,

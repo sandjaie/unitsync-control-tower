@@ -26,16 +26,16 @@ import { runDeployFromArtifact } from './run-deploy-from-artifact.js';
  * gate + the reporter/Ink-view selection live here (interactive always uses the
  * live Ink deploy view); the build→deploy→audit closure and the result
  * renderers come from the shared commands/deploy-orchestration module that
- * command mode (index.ts) also uses — so the backend/migrate sequence has one
- * source of truth and can't drift.
+ * command-mode run-action-handlers also uses — so the backend/migrate sequence
+ * has one source of truth and can't drift.
  *
  * Frontends are the one place interactive mode diverges from command mode: any
  * app ticked on the deploy plan is deployed via the artifact path (pick
  * artifact → deployFrontendFromArtifact, the same flow the standalone "Deploy
  * frontend from artifact" menu action uses) rather than a rebuild — the
  * operator never wants an interactive `uct deploy` to build inline. Command
- * mode's `--ci` still rebuilds via deployFrontendsIfSafe (index.ts, untouched).
- * Returns the first app with no artifact (if any), so runShell can seed the
+ * mode's `--ci` still rebuilds via deployFrontendsIfSafe in run-action-handlers.
+ * Returns the first app with no artifact (if any), so the shell can seed the
  * empty-artifact → Go-to-Build hand-off exactly like the deployArtifact leaf. */
 export async function runDeployOrMigrate(
   clients: AwsClients,

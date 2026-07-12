@@ -10,7 +10,7 @@ import * as p from '@clack/prompts';
 import type { AwsClients } from '../../../backend/src/aws/clients.js';
 import { buildTargetsForSelection, frontendDeployBlockedReason } from '../../../backend/src/commands/build.js';
 import { DEFAULT_PRUNE_KEEP } from '../../../backend/src/commands/deploy.js';
-import type { EnvConfig, FrontendAppKey } from '../../../backend/src/config/environments.js';
+import type { EnvConfig } from '../../../backend/src/config/environments.js';
 import { repoRoot } from '../../../backend/src/build/docker.js';
 import {
   ensureManagedClone,
@@ -33,6 +33,7 @@ import {
   deployFrontendsIfSafe,
   makeRunDeploy,
   renderDeployResult,
+  type DeployPlan,
 } from './deploy-orchestration.js';
 import { runDoctor } from './doctor.js';
 import { showLogs } from './logs.js';
@@ -48,12 +49,6 @@ export interface RunActionContext {
   readonly commandMode: boolean;
   readonly opts: ParsedArgs;
   readonly statusDeps?: Parameters<typeof showStatus>[3];
-}
-
-export interface DeployPlan {
-  readonly deployBackend: boolean;
-  readonly runMigrate: boolean;
-  readonly frontends: FrontendAppKey[];
 }
 
 export function isInteractiveCliSession(ctx: Pick<RunActionContext, 'commandMode' | 'opts'>): boolean {

@@ -1,6 +1,6 @@
 # The Deploy Sequence — deep dive & failure modes
 
-Companion to [`README.md`](./README.md). This is the one path that **mutates live AWS**, so understand it before changing `backend/src/commands/deploy.ts`, `backend/src/aws/ecs.ts`, or the shared operation facade. Every design choice below traces to a specific adversarial-review finding.
+Companion to [`README.md`](./README.md). This is the one path that **mutates live AWS**, so understand it before changing `backend/src/commands/deploy.ts`, `backend/src/commands/deploy-stages.ts`, `backend/src/aws/ecs.ts`, or the shared operation facade. `deploy.ts` owns the ordered gate orchestration; `deploy-stages.ts` holds the extracted stage implementations (secret preflight, register, roll/watch, verify settled, smoke-with-rollback). Every design choice below traces to a specific adversarial-review finding.
 
 The web console and fallback terminal views are purely presentational adapters over the `DeployReporter` seam; every gate, conditional, digest check, pre-deploy-live capture, and rollback path below is shared and unchanged by the chosen interface.
 

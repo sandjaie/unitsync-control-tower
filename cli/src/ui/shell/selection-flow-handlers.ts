@@ -80,8 +80,8 @@ function goMenu({ dispatch }: SelectionFlowHandlerContext): void {
 function goBuild({ dispatch, localPath, setFlow, usingLocalOverride }: SelectionFlowHandlerContext): void {
   setFlow({ next: 'build' });
   // --repo/UNITSYNC_REPO short-circuits to the local working copy with no
-  // prompt at all (mirrors index.ts's resolveActionSourceRef) — skip the
-  // sourceRef screen entirely and go straight to the next step.
+  // prompt at all (same local-override rule as resolveActionSourceRef) — skip
+  // the sourceRef screen entirely and go straight to the next step.
   if (usingLocalOverride) {
     setFlow({ next: 'build', sourceRef: { kind: 'local', path: localPath } });
     dispatch({ kind: 'push', screen: { kind: 'env' } });
@@ -118,8 +118,8 @@ function pushSourceRefStep(
 ): void {
   setFlow({ next });
   // --repo/UNITSYNC_REPO short-circuits to the local working copy with no
-  // prompt at all (mirrors index.ts's resolveActionSourceRef) — skip the
-  // sourceRef screen entirely and go straight to the next step.
+  // prompt at all (same local-override rule as resolveActionSourceRef) — skip
+  // the sourceRef screen entirely and go straight to the next step.
   if (usingLocalOverride) {
     setFlow({ next, sourceRef: { kind: 'local', path: localPath } });
     dispatch({ kind: 'push', screen: { kind: 'env' } }); // env for build AND deploy now
@@ -129,8 +129,8 @@ function pushSourceRefStep(
 }
 
 /** Resolve a chosen source ref (from the picker or the custom-text screen) and
- * advance to buildTargets (build) or env (deploy/migrate) — mirrors index.ts's
- * resolveActionSourceRef's local-override short-circuit. */
+ * advance to env (build and deploy/migrate), applying the local-override
+ * short-circuit when --repo/UNITSYNC_REPO is set. */
 async function resolveSourceRefValue(
   { dispatch, localPath, setFlow, usingLocalOverride }: SelectionFlowHandlerContext,
   request: SourceRefRequest,

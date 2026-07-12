@@ -22,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { catalogMatches, formatUtcDate, type PublishedBuild } from "@/lib/deploy-catalog";
+import { formatUtcDate, filterPublishedBuilds, selectActiveBuild, type PublishedBuild } from "@/lib/deploy-catalog";
 
 export function BackendReleaseCard({
   builds,
@@ -45,12 +45,9 @@ export function BackendReleaseCard({
   onBuildVersionChange: (version: string) => void;
   onDeploy: (confirmation: string, buildVersion: string) => Promise<void>;
 }) {
-  const selectedBuild = builds.find((build) => build.version === selectedBuildVersion) ?? builds[0];
+  const selectedBuild = selectActiveBuild(builds, selectedBuildVersion);
   const activeBuildVersion = selectedBuild?.version ?? "";
-  const filteredBuilds = builds.filter((build) => catalogMatches(
-    [build.version, build.backendDigest, build.migrateDigest],
-    backendQuery,
-  ));
+  const filteredBuilds = filterPublishedBuilds(builds, backendQuery);
 
   return (
     <Card className="border-border/70 bg-card/70">

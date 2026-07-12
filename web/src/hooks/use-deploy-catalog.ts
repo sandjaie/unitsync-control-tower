@@ -9,14 +9,13 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import type { DeployCatalogResponse, PublishedBuild } from "@/lib/deploy-catalog";
-import type { FrontendArtifactOption } from "@/lib/control-tower";
+import type { DeployCatalogResponse, CatalogArtifact, PublishedBuild } from "@/lib/deploy-catalog";
 
 export function useDeployCatalog() {
   const [loading, setLoading] = useState(true);
   const [builds, setBuilds] = useState<PublishedBuild[]>([]);
   const [buildsError, setBuildsError] = useState<string | null>(null);
-  const [artifacts, setArtifacts] = useState<FrontendArtifactOption[]>([]);
+  const [artifacts, setArtifacts] = useState<CatalogArtifact[]>([]);
   const [artifactsError, setArtifactsError] = useState<string | null>(null);
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const refreshAbort = useRef<AbortController | null>(null);

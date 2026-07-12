@@ -116,7 +116,8 @@ function keepRunning(seed?: SelectionSeed): DispatchOutcome {
   return { running: true, ...(seed ? { seed } : {}) };
 }
 
-function seedForEmptyArtifact(
+/** Seed the empty-artifact hand-off screen for the next selection round. */
+export function seedForEmptyArtifact(
   app: FrontendAppKey | undefined,
   envKey: EnvKey,
 ): SelectionSeed | undefined {

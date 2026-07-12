@@ -1,7 +1,7 @@
 /**
  * File: web/src/lib/format-local.ts
  * Purpose: Shared local date and time formatting for web views.
- * Consumers: web/src/components/build-history.tsx, web/src/components/deploy-history.tsx, web/src/lib/deploy-catalog.ts
+ * Consumers: web/src/components/build-history.tsx, web/src/components/deploy-history.tsx, web/src/components/deploy-launcher.tsx
  * Feature: UnitSync control tower history and deploy catalog timestamps.
  */
 

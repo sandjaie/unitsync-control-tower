@@ -18,8 +18,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { FrontendArtifactOption } from "@/lib/control-tower";
-import { catalogMatches, formatUtcDate, frontendAppName, type FrontendAppKey } from "@/lib/deploy-catalog";
+import type { CatalogArtifact, FrontendAppKey } from "@/lib/deploy-catalog";
+import {
+  filterAppArtifacts,
+  formatUtcDate,
+  frontendAppName,
+  selectActiveArtifact,
+} from "@/lib/deploy-catalog";
 
 export function FrontendAppPanel({
   app,
@@ -33,7 +38,7 @@ export function FrontendAppPanel({
   onDeploy,
 }: {
   app: FrontendAppKey;
-  artifacts: FrontendArtifactOption[];
+  artifacts: CatalogArtifact[];
   query: string;
   selectedArtifactKey: string;
   loading: boolean;
@@ -43,8 +48,8 @@ export function FrontendAppPanel({
   onDeploy: (confirmation: string, artifactKey: string) => Promise<void>;
 }) {
   const appArtifacts = artifacts.filter((artifact) => artifact.app === app);
-  const options = appArtifacts.filter((artifact) => catalogMatches([artifact.version, artifact.key], query));
-  const selectedArtifact = appArtifacts.find((artifact) => artifact.key === selectedArtifactKey) ?? appArtifacts[0];
+  const options = filterAppArtifacts(artifacts, app, query);
+  const selectedArtifact = selectActiveArtifact(artifacts, app, selectedArtifactKey);
   const activeArtifactKey = selectedArtifact?.key ?? "";
   const name = frontendAppName(app);
 
