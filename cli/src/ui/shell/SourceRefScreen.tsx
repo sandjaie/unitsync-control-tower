@@ -13,6 +13,7 @@ import {
 } from '../list-picker/list-picker-state.js';
 import { buildSourceRefOptions, type SourceRefPickValue } from '../wizard.js';
 import type { RefCatalog } from '../../../../backend/src/build/source-ref.js';
+import { PickerListRows } from './picker-list.js';
 
 export function SourceRefScreen({
   catalog,
@@ -54,16 +55,7 @@ export function SourceRefScreen({
   return (
     <Box flexDirection="column">
       <Text color="green">Build unitsync-core from:</Text>
-      {state.rows.map((r, i) => {
-        const active = i === state.cursor;
-        const colorProp = active ? ({ color: 'green' } as const) : {};
-        return (
-          <Box key={r.id}>
-            <Text {...colorProp}>{active ? '› ' : '  '}{r.label}</Text>
-            {r.badges[0] ? <Text dimColor>  {r.badges[0]}</Text> : null}
-          </Box>
-        );
-      })}
+      <PickerListRows state={state} />
     </Box>
   );
 }

@@ -78,17 +78,6 @@ export async function imageTagsForDigest(
   return res.imageDetails?.[0]?.imageTags ?? [];
 }
 
-/** Whether an exact image tag already exists. Re-publishing a UnitSync build
- * version is forbidden even though the repository allows mutable tags. */
-export async function imageTagExists(
-  clients: AwsClients,
-  env: EnvConfig,
-  repository: string,
-  tag: string,
-): Promise<boolean> {
-  return (await imageDigestForTag(clients, env, repository, tag)) !== null;
-}
-
 /** Resolve an existing identity tag to its immutable digest for a one-sided
  * publish repair. Never use this to deploy a freshly-built image. */
 export async function imageDigestForTag(

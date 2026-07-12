@@ -177,6 +177,19 @@ function isNextRouteFile(rel) {
   return NEXT_ROUTE_FILE_RE.test(rel);
 }
 
+/** Heuristic: type/interface name appears in an exported function/method/const signature. */
+function typeUsedInExportedSignature(text, typeName) {
+  const escaped = typeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const patterns = [
+    new RegExp(`export\\s+(?:async\\s+)?function[\\s\\S]{0,400}\\b${escaped}\\b`),
+    new RegExp(`export\\s+const\\s+\\w+[\\s\\S]{0,200}\\b${escaped}\\b`),
+    new RegExp(`export\\s+(?:async\\s+)?\\([^)]*\\b${escaped}\\b`),
+    new RegExp(`export\\s+interface\\s+\\w+[\\s\\S]{0,800}\\b${escaped}\\b`),
+    new RegExp(`export\\s+type\\s+\\w+[\\s\\S]{0,400}\\b${escaped}\\b`),
+  ];
+  return patterns.some((re) => re.test(text));
+}
+
 function lineOf(sf, pos) {
   return sf.getLineAndCharacterOfPosition(pos).line + 1;
 }
@@ -685,6 +698,8 @@ function main() {
 
       const isType = meta.kind === 'type' || meta.kind === 'interface';
       const isShadcnKit = src.path.includes('web/src/components/ui/');
+      const neededForDeclarations =
+        isType && typeUsedInExportedSignature(src.text, name);
 
       // Same-module use (or shadcn kit) → over-export, even if comments elsewhere mention the name
       if (internalHits > 1 || isShadcnKit) {
@@ -695,8 +710,10 @@ function main() {
           line: meta.line,
           reason: isShadcnKit
             ? 'shadcn/ui kit export unused by app code today — keep unless deliberately thinning the kit.'
-            : 'Exported but only referenced inside its defining module — candidate to un-export (keep local).',
-          severity: isShadcnKit ? 'info' : isType ? 'low' : 'medium',
+            : neededForDeclarations
+              ? 'Exported for TypeScript declaration emit (appears in a public signature) — keep.'
+              : 'Exported but only referenced inside its defining module — candidate to un-export (keep local).',
+          severity: isShadcnKit || neededForDeclarations ? 'info' : isType ? 'low' : 'medium',
         });
         continue;
       }

@@ -13,6 +13,7 @@ import {
 } from '../list-picker/list-picker-state.js';
 import { DEPLOY_TARGET_OPTIONS, toDeployPlan, type DeployTarget } from '../wizard.js';
 import type { FrontendAppKey } from '../../../../backend/src/config/environments.js';
+import { PickerListRows } from './picker-list.js';
 
 // cac/platform reuse the shared DEPLOY_TARGET_OPTIONS (also used by command
 // mode's rebuild-based prompt in wizard.ts), but interactively they deploy
@@ -48,17 +49,7 @@ export function DeployPlanScreen({
   return (
     <Box flexDirection="column">
       <Text color="green">What do you want to deploy?</Text>
-      {state.rows.map((r, i) => {
-        const active = i === state.cursor;
-        const colorProp = active ? ({ color: 'green' } as const) : {};
-        const box = r.selected ? '[x]' : '[ ]';
-        return (
-          <Box key={r.id}>
-            <Text {...colorProp}>{active ? '› ' : '  '}{box} {r.label}</Text>
-            {r.badges[0] ? <Text dimColor>  {r.badges[0]}</Text> : null}
-          </Box>
-        );
-      })}
+      <PickerListRows state={state} showCheckbox />
     </Box>
   );
 }

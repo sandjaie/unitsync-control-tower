@@ -5,7 +5,7 @@
  *   and this can be unit-tested without Ink or a TTY (UCT-12). Consumed by the
  *   render layer and commands (rollback, prune) in Phase 3. Enter/Esc are NOT
  *   events here — they terminate the picker and are handled in run.ts.
- * Consumers: cli/src/commands/artifact-rows.ts, cli/src/commands/prune.ts, cli/src/commands/rollback.ts, cli/src/ui/list-picker/ListPicker.tsx, cli/src/ui/list-picker/run.ts, cli/src/ui/shell/BuildTargetsScreen.tsx, cli/src/ui/shell/DeployPlanScreen.tsx, cli/src/ui/shell/EnvScreen.tsx, cli/src/ui/shell/MenuScreen.tsx, cli/src/ui/shell/Shell.tsx, cli/src/ui/shell/SourceRefScreen.tsx
+ * Consumers: cli/src/commands/artifact-rows.ts, cli/src/commands/prune.ts, cli/src/commands/rollback.ts, cli/src/ui/list-picker/ListPicker.tsx, cli/src/ui/list-picker/run.ts, cli/src/ui/shell/BuildTargetsScreen.tsx, cli/src/ui/shell/DeployPlanScreen.tsx, cli/src/ui/shell/EnvScreen.tsx, cli/src/ui/shell/MenuScreen.tsx, cli/src/ui/shell/Shell.tsx, cli/src/ui/shell/SourceRefScreen.tsx, cli/src/ui/shell/picker-list.tsx
  * Feature: UnitSync deploy control tower — Phase 3 list navigation.
  */
 

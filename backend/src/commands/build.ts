@@ -32,7 +32,7 @@ import { safeUsername } from '../audit.js';
 
 export type BuildTargetKey = BackendImage | 'cac' | 'platform';
 
-export interface BuiltImage {
+interface BuiltImage {
   readonly target: BackendImage;
   readonly tag: string;
   readonly digest: string;
@@ -60,7 +60,7 @@ const buildBackendDeps: BuildBackendDeps = {
   flywayTag,
 };
 
-export interface FrontendBuildOutput {
+interface FrontendBuildOutput {
   readonly target: FrontendAppKey;
   readonly outputDir: string;
   readonly version: string;
@@ -86,7 +86,7 @@ export function gitSha(root: string): string {
 
 /** The app repo is the complete build context, including untracked migrations
  * and Vite inputs. A version may never name a dirty filesystem snapshot. */
-export function assertCleanGitTree(root: string): void {
+function assertCleanGitTree(root: string): void {
   const dirty = execFileSync('git', ['status', '--porcelain'], {
     cwd: root,
     encoding: 'utf8',

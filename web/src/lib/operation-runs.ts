@@ -16,5 +16,4 @@ export {
   type OperationAction,
   type OperationRun,
   type OperationSource,
-  type OperationStatus,
 } from "./operation-run-manager";

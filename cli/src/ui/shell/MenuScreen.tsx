@@ -12,6 +12,7 @@ import {
   reducePicker, initialPickerState, cursorRow, type PickerRow,
 } from '../list-picker/list-picker-state.js';
 import type { Action } from '../wizard.js';
+import { PickerListRows } from './picker-list.js';
 
 const ACTION_ROWS: PickerRow[] = [
   { id: 'deploy', label: 'Deploy', badges: ['build-gated rollout'], selectable: true, selected: true },
@@ -48,16 +49,7 @@ export function MenuScreen({
   return (
     <Box flexDirection="column">
       <Text color="green">What do you want to do?</Text>
-      {state.rows.map((r, i) => {
-        const active = i === state.cursor;
-        const colorProp = active ? ({ color: 'green' } as const) : {};
-        return (
-          <Box key={r.id}>
-            <Text {...colorProp}>{active ? '› ' : '  '}{r.label}</Text>
-            {r.badges[0] ? <Text dimColor>  {r.badges[0]}</Text> : null}
-          </Box>
-        );
-      })}
+      <PickerListRows state={state} />
     </Box>
   );
 }

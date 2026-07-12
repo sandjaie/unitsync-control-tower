@@ -93,7 +93,7 @@ export function readAccessToken(): string {
  * URL for a single fetch without writing it anywhere. Exported for tests —
  * production always calls it with unitsyncRemoteUrl(); tests substitute a
  * local fixture URL to exercise ensureManagedCloneFrom without network. */
-export function authenticatedUrl(baseUrl: string, token: string): string {
+function authenticatedUrl(baseUrl: string, token: string): string {
   return baseUrl.replace('https://', `https://x-access-token:${token}@`);
 }
 
@@ -170,7 +170,7 @@ export async function ensureManagedClone(): Promise<void> {
   await ensureManagedCloneFrom(managedClonePath(), unitsyncRemoteUrl(), readAccessToken());
 }
 
-export interface DevelopCommit {
+interface DevelopCommit {
   readonly sha: string;
   readonly subject: string;
   readonly relativeDate: string;

@@ -15,7 +15,7 @@ import type { DeployStage, DeployEvent, NoteKind } from './reporter.js';
 
 export type StagePhase = 'pending' | 'active' | 'done' | 'failed';
 
-export interface StageView {
+interface StageView {
   readonly stage: DeployStage;
   readonly label: string;
   readonly phase: StagePhase;
@@ -53,7 +53,7 @@ const TERMINAL_STAGE: DeployStage = 'prune';
 
 const DETAIL_MAX = 8;
 
-export const LOG_LINES_MAX = 500;
+const LOG_LINES_MAX = 500;
 
 export const INITIAL_DEPLOY_STATE: DeployViewState = {
   stages: STAGE_ORDER.map((stage) => ({ stage, label: stage, phase: 'pending' })),
