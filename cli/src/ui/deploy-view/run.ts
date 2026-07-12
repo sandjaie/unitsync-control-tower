@@ -8,7 +8,7 @@
  *   resolves { detached: true, deploy } and leaves the deploy promise
  *   running (index.ts still awaits it for the audit record). Ctrl+C is the
  *   OS interrupt; nothing here can stop the ECS rollout.
- * Consumers: cli/src/index.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/run-deploy-or-migrate.ts
  * Feature: UnitSync deploy control tower — live deploy view (TUI Phase 2).
  */
 

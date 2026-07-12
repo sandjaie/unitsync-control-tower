@@ -1,7 +1,7 @@
 /**
  * File: web/src/lib/deploy-stages.ts
  * Purpose: Infer deployment flight-path stage status from reporter log lines.
- * Consumers: web/src/components/deploy-operation-dialog.tsx, tests/deploy-stages.test.ts
+ * Consumers: web/src/components/deploy/operation-stage-list.tsx, web/src/components/deploy-operation-dialog.tsx, web/src/lib/deploy-operation-dialog-state.ts, tests/deploy-stages.test.ts
  * Feature: UnitSync control tower web operations.
  */
 

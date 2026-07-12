@@ -191,42 +191,66 @@ export async function scanPendingMigrations(
 
 /** Parse `flyway info -outputType=json` and retain only Pending versioned SQL. */
 export function parseFlywayInfo(output: string): FlywayMigrationPlan {
-  const start = output.indexOf('{');
-  const end = output.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('Flyway info returned no JSON object.');
+  const result = parseFlywayInfoJson(output);
+  rejectIgnoredMigrations(result.migrations);
+  return {
+    schemaVersion: parseFlywaySchemaVersion(result.schemaVersion),
+    pendingFiles: pendingFlywayFiles(result.migrations),
+  };
+}
 
-  let value: unknown;
-  try {
-    value = JSON.parse(output.slice(start, end + 1));
-  } catch (error) {
-    throw new Error(`Flyway info returned invalid JSON: ${(error as Error).message}`, { cause: error });
-  }
+function parseFlywayInfoJson(output: string): { readonly schemaVersion?: unknown; readonly migrations: unknown[] } {
+  const value = parseJsonObjectSlice(output);
   if (!value || typeof value !== 'object') throw new Error('Flyway info returned an invalid result.');
   const result = value as { schemaVersion?: unknown; migrations?: unknown };
   if (!Array.isArray(result.migrations)) throw new Error('Flyway info returned no migrations array.');
-  let schemaVersion: string | null = null;
-  if (result.schemaVersion !== null && result.schemaVersion !== undefined) {
-    if (typeof result.schemaVersion !== 'string' && typeof result.schemaVersion !== 'number') {
-      throw new Error('Flyway info returned an invalid schemaVersion.');
-    }
-    schemaVersion = String(result.schemaVersion);
+  return { schemaVersion: result.schemaVersion, migrations: result.migrations };
+}
+
+function parseJsonObjectSlice(output: string): unknown {
+  const start = output.indexOf('{');
+  const end = output.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('Flyway info returned no JSON object.');
+  try {
+    return JSON.parse(output.slice(start, end + 1)) as unknown;
+  } catch (error) {
+    throw new Error(`Flyway info returned invalid JSON: ${(error as Error).message}`, { cause: error });
   }
-  const ignored = result.migrations.filter((migration) =>
+}
+
+function parseFlywaySchemaVersion(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    throw new Error('Flyway info returned an invalid schemaVersion.');
+  }
+  return String(value);
+}
+
+function rejectIgnoredMigrations(migrations: readonly unknown[]): void {
+  const ignored = migrations.filter((migration) =>
     migration && typeof migration === 'object' && (migration as { state?: unknown }).state === 'Ignored',
   );
   if (ignored.length > 0) {
     throw new Error(`Flyway reported ${ignored.length} Ignored migration(s); resolve the version conflict before deploying.`);
   }
-  const pendingFiles = result.migrations.flatMap((migration) => {
-    if (!migration || typeof migration !== 'object') return [];
-    const row = migration as { category?: unknown; state?: unknown; filepath?: unknown };
-    if (row.category !== 'Versioned' || row.state !== 'Pending') return [];
-    if (typeof row.filepath !== 'string') throw new Error('Flyway pending migration has no filepath.');
-    const name = row.filepath.split(/[\\/]/).pop() ?? '';
-    if (!isMigrationFile(name)) throw new Error(`Unsupported pending Flyway migration path: ${row.filepath}.`);
-    return [name];
-  });
-  return { schemaVersion, pendingFiles: [...new Set(pendingFiles)].sort() };
+}
+
+function pendingFlywayFiles(migrations: readonly unknown[]): string[] {
+  return [...new Set(migrations.flatMap(pendingFlywayFile))].sort();
+}
+
+function pendingFlywayFile(migration: unknown): string[] {
+  if (!migration || typeof migration !== 'object') return [];
+  const row = migration as { category?: unknown; state?: unknown; filepath?: unknown };
+  if (row.category !== 'Versioned' || row.state !== 'Pending') return [];
+  return [pendingMigrationName(row.filepath)];
+}
+
+function pendingMigrationName(filepath: unknown): string {
+  if (typeof filepath !== 'string') throw new Error('Flyway pending migration has no filepath.');
+  const name = filepath.split(/[\\/]/).pop() ?? '';
+  if (!isMigrationFile(name)) throw new Error(`Unsupported pending Flyway migration path: ${filepath}.`);
+  return name;
 }
 
 /** Render and decide the shared web/CLI policy after the authoritative plan. */

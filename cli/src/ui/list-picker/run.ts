@@ -4,7 +4,7 @@
  *   of selected ids on Enter, or cancelled on Esc. Unmounts BEFORE resolving in
  *   both paths so the terminal is clean before the caller continues (the Phase 2
  *   lesson: never leave the Ink view mounted).
- * Consumers: cli/src/commands/prune.ts, cli/src/commands/rollback.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/commands/prune.ts, cli/src/commands/rollback.ts, cli/src/ui/shell/run-deploy-from-artifact.ts
  * Feature: UnitSync deploy control tower — Phase 3 list navigation.
  */
 import React from 'react';

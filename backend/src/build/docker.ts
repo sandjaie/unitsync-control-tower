@@ -8,7 +8,7 @@
  *   backend/src/version.ts on /internal/version). Captures the pushed immutable
  *   digest from buildx metadata for deploy. UnitSync's app-owned build version
  *   is the immutable identity tag; Control Tower never appends its own suffix.
- * Consumers: backend/src/aws/ecs.ts, backend/src/build/release-pair.ts, backend/src/commands/build.ts, backend/src/commands/migration-safety.ts, backend/src/commands/status.ts, backend/src/control-tower.ts, cli/src/commands/dry-run.ts, cli/src/index.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: backend/src/aws/ecs.ts, backend/src/build/release-pair.ts, backend/src/commands/build.ts, backend/src/commands/migration-safety.ts, backend/src/commands/status.ts, backend/src/control-tower.ts, cli/src/commands/dry-run.ts, cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/use-selection-flow.ts
  * Feature: UnitSync deploy control tower — docker build/push.
  */
 

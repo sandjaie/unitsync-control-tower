@@ -1,7 +1,7 @@
 /**
  * File: cli/src/commands/status.ts
  * Purpose: Render the backend status read model for the fallback CLI.
- * Consumers: cli/src/index.ts, cli/src/ui/dashboard/Dashboard.tsx, cli/src/ui/dashboard/snapshot-diff.ts
+ * Consumers: cli/src/commands/run-action-handlers.ts, cli/src/ui/dashboard/DashboardBody.tsx, cli/src/ui/dashboard/snapshot-diff.ts, cli/src/ui/dashboard/use-dashboard-poll.ts
  * Feature: UnitSync control tower fallback CLI.
  */
 

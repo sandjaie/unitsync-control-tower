@@ -1,7 +1,7 @@
 /**
  * File: cli/src/ui/deploy-view/reporter.ts
  * Purpose: Clack renderer for the backend's UI-neutral deploy reporter contract.
- * Consumers: cli/src/commands/rollback.ts, cli/src/index.ts, cli/src/ui/deploy-view/deploy-state.ts, cli/src/ui/deploy-view/run.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/commands/rollback.ts, cli/src/commands/run-action-handlers.ts, cli/src/ui/deploy-view/deploy-state.ts, cli/src/ui/deploy-view/run.ts, cli/src/ui/shell/run-build-leaf.ts, cli/src/ui/shell/run-deploy-from-artifact.ts
  * Feature: UnitSync control tower fallback CLI.
  */
 

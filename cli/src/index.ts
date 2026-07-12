@@ -12,44 +12,24 @@ import * as p from '@clack/prompts';
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { resolveEnv, type FrontendAppKey, type EnvConfig } from '../../backend/src/config/environments.js';
+import { resolveEnv, type EnvConfig } from '../../backend/src/config/environments.js';
 import { makeClients, assertAccount, SsoExpiredError, type AwsClients } from '../../backend/src/aws/clients.js';
 import { spawn } from 'node:child_process';
 import { banner } from './ui/theme.js';
 import { runShell } from './ui/shell/Shell.js';
-import { pickBuildTargets, pickDeployPlan, confirmDeploy, pickSourceRef } from './ui/wizard.js';
-import { runDashboard } from './ui/dashboard/Dashboard.js';
 import {
-  buildTargetsForSelection,
-  frontendDeployBlockedReason,
-} from '../../backend/src/commands/build.js';
-import { DEFAULT_PRUNE_KEEP } from '../../backend/src/commands/deploy.js';
-import { clackReporter } from './ui/deploy-view/reporter.js';
-import { runDeployView } from './ui/deploy-view/run.js';
-import { repoRoot } from '../../backend/src/build/docker.js';
-import {
-  resolveSourceRef,
-  materializeSourceRef,
-  listRefs,
-  latestReleaseTag,
-  ensureManagedClone,
-  managedClonePath,
-  type SourceRef,
-  type SourceRefRequest,
-} from '../../backend/src/build/source-ref.js';
-import { configureAudit } from '../../backend/src/audit.js';
-import {
-  makeRunDeploy,
-  renderDeployResult,
-  deployFrontendsIfSafe,
-} from './commands/deploy-orchestration.js';
-import { deployDryRun, rollbackDryRun, pruneDryRun, buildDryRun } from './commands/dry-run.js';
-import { showStatus } from './commands/status.js';
-import { showLogs } from './commands/logs.js';
-import { runDoctor } from './commands/doctor.js';
-import { rollbackBackend, rollbackBackendInteractive } from './commands/rollback.js';
-import { pruneTaskDefinitions, pruneTaskDefinitionsInteractive } from './commands/prune.js';
+  handleBuildAction,
+  handleDoctorAction,
+  handleLogsAction,
+  handleMigrateOrDeployAction,
+  handlePruneAction,
+  handleRollbackAction,
+  handleStatusAction,
+  isInteractiveCliSession,
+  type RunActionContext,
+} from './commands/run-action-handlers.js';
 import { parseArgs, type ParsedArgs } from './cli/args.js';
+import { configureAudit } from '../../backend/src/audit.js';
 
 /** Run `aws sso login --profile <profile>` interactively (it opens a browser),
  * resolving true on a clean exit. `stdio: 'inherit'` so the device-code URL and
@@ -111,7 +91,7 @@ async function main(): Promise<void> {
   if (requiresAccount(action)) {
     // Interactive (no command action, not --ci, real TTY) → offer to run
     // `aws sso login` on an expired session; otherwise fail fast.
-    const interactive = !action && !opts.ci && Boolean(process.stdout.isTTY);
+    const interactive = isInteractiveCliSession({ commandMode: Boolean(action), opts });
     await ensureAccount(clients, env, interactive);
   }
 
@@ -165,10 +145,8 @@ export async function runAction(
   // statusDeps: test seam only — lets the dispatch-level status test inject
   // the same smokeFn stub showStatus/runDoctor already accept, so it never
   // fires real HTTPS probes from the test runner.
-  ctx: { commandMode: boolean; opts: ParsedArgs; statusDeps?: Parameters<typeof showStatus>[3] },
+  ctx: RunActionContext,
 ): Promise<void> {
-  const assumeYes = ctx.opts.yes || ctx.opts.ci;
-  const pruneKeep = ctx.opts.keep ?? DEFAULT_PRUNE_KEEP;
   // --dry-run must never be silently ignored: read-only actions reject it
   // (fail closed), and every write action below implements a preview.
   if (ctx.opts.dryRun && ['status', 'logs', 'doctor'].includes(action)) {
@@ -176,189 +154,31 @@ export async function runAction(
   }
   switch (action) {
     case 'status':
-      // Command mode keeps the one-shot/JSON contract; the interactive menu
-      // opens the live dashboard (Esc/q returns here).
-      if (ctx.commandMode) await showStatus(clients, env, ctx.opts.json, ctx.statusDeps ?? {});
-      else await runDashboard(clients, env);
+      await handleStatusAction(clients, env, ctx);
       break;
     case 'logs':
-      await showLogs(clients, env, ctx.opts.sinceMinutes ?? 10);
+      await handleLogsAction(clients, env, ctx);
       break;
     case 'doctor':
-      await runDoctor(clients, env, ctx.opts.json);
+      await handleDoctorAction(clients, env, ctx);
       break;
-    case 'rollback': {
-      if (ctx.opts.dryRun) {
-        await rollbackDryRun(clients, env);
-        break;
-      }
-      const interactiveTty = !ctx.commandMode && !ctx.opts.ci && Boolean(process.stdout.isTTY);
-      if (interactiveTty) await rollbackBackendInteractive(clients, env);
-      else await rollbackBackend(clients, env, assumeYes);
+    case 'rollback':
+      await handleRollbackAction(clients, env, ctx);
       break;
-    }
-    case 'prune': {
-      if (ctx.opts.dryRun) {
-        await pruneDryRun(clients, env, pruneKeep);
-        break;
-      }
-      const interactiveTty = !ctx.commandMode && !ctx.opts.ci && Boolean(process.stdout.isTTY);
-      if (interactiveTty) await pruneTaskDefinitionsInteractive(clients, env, pruneKeep);
-      else await pruneTaskDefinitions(clients, env, pruneKeep, assumeYes);
+    case 'prune':
+      await handlePruneAction(clients, env, ctx);
       break;
-    }
-    case 'build': {
-      const sourceRef = await resolveActionSourceRef(ctx, repo);
-      const targets = ctx.opts.targets ?? (ctx.opts.ci ? ['backend', 'flyway'] : await pickBuildTargets());
-      if (ctx.opts.dryRun) {
-        // A build IS a push to shared ECR — silent ignore of --dry-run here
-        // would be a real cloud mutation under a mutate-nothing flag.
-        await buildDryRun(env, sourceRef, targets);
-        break;
-      }
-      if (targets.length === 0) {
-        p.log.info('No build targets selected.');
-        break;
-      }
-      // Pass clackReporter (not the silent default): its stageLog writes each
-      // docker/npm line to stdout, so `uct build` still shows build output. The
-      // build helpers pipe output through onLine → reporter.stageLog; with the
-      // silent default those lines would be dropped (the build would go dark).
-      const built = await buildTargetsForSelection(clients, env, targets, sourceRef, env.key, clackReporter());
-      if (built.images.length > 0) {
-        p.log.success(
-          `Built + pushed: ${built.images.map((b) => `${b.target}@${b.digest.slice(0, 15)}…`).join(', ')}`,
-        );
-      }
-      if (built.frontends.length > 0) {
-        p.log.success(
-          `Built local frontend artifact(s): ${built.frontends
-            .map((b) => `${b.target} → ${b.outputDir}`)
-            .join(', ')}`,
-        );
-        if (!env.frontends.deployEnabled) p.log.info(frontendDeployBlockedReason(env));
-      }
+    case 'build':
+      await handleBuildAction(clients, env, repo, ctx);
       break;
-    }
     case 'migrate':
-    case 'deploy': {
-      const sourceRef = await resolveActionSourceRef(ctx, repo);
-      const plan =
-        action === 'migrate'
-          ? { deployBackend: false, runMigrate: true, frontends: [] as FrontendAppKey[] }
-          : await resolveDeployPlan(ctx);
-      if (!plan.deployBackend && !plan.runMigrate && plan.frontends.length === 0) {
-        p.log.info('Nothing selected to deploy.');
-        break;
-      }
-      if (ctx.opts.dryRun) {
-        // Read-only preview; a real run's build already pushes, so a dry run
-        // must stop before building. No confirm gate — nothing will mutate.
-        await deployDryRun(clients, env, sourceRef, plan, {
-          allowContractMigrations: ctx.opts.allowContractMigrations,
-        });
-        break;
-      }
-      if (!assumeYes && !(await confirmDeploy(env, plan, await materializeSourceRef(sourceRef)))) {
-        p.cancel('Deploy cancelled.');
-        break;
-      }
-      // Frontends must NOT publish against a backend/schema that failed to roll
-      // out (or is still rolling out on ECS after a detached run). When a
-      // backend/migrate was ticked, capture whether it succeeded here; a
-      // frontends-only run has no backend to gate on.
-      let backendOk = true;
-      // Backend/migrate rollout — skipped entirely for a frontends-only run
-      // (those never build/roll ECS, they route through deployFrontends below).
-      if (plan.deployBackend || plan.runMigrate) {
-
-      // Reporter selection: command mode, --ci, and any non-TTY output route
-      // through clackReporter — byte-for-byte today's spinner/note output; an
-      // interactive TTY mounts the live Ink deploy panel instead. Both paths
-      // run the SAME runDeploy closure so the audit trail is identical.
-      // The deploy sequence itself lives in commands/deploy-orchestration.ts,
-      // shared with the interactive shell (ui/shell/Shell.tsx) so it can't drift.
-      const interactiveTty = !ctx.commandMode && !ctx.opts.ci && Boolean(process.stdout.isTTY);
-      const runDeploy = makeRunDeploy(clients, env, plan, sourceRef, pruneKeep, {
-        allowContractMigrations: ctx.opts.allowContractMigrations,
-      });
-
-      if (interactiveTty) {
-        const outcome = await runDeployView(env.label, runDeploy);
-        if (outcome.detached) {
-          p.log.info('Detached — the deploy continues on ECS. Use "logs"/"status" to watch it.');
-          // The audit record is written inside runDeploy; keep the promise
-          // alive so it lands, and swallow its rejection (already recorded).
-          void outcome.deploy.catch(() => {});
-          // Detached: the backend may still be rolling out on ECS — NOT safe to
-          // publish frontends against it yet.
-          backendOk = false;
-        } else {
-          backendOk = outcome.result.ok;
-          renderDeployResult(outcome.result, plan.deployBackend);
-        }
-      } else {
-        const result = await runDeploy(clackReporter());
-        backendOk = result.ok;
-        renderDeployResult(result, plan.deployBackend);
-      }
-      }
-
-      // Frontends share the one resolved sourceRef. The Ink deploy view (if any)
-      // is scoped to runDeploy above and has unmounted by now, so frontends
-      // always report through the plain clack reporter — never the Ink panel.
-      await deployFrontendsIfSafe(clients, env, plan, sourceRef, backendOk, clackReporter());
+    case 'deploy':
+      await handleMigrateOrDeployAction(action, clients, env, repo, ctx);
       break;
-    }
     default:
       p.log.error(`Unknown action '${action}'. Try: deploy migrate build status logs doctor rollback prune`);
       process.exitCode = 1;
   }
-}
-
-/** Resolve the SourceRef for this action: --ref flag > interactive picker
- * (unless --ci) > default develop tip. --repo/UNITSYNC_REPO (either one, not
- * just the --repo flag) short-circuits to 'local' and is rejected in
- * combination with --ref. */
-async function resolveActionSourceRef(
-  ctx: { commandMode: boolean; opts: ParsedArgs },
-  repo: string | undefined,
-): Promise<SourceRef> {
-  const usingLocalOverride = repo !== undefined || process.env.UNITSYNC_REPO !== undefined;
-
-  if (usingLocalOverride && ctx.opts.ref !== undefined) {
-    throw new Error('Choose either --ref or --repo/UNITSYNC_REPO, not both.');
-  }
-  if (usingLocalOverride) return { kind: 'local', path: repoRoot(repo) };
-
-  if (ctx.opts.ref !== undefined) return resolveSourceRef(parseRefFlag(ctx.opts.ref));
-
-  if (ctx.opts.ci) return resolveSourceRef({ kind: 'develop' });
-
-  await ensureManagedClone();
-  const catalog = await listRefs(managedClonePath());
-  const latest = latestReleaseTag(catalog.releaseTags);
-  const request = await pickSourceRef(catalog, latest, repoRoot(undefined));
-  return resolveSourceRef(request);
-}
-
-function parseRefFlag(value: string): SourceRefRequest {
-  if (value === 'develop') return { kind: 'develop' };
-  if (value === 'latest') return { kind: 'release', tag: 'latest' };
-  return { kind: 'custom', value };
-}
-
-async function resolveDeployPlan(ctx: {
-  commandMode: boolean;
-  opts: ParsedArgs;
-}): Promise<{ deployBackend: boolean; runMigrate: boolean; frontends: FrontendAppKey[] }> {
-  if (ctx.opts.migrateOnly && (ctx.opts.backendOnly || ctx.opts.skipMigrate)) {
-    throw new Error('Choose either --migrate-only or --backend-only/--skip-migrate, not both.');
-  }
-  if (ctx.opts.migrateOnly) return { deployBackend: false, runMigrate: true, frontends: [] };
-  if (ctx.opts.backendOnly || ctx.opts.skipMigrate) return { deployBackend: true, runMigrate: false, frontends: [] };
-  if (ctx.commandMode) return { deployBackend: true, runMigrate: true, frontends: [] };
-  return pickDeployPlan();
 }
 
 export function requiresAccount(action: string | undefined): boolean {

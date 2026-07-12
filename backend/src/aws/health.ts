@@ -3,7 +3,7 @@
  * Purpose: HTTP liveness/readiness probes against the public ALB — /healthz
  *   (200 = process up) and /readyz (200 = DB+Redis reachable, 503 = not).
  *   Used by the post-deploy smoke gate and the status/doctor commands.
- * Consumers: backend/src/commands/deploy.ts, backend/src/commands/doctor.ts, backend/src/commands/status.ts, cli/src/commands/doctor.ts, cli/src/commands/status.ts
+ * Consumers: backend/src/commands/deploy-stages.ts, backend/src/commands/deploy.ts, backend/src/commands/doctor.ts, backend/src/commands/status.ts, cli/src/commands/doctor.ts, cli/src/commands/status.ts
  * Feature: UnitSync deploy control tower — health probes.
  */
 

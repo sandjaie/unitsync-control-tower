@@ -3,7 +3,7 @@
  * Purpose: Deploy-target picker as an Ink screen (replaces wizard.pickDeployPlan's
  *   multiselect step). Multi-select list over DEPLOY_TARGET_OPTIONS; Space
  *   toggles, Enter confirms via toDeployPlan.
- * Consumers: cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/ui/shell/SelectionScreenRouter.tsx
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React, { useReducer } from 'react';

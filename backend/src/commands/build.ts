@@ -4,7 +4,7 @@
  *   digests. Backend + Flyway are fully wired; frontend targets (cac/platform)
  *   build locally here — frontend DEPLOY (S3 sync + CloudFront invalidation)
  *   lives in commands/deploy-frontend.ts.
- * Consumers: backend/src/commands/deploy-orchestration.ts, backend/src/control-tower.ts, cli/src/cli/args.ts, cli/src/commands/dry-run.ts, cli/src/index.ts, cli/src/ui/shell/BuildTargetsScreen.tsx, cli/src/ui/shell/Shell.tsx, cli/src/ui/wizard.ts
+ * Consumers: backend/src/commands/deploy-orchestration.ts, backend/src/control-tower.ts, cli/src/cli/args.ts, cli/src/commands/dry-run.ts, cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/BuildTargetsScreen.tsx, cli/src/ui/shell/run-build-leaf.ts, cli/src/ui/shell/selection-flow-handlers.ts, cli/src/ui/shell/selection-types.ts, cli/src/ui/shell/use-selection-flow.ts, cli/src/ui/wizard.ts
  * Feature: UnitSync deploy control tower — build orchestration.
  */
 

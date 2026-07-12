@@ -4,7 +4,7 @@
  *   "what would this do" from read-only lookups only, then stop. Nothing here
  *   builds, pushes, registers, runs, rolls, or deregisters anything; the
  *   account guard still runs before any of these (index.ts).
- * Consumers: cli/src/index.ts
+ * Consumers: cli/src/commands/run-action-handlers.ts
  * Feature: UnitSync deploy control tower — dry-run previews.
  */
 

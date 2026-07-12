@@ -1,17 +1,17 @@
 /**
  * File: backend/src/commands/deploy-orchestration.ts
  * Purpose: The shared, single-source-of-truth pieces of the gated deploy/migrate
- *   orchestration that BOTH command mode (index.ts's runAction) and interactive
- *   mode (ui/shell/Shell.tsx's runDeployOrMigrate) drive. The two entry points
- *   differ in how they run/render the backend rollout (command mode branches
- *   clackReporter vs the Ink deploy view; interactive always uses the Ink view) —
- *   the build→deploy→audit closure and the result renderers are identical and
- *   live here so they can't drift. They also differ on frontends: command mode
- *   (incl. `--ci`) calls deployFrontendsIfSafe here, which rebuilds via
- *   deploy-frontend.ts's deployFrontends; interactive mode only reuses the pure
- *   frontendsSafeToRun gate and deploys ticked frontends from an existing
- *   artifact instead (deployFrontendFromArtifact, no rebuild — an interactive
- *   `uct deploy` never builds inline).
+ *   orchestration that BOTH command-mode run-action-handlers and interactive
+ *   run-deploy-or-migrate drive. The two entry points differ in how they
+ *   run/render the backend rollout (command mode branches clackReporter vs the
+ *   Ink deploy view; interactive always uses the Ink view) — the
+ *   build→deploy→audit closure and the result renderers are identical and live
+ *   here so they can't drift. They also differ on frontends: interactive mode
+ *   reuses the pure frontendsSafeToRun gate and deploys ticked frontends from an
+ *   existing artifact (deployFrontendFromArtifact — never builds inline).
+ *   Command mode / `--ci` currently resolve `frontends: []` (UCT-18), so
+ *   deployFrontendsIfSafe is a no-op until a non-interactive frontend selector
+ *   lands; when that lands it will rebuild via deploy-frontend.ts.
  *   No deploy/migration/digest logic is reimplemented — this only assembles calls
  *   to deploy.ts / deploy-frontend.ts / audit.ts in the exact order both callers used.
  * Consumers: backend/src/control-tower.ts, cli/src/commands/deploy-orchestration.ts
@@ -86,7 +86,8 @@ const deployOrchestrationDeps: DeployOrchestrationDeps = {
  * Build the reporter-driven deploy closure both callers hand to their view.
  * Builds the required images, extracts the immutable digest refs, rolls the
  * backend (or runs migrate-only), and records the audit trail on BOTH the
- * success and thrown paths (UCT-5). Identical to what index.ts/Shell.tsx each
+ * success and thrown paths (UCT-5). Identical to what run-action-handlers and
+ * run-deploy-or-migrate each
  * inlined before this extraction.
  */
 export function makeRunDeploy(

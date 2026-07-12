@@ -1,7 +1,7 @@
 /**
  * File: cli/src/cli/args.ts
  * Purpose: Parse `uct` command-line arguments without triggering CLI side effects.
- * Consumers: cli/src/index.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/commands/run-action-handlers.ts, cli/src/index.ts, cli/src/ui/shell/Shell.tsx, cli/src/ui/shell/dispatch-resolved-action.ts, cli/src/ui/shell/run-deploy-or-migrate.ts
  * Feature: UnitSync deploy control tower — CLI entrypoint.
  */
 
@@ -55,6 +55,16 @@ type FlagEffect =
   | { readonly kind: 'bool'; readonly set: (state: MutableArgs) => void }
   | { readonly kind: 'value'; readonly set: (state: MutableArgs, value: string) => void };
 
+interface ParsedFlagToken {
+  readonly name: string;
+  readonly inlineValue?: string;
+}
+
+interface ParsedArgCursor {
+  readonly index: number;
+  readonly action?: string;
+}
+
 const FLAG_TABLE: Readonly<Record<string, FlagEffect>> = {
   '-h': { kind: 'bool', set: (s) => { s.help = true; } },
   '--help': { kind: 'bool', set: (s) => { s.help = true; } },
@@ -82,7 +92,21 @@ const FLAG_TABLE: Readonly<Record<string, FlagEffect>> = {
 /** Minimal arg parsing for operator/CI flags; unknown flags fail clearly. */
 export function parseArgs(argv: string[]): ParsedArgs {
   const args = argv.slice(2);
-  const state: MutableArgs = {
+  const state = defaultArgs();
+  let action: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const cursor = parseNextArg(args, i, state, action);
+    i = cursor.index;
+    action = cursor.action;
+  }
+
+  validateArgState(state);
+  return parsedArgs(state, action);
+}
+
+function defaultArgs(): MutableArgs {
+  return {
     env: 'staging',
     yes: false,
     ci: false,
@@ -95,53 +119,66 @@ export function parseArgs(argv: string[]): ParsedArgs {
     json: false,
     dryRun: false,
   };
-  let action: string | undefined;
+}
 
-  for (let i = 0; i < args.length; i++) {
-    const token = args[i];
-    if (token === undefined) continue;
+function parseNextArg(
+  args: string[],
+  index: number,
+  state: MutableArgs,
+  action: string | undefined,
+): ParsedArgCursor {
+  const token = args[index];
+  if (token === undefined) return { index, ...(action ? { action } : {}) };
 
-    const eq = token.indexOf('=');
-    const flagName = eq >= 0 && token.startsWith('-') ? token.slice(0, eq) : token;
-    const inlineValue = eq >= 0 && token.startsWith('-') ? token.slice(eq + 1) : undefined;
-    const effect = FLAG_TABLE[flagName];
+  const flag = parseFlagToken(token);
+  const effect = FLAG_TABLE[flag.name];
+  if (effect) return { index: applyFlagEffect(args, index, state, flag, effect), ...(action ? { action } : {}) };
+  if (token.startsWith('-')) throw new Error(`Unknown option '${token}'. Use --help for usage.`);
+  if (!action) return { index, action: token };
+  throw new Error(`Unexpected argument '${token}'. Use --help for usage.`);
+}
 
-    if (effect) {
-      if (effect.kind === 'bool') {
-        if (inlineValue !== undefined) {
-          throw new Error(`Option '${flagName}' does not take a value.`);
-        }
-        effect.set(state);
-        continue;
-      }
-      const value =
-        inlineValue !== undefined
-          ? requireNonEmpty(inlineValue, flagName)
-          : requireValue(args, ++i, flagName);
-      effect.set(state, value);
-      continue;
-    }
+function parseFlagToken(token: string): ParsedFlagToken {
+  const eq = token.indexOf('=');
+  if (eq < 0 || !token.startsWith('-')) return { name: token };
+  return { name: token.slice(0, eq), inlineValue: token.slice(eq + 1) };
+}
 
-    if (token.startsWith('-')) {
-      throw new Error(`Unknown option '${token}'. Use --help for usage.`);
-    }
-    if (!action) {
-      action = token;
-      continue;
-    }
-    throw new Error(`Unexpected argument '${token}'. Use --help for usage.`);
+function applyFlagEffect(
+  args: string[],
+  index: number,
+  state: MutableArgs,
+  flag: ParsedFlagToken,
+  effect: FlagEffect,
+): number {
+  if (effect.kind === 'bool') {
+    applyBoolFlag(state, flag, effect);
+    return index;
   }
+  effect.set(state, flagValue(args, index, flag));
+  return flag.inlineValue !== undefined ? index : index + 1;
+}
 
+function applyBoolFlag(state: MutableArgs, flag: ParsedFlagToken, effect: Extract<FlagEffect, { kind: 'bool' }>): void {
+  if (flag.inlineValue !== undefined) throw new Error(`Option '${flag.name}' does not take a value.`);
+  effect.set(state);
+}
+
+function flagValue(args: string[], index: number, flag: ParsedFlagToken): string {
+  return flag.inlineValue !== undefined
+    ? requireNonEmpty(flag.inlineValue, flag.name)
+    : requireValue(args, index + 1, flag.name);
+}
+
+function validateArgState(state: MutableArgs): void {
   if (state.ref !== undefined && state.repo !== undefined) {
     throw new Error('Choose either --ref or --repo, not both.');
   }
+}
 
-  return {
-    ...(action ? { action } : {}),
+function parsedArgs(state: MutableArgs, action: string | undefined): ParsedArgs {
+  const parsed: MutableArgs & { action?: string } = {
     env: state.env,
-    ...(state.repo !== undefined ? { repo: state.repo } : {}),
-    ...(state.ref !== undefined ? { ref: state.ref } : {}),
-    ...(state.targets ? { targets: state.targets } : {}),
     yes: state.yes,
     ci: state.ci,
     skipMigrate: state.skipMigrate,
@@ -152,9 +189,14 @@ export function parseArgs(argv: string[]): ParsedArgs {
     version: state.version,
     json: state.json,
     dryRun: state.dryRun,
-    ...(state.sinceMinutes !== undefined ? { sinceMinutes: state.sinceMinutes } : {}),
-    ...(state.keep !== undefined ? { keep: state.keep } : {}),
   };
+  if (action) parsed.action = action;
+  if (state.repo !== undefined) parsed.repo = state.repo;
+  if (state.ref !== undefined) parsed.ref = state.ref;
+  if (state.targets) parsed.targets = state.targets;
+  if (state.sinceMinutes !== undefined) parsed.sinceMinutes = state.sinceMinutes;
+  if (state.keep !== undefined) parsed.keep = state.keep;
+  return parsed;
 }
 
 function requireValue(args: string[], index: number, flag: string): string {

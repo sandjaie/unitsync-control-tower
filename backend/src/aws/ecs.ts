@@ -8,7 +8,7 @@
  *   the SDK's RegisterTaskDefinition input type structurally excludes the
  *   read-only describe-only fields, which is why this avoids the whole class
  *   of bugs the YAML+jq approach had.
- * Consumers: backend/src/commands/deploy.ts, backend/src/commands/migration-safety.ts, backend/src/commands/status.ts, backend/src/control-tower.ts, cli/src/commands/dry-run.ts, cli/src/commands/prune.ts, cli/src/commands/rollback.ts
+ * Consumers: backend/src/commands/deploy-stages.ts, backend/src/commands/deploy.ts, backend/src/commands/migration-safety.ts, backend/src/commands/status.ts, backend/src/control-tower.ts, cli/src/commands/dry-run.ts, cli/src/commands/prune.ts, cli/src/commands/rollback.ts
  * Feature: UnitSync deploy control tower — ECS deploy mechanics.
  */
 
@@ -24,7 +24,9 @@ import {
   waitUntilTasksStopped,
   type RegisterTaskDefinitionCommandInput,
   type ContainerOverride,
+  type Deployment,
   type KeyValuePair,
+  type Service,
 } from '@aws-sdk/client-ecs';
 import { DescribeSecretCommand } from '@aws-sdk/client-secrets-manager';
 import { GetParametersCommand } from '@aws-sdk/client-ssm';
@@ -587,31 +589,10 @@ async function serviceWaitProgress(
   startedAt: number,
   expectedTaskDefArn?: string,
 ): Promise<ServiceWaitProgress> {
-  const desc = await clients.ecs.send(
-    new DescribeServicesCommand({ cluster: env.ecs.cluster, services: [env.ecs.service] }),
-  );
-  const svc = desc.services?.[0];
-  if (!svc) throw new Error(`Service '${env.ecs.service}' not found`);
-
-  const deployments: DeploymentProgress[] = (svc.deployments ?? []).map((d) => ({
-    status: d.status ?? 'UNKNOWN',
-    rolloutState: d.rolloutState ?? 'UNKNOWN',
-    taskDef: d.taskDefinition ?? '(none)',
-    desired: d.desiredCount ?? 0,
-    running: d.runningCount ?? 0,
-    pending: d.pendingCount ?? 0,
-  }));
+  const svc = await describeService(clients, env);
+  const deployments = (svc.deployments ?? []).map(deploymentProgress);
   const primary = deployments.find((d) => d.status === 'PRIMARY');
-  const serviceTaskDef = svc.taskDefinition ?? primary?.taskDef ?? '(none)';
-  const expectedPresent = expectedTaskDefArn
-    ? deployments.some((d) => d.taskDef === expectedTaskDefArn)
-    : true;
-  const expectedDeploymentGone =
-    Boolean(expectedTaskDefArn) && !expectedPresent && serviceTaskDef !== expectedTaskDefArn;
-  const stable =
-    deployments.length === 1 &&
-    (svc.runningCount ?? 0) === (svc.desiredCount ?? 0) &&
-    (primary?.rolloutState === 'COMPLETED' || primary?.rolloutState === 'UNKNOWN');
+  const serviceTaskDef = currentServiceTaskDef(svc, primary);
 
   return {
     elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
@@ -619,11 +600,68 @@ async function serviceWaitProgress(
     desired: svc.desiredCount ?? 0,
     running: svc.runningCount ?? 0,
     pending: svc.pendingCount ?? 0,
-    stable,
-    expectedDeploymentGone,
+    stable: serviceIsStable(svc, deployments, primary),
+    expectedDeploymentGone: expectedDeploymentGone(expectedTaskDefArn, serviceTaskDef, deployments),
     deployments,
-    ...(svc.events?.[0]?.message ? { latestEvent: svc.events[0].message } : {}),
+    ...latestServiceEvent(svc),
   };
+}
+
+async function describeService(clients: AwsClients, env: EnvConfig): Promise<Service> {
+  const desc = await clients.ecs.send(
+    new DescribeServicesCommand({ cluster: env.ecs.cluster, services: [env.ecs.service] }),
+  );
+  const svc = desc.services?.[0];
+  if (!svc) throw new Error(`Service '${env.ecs.service}' not found`);
+  return svc;
+}
+
+function deploymentProgress(deployment: Deployment): DeploymentProgress {
+  return {
+    status: deployment.status ?? 'UNKNOWN',
+    rolloutState: deployment.rolloutState ?? 'UNKNOWN',
+    taskDef: deployment.taskDefinition ?? '(none)',
+    desired: deployment.desiredCount ?? 0,
+    running: deployment.runningCount ?? 0,
+    pending: deployment.pendingCount ?? 0,
+  };
+}
+
+function currentServiceTaskDef(svc: Service, primary: DeploymentProgress | undefined): string {
+  return svc.taskDefinition ?? primary?.taskDef ?? '(none)';
+}
+
+function serviceIsStable(
+  svc: Service,
+  deployments: readonly DeploymentProgress[],
+  primary: DeploymentProgress | undefined,
+): boolean {
+  return (
+    deployments.length === 1 &&
+    (svc.runningCount ?? 0) === (svc.desiredCount ?? 0) &&
+    (primary?.rolloutState === 'COMPLETED' || primary?.rolloutState === 'UNKNOWN')
+  );
+}
+
+function expectedDeploymentGone(
+  expectedTaskDefArn: string | undefined,
+  serviceTaskDef: string,
+  deployments: readonly DeploymentProgress[],
+): boolean {
+  return Boolean(expectedTaskDefArn) &&
+    !expectedDeploymentPresent(expectedTaskDefArn, deployments) &&
+    serviceTaskDef !== expectedTaskDefArn;
+}
+
+function expectedDeploymentPresent(
+  expectedTaskDefArn: string | undefined,
+  deployments: readonly DeploymentProgress[],
+): boolean {
+  return expectedTaskDefArn ? deployments.some((d) => d.taskDef === expectedTaskDefArn) : true;
+}
+
+function latestServiceEvent(svc: Service): { readonly latestEvent?: string } {
+  return svc.events?.[0]?.message ? { latestEvent: svc.events[0].message } : {};
 }
 
 function sleep(ms: number): Promise<void> {
