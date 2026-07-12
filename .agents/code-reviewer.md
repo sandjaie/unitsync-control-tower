@@ -42,11 +42,11 @@ Required on every PR, before merge into `develop`.
 
 ### Architecture boundaries
 
-- AWS SDK access lives only in `src/aws/` wrappers. Command modules in `src/commands/`
-  orchestrate; they must not call SDK clients directly or parse AWS CLI text.
-- AWS resource names live only in `src/config/environments.ts`. Any literal cluster,
+- AWS SDK access lives only in `backend/src/aws/` wrappers. Command modules in
+  `backend/src/commands/` orchestrate; they must not call SDK clients directly or parse AWS CLI text.
+- AWS resource names live only in `backend/src/config/environments.ts`. Any literal cluster,
   service, repository, bucket, or secret name elsewhere is a finding.
-- Operator prompts and display formatting live in `src/ui/`, not in command logic.
+- Operator prompts and display formatting live in `cli/src/ui/`, not in command logic.
 - Build/deploy code references images by immutable digest, never by mutable tag, when
   mutating ECS revisions.
 

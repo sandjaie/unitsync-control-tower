@@ -6,12 +6,16 @@
  */
 
 import { loadFrontendArtifacts, loadPublishedBuildVersions } from "@/lib/control-tower";
+import { isLoopbackHost } from "@/lib/operation-request";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Live ECR + S3 deploy catalogs. Credentials stay on the local server. */
-export async function GET() {
+export async function GET(request: Request) {
+  if (!isLoopbackHost(request.headers.get("host"))) {
+    return Response.json({ error: "Requests must target the local console." }, { status: 403 });
+  }
   try {
     const [frontendArtifacts, publishedBuilds] = await Promise.all([
       loadFrontendArtifacts(),

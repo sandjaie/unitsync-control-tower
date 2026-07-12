@@ -1,7 +1,9 @@
 /**
  * File: web/src/lib/operation-request.ts
  * Purpose: Validate same-origin operation POST bodies for the web console API.
- * Consumers: web/src/app/api/operations/route.ts, tests/operation-request.test.ts
+ * Consumers: web/src/app/api/operations/route.ts, web/src/app/api/doctor/route.ts,
+ *   web/src/app/api/sources/route.ts, web/src/app/api/deploy-catalog/route.ts,
+ *   tests/operation-request.test.ts
  * Feature: UnitSync control tower web operations.
  */
 
@@ -58,12 +60,18 @@ const START_VALIDATORS: readonly OperationStartValidator[] = [
   validateContractReviewBuildVersion,
 ];
 
+// Git ref charset (letters, digits, and `._/-`), 1-256 chars. Defense-in-depth:
+// these values reach `git rev-parse --verify` via execFile array args (no shell)
+// and only the resolved sha is used, but restricting the charset keeps anything
+// shell/option-injection-shaped out of the ref entirely.
+const GIT_REF = /^[0-9A-Za-z._/-]{1,256}$/;
+
 const SOURCE_VALIDATORS: Readonly<Record<string, SourceValidator>> = {
   develop: () => true,
   "develop-commit": (source) => typeof source.sha === "string" && /^[0-9a-f]{7,40}$/i.test(source.sha),
-  branch: (source) => typeof source.name === "string" && source.name.length > 0 && source.name.length <= 256,
+  branch: (source) => typeof source.name === "string" && GIT_REF.test(source.name),
   release: (source) => typeof source.tag === "string" && /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(source.tag),
-  custom: (source) => typeof source.value === "string" && source.value.length > 0 && source.value.length <= 256,
+  custom: (source) => typeof source.value === "string" && GIT_REF.test(source.value),
 };
 
 const SUPPORTED_ACTIONS: readonly OperationAction[] = [
@@ -78,10 +86,27 @@ const SUPPORTED_ACTIONS: readonly OperationAction[] = [
   "deploy-platform",
 ];
 
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/**
+ * True when the Host header targets loopback. The console binds to 127.0.0.1,
+ * so a request whose Host is anything else did not originate from the operator's
+ * own tab. This is the DNS-rebinding defense: a rebind page sends a matching
+ * Origin and Host for *its own* domain (passing a bare origin===host check) but
+ * the Host is not loopback, so it is rejected here. Read routes call this
+ * directly (they have no Origin on same-origin GETs); mutation routes require it
+ * plus the Origin match below.
+ */
+export function isLoopbackHost(host: string | null): boolean {
+  if (!host) return false;
+  const hostname = host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : (host.split(":")[0] ?? host);
+  return LOOPBACK_HOSTNAMES.has(hostname);
+}
+
 export function sameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   const host = request.headers.get("host");
-  if (!origin || !host) return false;
+  if (!origin || !host || !isLoopbackHost(host)) return false;
   try {
     return new URL(origin).host === host;
   } catch {

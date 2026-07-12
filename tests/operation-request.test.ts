@@ -33,6 +33,34 @@ describe("operation-request", () => {
       })),
       false,
     );
+    // DNS-rebinding: Origin and Host match each other but are not loopback.
+    assert.equal(
+      sameOrigin(new Request("http://evil.example/api/operations", {
+        headers: { origin: "http://evil.example", host: "evil.example" },
+      })),
+      false,
+    );
+    assert.equal(
+      sameOrigin(new Request("http://localhost:3000/api/operations", {
+        headers: { origin: "http://localhost:3000", host: "localhost:3000" },
+      })),
+      true,
+    );
+  });
+
+  it("rejects source refs with shell/option-injection-shaped characters", () => {
+    assert.deepEqual(
+      parseOperationPostBody({ action: "build", source: { kind: "branch", name: "feat; rm -rf /" } }),
+      { ok: false, error: "Unsupported UnitSync source ref.", status: 400 },
+    );
+    assert.deepEqual(
+      parseOperationPostBody({ action: "build", source: { kind: "custom", value: "$(whoami)" } }),
+      { ok: false, error: "Unsupported UnitSync source ref.", status: 400 },
+    );
+    assert.equal(
+      parseOperationPostBody({ action: "build", source: { kind: "branch", name: "feature/web-console-1.0" } }).ok,
+      true,
+    );
   });
 
   it("rejects unsupported actions and bad source/buildVersion shapes", () => {

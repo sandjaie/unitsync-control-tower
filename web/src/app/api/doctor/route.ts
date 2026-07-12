@@ -8,11 +8,15 @@
 import { makeClients } from "../../../../../dist/backend/src/aws/clients.js";
 import { streamDoctorChecks, type DoctorStreamEvent } from "../../../../../dist/backend/src/commands/doctor.js";
 import { resolveEnv } from "../../../../../dist/backend/src/config/environments.js";
+import { isLoopbackHost } from "@/lib/operation-request";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  if (!isLoopbackHost(request.headers.get("host"))) {
+    return Response.json({ error: "Requests must target the local console." }, { status: 403 });
+  }
   const env = resolveEnv("staging");
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({

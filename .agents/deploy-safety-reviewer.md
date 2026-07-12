@@ -74,7 +74,7 @@ And the standing guardrails around the sequence:
 - `--env production` keeps throwing until Epic 62 Phase E.
 - Frontend deploy stays blocked behind `frontends.deployEnabled`.
 - Forward-only migrations: nothing may introduce an automated DB rollback.
-- `src/config/environments.ts` remains the only source of AWS resource names.
+- `backend/src/config/environments.ts` remains the only source of AWS resource names.
 - Pre-commit hooks and scripts keep avoiding AWS calls, Docker pushes, and cloud mutation.
 
 ## Severity scale

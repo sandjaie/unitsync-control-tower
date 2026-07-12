@@ -56,4 +56,35 @@ describe('scanPendingMigrations (Flyway history is authoritative)', () => {
     assert.equal(result.flywayTaskDefinitionArn, 'arn:task-definition/flyway:9');
     assert.equal(events.some((event) => event.t === 'done' && event.stage === 'migration-plan'), true);
   });
+
+  it('fails closed when Flyway reports a pending migration absent from the selected source', async () => {
+    const info = JSON.stringify({
+      schemaVersion: '0298',
+      migrations: [
+        { category: 'Versioned', state: 'Pending', filepath: '/flyway/sql/V0300__ghost.sql' },
+      ],
+      operation: 'info',
+    });
+    const { clients } = fakeClients({
+      DescribeSecretCommand: {},
+      RegisterTaskDefinitionCommand: { taskDefinition: { taskDefinitionArn: 'arn:task-definition/flyway:9' } },
+      RunTaskCommand: { tasks: [{ taskArn: 'arn:aws:ecs:x:1:task/cluster/task-123' }] },
+      DescribeTasksCommand: {
+        tasks: [{ lastStatus: 'STOPPED', containers: [{ name: 'flyway-migrate', exitCode: 0 }] }],
+      },
+      FilterLogEventsCommand: { events: [{ message: info }] },
+    });
+    const { reporter } = captureReporter();
+    await assert.rejects(
+      () =>
+        scanPendingMigrations(
+          clients,
+          testEnv(),
+          { kind: 'local', path: root },
+          `repo@sha256:${'a'.repeat(64)}`,
+          reporter,
+        ),
+      /absent from selected source/,
+    );
+  });
 });

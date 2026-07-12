@@ -1,7 +1,8 @@
 /**
  * File: backend/src/control-tower.ts
  * Purpose: Application facade shared by the primary web console and fallback CLI.
- * Consumers: (none)
+ * Consumers: (none within backend/src+cli/src) — dispatched across the dist boundary
+ *   by the web run manager and the fallback CLI, which the header checker does not scan.
  * Feature: UnitSync control tower shared backend.
  */
 
