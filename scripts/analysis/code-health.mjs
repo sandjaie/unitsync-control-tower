@@ -39,7 +39,6 @@ const ENTRY_HINTS = [
 ];
 
 /** @typedef {{ path: string; abs: string; area: string; lines: number; text: string }} SourceFileInfo */
-/** @typedef {{ file: string; name: string; kind: string; line: number; exported: boolean; complexity: number; loc: number; nestDepth: number; params: number }} SymbolInfo */
 /** @typedef {{ file: string; name: string; kind: string; line: number; reason: string; severity: string }} Finding */
 /** @typedef {{ file: string; name: string; line: number; complexity: number; loc: number; nestDepth: number; params: number; score: number }} ComplexityHit */
 
@@ -50,7 +49,8 @@ function walk(dir, acc = []) {
     // Do not follow directory symlinks out of the tree.
     if (name.isSymbolicLink()) continue;
     if (name.isDirectory()) walk(abs, acc);
-    else if (name.isFile() && /\.(ts|tsx|js|mjs|cjs)$/.test(name.name)) acc.push(abs);
+    else if (name.isFile() && /\.(ts|tsx|js|mjs|cjs)$/.test(name.name) && !name.name.endsWith('.d.ts'))
+      acc.push(abs);
   }
   return acc;
 }
@@ -812,7 +812,6 @@ function main() {
   const toolingComplexity = complexityHits.filter((h) => !isProductSource(h.file));
   productComplexity.sort((a, b) => b.score - a.score || b.complexity - a.complexity);
   toolingComplexity.sort((a, b) => b.score - a.score || b.complexity - a.complexity);
-  complexityHits.sort((a, b) => b.score - a.score || b.complexity - a.complexity);
   largeFiles.sort((a, b) => b.lines - a.lines);
   unusedExports.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
   overExports.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
@@ -821,7 +820,6 @@ function main() {
   const productDuplicates = duplicates.filter((d) =>
     d.occurrences.some((o) => isProductSource(o.file)),
   );
-  duplicates.sort((a, b) => b.occurrences.length - a.occurrences.length);
   productDuplicates.sort((a, b) => b.occurrences.length - a.occurrences.length);
 
   // Area stats
@@ -1346,40 +1344,20 @@ function main() {
         <li><strong>Limits:</strong> does not execute code; may miss string-based dynamic requires, reflection, and some type-only cross-package uses. shadcn <code>components/ui/*</code> reserved primitives are excluded from orphan-file reporting.</li>
       </ul>
       <p>Regenerate with:</p>
-      <pre class="mono">node scripts/analysis/code-health.mjs</pre>
+      <pre class="mono">npm run analyze:code-health</pre>
     </section>
 
     <footer>
       Analysis artifact for UnitSync Control Tower. Not a substitute for the required reviewer lanes in <code>.agents/</code>.
     </footer>
   </main>
-  <script type="application/json" id="analysis-data">
-${JSON.stringify(
-  {
-    generatedAt: GENERATED_AT,
-    summary,
-    areaStats,
-    unusedFiles,
-    unusedExports,
-    overExports,
-    complexityHits: productComplexity,
-    toolingComplexity,
-    largeFiles,
-    duplicates: productDuplicates,
-    unusedDeps,
-    debtMarkers,
-    recommendations,
-  },
-  null,
-  2,
-).replace(/</g, '\\u003c')}
-  </script>
 </body>
 </html>
 `;
 
   mkdirSync(dirname(OUT), { recursive: true });
-  writeFileSync(OUT, html, 'utf8');
+  const cleaned = html.replace(/[ \t]+$/gm, '');
+  writeFileSync(OUT, cleaned.endsWith('\n') ? cleaned : `${cleaned}\n`, 'utf8');
 
   console.log(`Wrote ${relative(ROOT, OUT)}`);
   console.log(JSON.stringify(summary, null, 2));
@@ -1387,15 +1365,12 @@ ${JSON.stringify(
 }
 
 export {
-  ROOT,
-  OUT,
   mapDistToSource,
   normalizeImport,
   resolveModule,
   cyclomaticComplexity,
   isProductSource,
   FRAMEWORK_EXPORTS,
-  main,
 };
 
 const invokedDirectly =
