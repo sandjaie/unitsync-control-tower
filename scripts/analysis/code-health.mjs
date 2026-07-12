@@ -2,7 +2,7 @@
 /**
  * File: scripts/analysis/code-health.mjs
  * Purpose: AST/semantic code-health scan (dead exports, unused files, complexity, deps).
- * Consumers: docs/reports/code-health-analysis.html (generated); `npm run analyze:code-health`.
+ * Consumers: docs/reports/code-health-analysis.html (generated); `npm run analyze:code-health`; tests/code-health-analysis.test.ts.
  * Feature: repository code-health analysis report
  */
 import { createHash } from 'node:crypto';
@@ -157,12 +157,19 @@ const FRAMEWORK_EXPORTS = new Set([
 const TOOLING_FILE_RE =
   /(^|\/)(eslint\.config\..+|next\.config\..+|postcss\.config\..+|tailwind\.config\..+|next-env\.d\.ts)$/;
 
+const NEXT_ROUTE_FILE_RE =
+  /^web\/src\/app\/(?:.+\/)?(?:page|layout|route|loading|error|not-found|template)\.tsx?$/;
+
 function isProductSource(rel) {
   return (
     rel.startsWith('backend/src/') ||
     rel.startsWith('cli/src/') ||
     rel.startsWith('web/src/')
   );
+}
+
+function isNextRouteFile(rel) {
+  return NEXT_ROUTE_FILE_RE.test(rel);
 }
 
 function lineOf(sf, pos) {
@@ -523,8 +530,6 @@ function main() {
   const importedBy = new Map();
   /** @type {Map<string, Set<string>>} usedExports: targetAbs -> set of imported symbol names (incl *) */
   const usedExports = new Map();
-  /** @type {Map<string, Set<string>>} fileExports: abs -> export names */
-  const fileExports = new Map();
   /** @type {Map<string, Map<string, {line:number,kind:string}>>} */
   const exportDetails = new Map();
   /** @type {ComplexityHit[]} */
@@ -551,7 +556,6 @@ function main() {
 
     const { complexity, exportMap } = collectExportsAndFns(sf, src.path);
     complexityHits.push(...complexity);
-    fileExports.set(src.abs, new Set(exportMap.keys()));
     exportDetails.set(src.abs, exportMap);
 
     // duplication fingerprints for top-level functions
@@ -607,12 +611,7 @@ function main() {
   }
   // Next.js app router pages/layouts/routes are framework entries
   for (const src of sources) {
-    if (
-      /^web\/src\/app\/.*\/(page|layout|route|loading|error|not-found|template)\.tsx?$/.test(
-        src.path,
-      ) ||
-      /^web\/src\/app\/(page|layout|route)\.tsx?$/.test(src.path)
-    ) {
+    if (isNextRouteFile(src.path)) {
       if (!importedBy.has(src.abs)) importedBy.set(src.abs, new Set(['<next-entry>']));
     }
   }
@@ -631,9 +630,7 @@ function main() {
     if (TOOLING_FILE_RE.test(src.path)) continue;
     if (src.path.includes('components/ui/')) continue; // shadcn primitives often reserved
     if (src.path.startsWith('tests/fixtures/')) continue; // loaded dynamically / by path
-    if (/^web\/src\/app\/.*\/(page|layout|route|loading|error|not-found|template)\.tsx?$/.test(src.path))
-      continue;
-    if (/^web\/src\/app\/(page|layout|route)\.tsx?$/.test(src.path)) continue;
+    if (isNextRouteFile(src.path)) continue;
     const importers = importedBy.get(src.abs);
     if (!importers || importers.size === 0) {
       if (src.path === 'cli/src/index.ts') continue;
@@ -661,10 +658,7 @@ function main() {
     const used = usedExports.get(src.abs) ?? new Set();
     const importers = importedBy.get(src.abs) ?? new Set();
     // Framework route modules: their exports are contracts, not library API
-    if (
-      /^web\/src\/app\/.*\/(page|layout|route|loading|error|not-found|template)\.tsx?$/.test(src.path) ||
-      /^web\/src\/app\/(page|layout|route)\.tsx?$/.test(src.path)
-    ) {
+    if (isNextRouteFile(src.path)) {
       continue;
     }
     // If file itself is unused, skip per-export noise (already reported)

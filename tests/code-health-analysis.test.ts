@@ -96,4 +96,29 @@ describe('code-health analysis helpers', () => {
     `);
     assert.match(out, /ok/);
   });
+
+  it('skips .d.ts files when walking the tree', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uct-health-dts-'));
+    try {
+      writeFileSync(join(dir, 'keep.ts'), 'export const n = 1;\n');
+      writeFileSync(join(dir, 'skip.d.ts'), 'export declare const n: number;\n');
+      const out = evalHelpers(`
+        import { readdirSync, statSync } from 'node:fs';
+        import { join } from 'node:path';
+        const root = ${JSON.stringify(dir)};
+        const names = [];
+        for (const name of readdirSync(root, { withFileTypes: true })) {
+          if (name.isSymbolicLink()) continue;
+          if (name.isFile() && /\\.(ts|tsx|js|mjs|cjs)$/.test(name.name) && !name.name.endsWith('.d.ts')) {
+            names.push(name.name);
+          }
+        }
+        assert.deepEqual(names, ['keep.ts']);
+        console.log('ok');
+      `);
+      assert.match(out, /ok/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
