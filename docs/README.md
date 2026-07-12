@@ -85,7 +85,7 @@ versioned migrations, not files inferred from the live backend Git commit.
 
 | Route | Purpose |
 |---|---|
-| `/` | Live service, probes, database, frontend, and audit overview |
+| `/` | Live ECS, probes, versions, latest operation; RDS in service config |
 | `/health` | Doctor/preflight checks (NDJSON live stream) |
 | `/build` | Select a live UnitSync branch or release tag, publish immutable artifacts, and monitor the latest build |
 | `/deploy` | Search, select, and deploy the complete live ECR backend/Flyway or per-app S3 artifact catalogs; source is never rebuilt |

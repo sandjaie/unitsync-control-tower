@@ -10,6 +10,8 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 
+import { shouldPauseOverviewRefresh } from "@/lib/overview-status";
+
 const REFRESH_MS = 60_000;
 
 export function OverviewAutoRefresh() {
@@ -25,8 +27,7 @@ export function OverviewAutoRefresh() {
         const response = await fetch("/api/operations", { cache: "no-store" });
         if (!response.ok) return;
         const body = (await response.json()) as { runs?: { status?: string }[] };
-        const busy = (body.runs ?? []).some((run) => run.status === "running");
-        if (busy || cancelled || document.hidden) return;
+        if (cancelled || shouldPauseOverviewRefresh({ hidden: document.hidden, runs: body.runs ?? [] })) return;
         refreshing.current = true;
         router.refresh();
       } catch {

@@ -6,25 +6,13 @@
  */
 
 import { Badge } from "@/components/ui/badge";
+import { STATUS_TONE_MARK, resolveStatusTone, type StatusTone } from "@/lib/overview-status";
 import { cn } from "@/lib/utils";
-import type { StatusTone } from "@/lib/overview-status";
 
-const toneStyles: Record<StatusTone, { badge: string; mark: string; label: string }> = {
-  ok: {
-    badge: "border-emerald-500/25 bg-emerald-500/8 text-emerald-300",
-    mark: "rounded-full bg-emerald-400",
-    label: "healthy",
-  },
-  warn: {
-    badge: "border-amber-500/25 bg-amber-500/8 text-amber-300",
-    mark: "rotate-45 rounded-[1px] bg-amber-400",
-    label: "needs attention",
-  },
-  fail: {
-    badge: "border-red-500/25 bg-red-500/8 text-red-300",
-    mark: "rounded-full bg-red-400",
-    label: "failed",
-  },
+const toneBadge: Record<StatusTone, string> = {
+  ok: "border-emerald-500/25 bg-emerald-500/8 text-emerald-300",
+  warn: "border-amber-500/25 bg-amber-500/8 text-amber-300",
+  fail: "border-red-500/25 bg-red-500/8 text-red-300",
 };
 
 export function StatusBadge({
@@ -38,16 +26,16 @@ export function StatusBadge({
   children: React.ReactNode;
   className?: string;
 }) {
-  const resolved: StatusTone = tone ?? (ok === false ? "warn" : "ok");
-  const styles = toneStyles[resolved];
+  const resolved = resolveStatusTone(tone, ok);
+  const mark = STATUS_TONE_MARK[resolved];
 
   return (
     <Badge
       variant="outline"
-      aria-label={styles.label}
-      className={cn("gap-1.5 font-normal", styles.badge, className)}
+      className={cn("gap-1.5 font-normal", toneBadge[resolved], className)}
     >
-      <span className={cn("size-1.5 shrink-0", styles.mark)} aria-hidden />
+      <span className={cn("size-1.5 shrink-0", mark.className)} aria-hidden />
+      <span className="sr-only">{mark.label}: </span>
       {children}
     </Badge>
   );

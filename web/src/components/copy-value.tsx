@@ -1,13 +1,13 @@
 /**
  * File: web/src/components/copy-value.tsx
  * Purpose: Truncated identifier display with click-to-copy of the full value.
- * Consumers: web/src/components/overview/ecs-fact.tsx, web/src/components/overview/overview-ecs-runtime.tsx, web/src/components/overview/overview-frontends.tsx, web/src/components/overview/overview-service-config.tsx
+ * Consumers: web/src/components/overview/ecs-fact.tsx, web/src/components/overview/overview-ecs-runtime.tsx, web/src/components/overview/overview-frontends.tsx
  * Feature: UnitSync control tower web console.
  */
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,14 @@ export function CopyValue({
   readonly mono?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  const timeoutRef = useRef<number | null>(null);
   const shown = display ?? value;
+
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+    };
+  }, []);
 
   return (
     <span className={cn("inline-flex min-w-0 max-w-full items-center gap-1", className)}>
@@ -44,7 +51,8 @@ export function CopyValue({
           try {
             await navigator.clipboard.writeText(value);
             setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
+            if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+            timeoutRef.current = window.setTimeout(() => setCopied(false), 1500);
           } catch {
             setCopied(false);
           }

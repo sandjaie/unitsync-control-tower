@@ -53,6 +53,14 @@ export function OverviewServiceConfig({
           value={service?.circuitBreakerEnabled ? "Enabled" : "Disabled"}
           ok={service?.circuitBreakerEnabled}
         />
+        <EcsFact
+          label="PostgreSQL"
+          value={status?.rds.status ?? "—"}
+          ok={status?.rds.status === "available"}
+        />
+        {status?.rds.endpoint ? (
+          <EcsFact label="RDS endpoint" value={status.rds.endpoint} copyable />
+        ) : null}
       </CardContent>
     </Card>
   );

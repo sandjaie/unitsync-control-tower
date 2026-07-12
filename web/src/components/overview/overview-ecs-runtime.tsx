@@ -27,7 +27,7 @@ import {
   shortDigest,
   shortResource,
 } from "@/lib/overview-format";
-import { ecsServiceTone, taskMatchesDeployed } from "@/lib/overview-status";
+import { ecsServiceTone, taskImageRelation } from "@/lib/overview-status";
 
 type OverviewStatus = Awaited<ReturnType<typeof loadOverview>>["status"];
 type RuntimeTask = NonNullable<OverviewStatus>["tasks"][number];
@@ -150,7 +150,7 @@ function RuntimeTaskCard({
   readonly task: RuntimeTask;
   readonly deployedDigest?: string | null;
 }) {
-  const matched = taskMatchesDeployed(task.containerImageDigest, deployedDigest);
+  const relation = taskImageRelation(task.containerImageDigest, deployedDigest);
   const healthTone = task.health === "HEALTHY" ? "ok" : task.health === "UNHEALTHY" ? "fail" : "warn";
 
   return (
@@ -175,9 +175,9 @@ function RuntimeTaskCard({
         ].join(" · ")}
       </p>
       <div className="mt-3 border-t border-border/50 pt-3 text-xs">
-        {matched ? (
+        {relation === "match" ? (
           <p className="text-muted-foreground">Image: matches deployed image</p>
-        ) : (
+        ) : relation === "mismatch" ? (
           <div className="flex flex-col gap-1">
             <p className="text-amber-400">Image: digest differs from deployed</p>
             {task.containerImageDigest ? (
@@ -189,6 +189,17 @@ function RuntimeTaskCard({
             ) : (
               <p className="text-muted-foreground">Digest unavailable</p>
             )}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1">
+            <p className="text-muted-foreground">Image: not verified</p>
+            {task.containerImageDigest ? (
+              <CopyValue
+                value={task.containerImageDigest}
+                display={shortDigest(task.containerImageDigest)}
+                className="text-muted-foreground"
+              />
+            ) : null}
           </div>
         )}
       </div>

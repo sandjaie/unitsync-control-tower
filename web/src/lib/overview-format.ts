@@ -1,7 +1,7 @@
 /**
  * File: web/src/lib/overview-format.ts
  * Purpose: Formatting helpers for the live control overview dashboard.
- * Consumers: web/src/components/overview/overview-dashboard.tsx, web/src/components/overview/overview-ecs-runtime.tsx, web/src/components/overview/overview-frontends.tsx, web/src/components/overview/overview-header.tsx, web/src/components/overview/overview-latest-operation.tsx, web/src/components/overview/overview-metrics.tsx, web/src/components/overview/overview-service-config.tsx, tests/overview-format.test.ts
+ * Consumers: web/src/components/overview/overview-ecs-runtime.tsx, web/src/components/overview/overview-frontends.tsx, web/src/components/overview/overview-header.tsx, web/src/components/overview/overview-latest-operation.tsx, web/src/components/overview/overview-metrics.tsx, web/src/components/overview/overview-service-config.tsx, tests/overview-format.test.ts
  * Feature: UnitSync control tower overview.
  */
 

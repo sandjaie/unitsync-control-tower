@@ -1,7 +1,7 @@
 # Overview page improvements — design
 
 **Date:** 2026-07-12
-**Status:** Draft for review
+**Status:** Implemented (feature/overview-page-improvements)
 **Branch target:** `feature/overview-page-improvements` → `develop`
 
 ## Problem
