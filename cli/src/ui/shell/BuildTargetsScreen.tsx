@@ -3,7 +3,7 @@
  * Purpose: Build-target picker as an Ink screen (replaces wizard.pickBuildTargets's
  *   multiselect step). Multi-select list over BUILD_TARGET_OPTIONS; Space
  *   toggles, Enter confirms with the selected ids as BuildTargetKey[].
- * Consumers: cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/ui/shell/SelectionScreenRouter.tsx
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React, { useReducer } from 'react';

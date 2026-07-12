@@ -6,7 +6,7 @@
  *   confirm gate, and the source-ref picker. The top-level action menu prompt
  *   is gone (interactive mode now goes through ui/shell/Shell.tsx); this file
  *   also keeps the pure option-builders/types the shell screens reuse.
- * Consumers: cli/src/index.ts, cli/src/ui/shell/BuildTargetsScreen.tsx, cli/src/ui/shell/DeployPlanScreen.tsx, cli/src/ui/shell/MenuScreen.tsx, cli/src/ui/shell/Shell.tsx, cli/src/ui/shell/SourceRefScreen.tsx
+ * Consumers: cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/BuildTargetsScreen.tsx, cli/src/ui/shell/DeployPlanScreen.tsx, cli/src/ui/shell/MenuScreen.tsx, cli/src/ui/shell/SourceRefScreen.tsx, cli/src/ui/shell/selection-flow-handlers.ts, cli/src/ui/shell/use-selection-flow.ts
  * Feature: UnitSync deploy control tower — interactive wizard.
  */
 

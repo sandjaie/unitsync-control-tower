@@ -1,7 +1,7 @@
 /**
  * File: cli/src/commands/doctor.ts
  * Purpose: Render the backend doctor report for the fallback CLI.
- * Consumers: cli/src/index.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/dispatch-resolved-action.ts
  * Feature: UnitSync control tower fallback CLI.
  */
 

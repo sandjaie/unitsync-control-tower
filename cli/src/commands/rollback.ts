@@ -7,7 +7,7 @@
  *   not just the immediately-previous one. rollbackFrontendInteractive is the
  *   frontend counterpart: rollback IS deploying an older artifact, so it picks
  *   an artifact and hands off to the existing deployFrontendFromArtifact.
- * Consumers: cli/src/index.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/dispatch-resolved-action.ts
  * Feature: UnitSync deploy control tower — manual rollback.
  */
 

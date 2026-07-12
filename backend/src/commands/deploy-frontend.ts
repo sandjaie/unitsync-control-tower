@@ -6,7 +6,7 @@
  *   S3 sync (immutable assets, no-cache index.html, stale delete) → CloudFront
  *   /index.html invalidation. Structured result per app; throws only on
  *   unexpected AWS errors. Reported through the shared DeployReporter.
- * Consumers: backend/src/audit.ts, backend/src/control-tower.ts, cli/src/commands/deploy-orchestration.ts, cli/src/commands/rollback.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: backend/src/audit.ts, backend/src/control-tower.ts, cli/src/commands/deploy-orchestration.ts, cli/src/commands/rollback.ts, cli/src/ui/shell/run-deploy-from-artifact.ts
  * Feature: UnitSync deploy control tower — frontend deploy orchestration.
  */
 import { rm } from 'node:fs/promises';

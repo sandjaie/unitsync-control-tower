@@ -4,7 +4,7 @@
  *   catalog) is in flight and the real screen can't render yet. Only Esc (back)
  *   is wired — no Enter/action keys — so a keypress during the fetch can't start
  *   a second action or push the wrong screen onto the stack.
- * Consumers: cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/ui/shell/SelectionScreenRouter.tsx
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React from 'react';

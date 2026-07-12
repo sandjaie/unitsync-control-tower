@@ -5,7 +5,7 @@
  *   SAME words and predicates from here so the two views can never drift;
  *   only coloring stays per-view (picocolors vs Ink). Shared ARN/HTTP text
  *   comes from backend/src/format.ts.
- * Consumers: cli/src/commands/rollback.ts, cli/src/commands/status.ts, cli/src/ui/dashboard/Dashboard.tsx, cli/src/ui/dashboard/snapshot-diff.ts, cli/src/ui/theme.ts
+ * Consumers: cli/src/commands/rollback.ts, cli/src/commands/status.ts, cli/src/ui/dashboard/DashboardBody.tsx, cli/src/ui/dashboard/snapshot-diff.ts, cli/src/ui/theme.ts
  * Feature: UnitSync deploy control tower — display formatting.
  */
 

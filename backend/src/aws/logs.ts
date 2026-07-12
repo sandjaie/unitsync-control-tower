@@ -3,7 +3,7 @@
  * Purpose: CloudWatch Logs reads for the backend service — recent-window
  *   fetches (the ops surface absorbed from aws-ops.sh `logs`; a live tail is a
  *   possible future addition).
- * Consumers: backend/src/commands/deploy.ts, backend/src/commands/doctor.ts, backend/src/commands/migration-safety.ts, cli/src/commands/logs.ts
+ * Consumers: backend/src/commands/deploy-stages.ts, backend/src/commands/doctor.ts, backend/src/commands/migration-safety.ts, cli/src/commands/logs.ts
  * Feature: UnitSync deploy control tower — CloudWatch log reads.
  */
 

@@ -1,7 +1,7 @@
 /**
  * File: cli/src/commands/artifact-rows.ts
  * Purpose: Map backend artifact records into fallback CLI picker rows.
- * Consumers: cli/src/commands/rollback.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/commands/rollback.ts, cli/src/ui/shell/run-deploy-from-artifact.ts
  * Feature: UnitSync control tower fallback CLI.
  */
 

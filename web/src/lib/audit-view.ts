@@ -9,79 +9,108 @@ export interface AuditView {
   readonly facts: readonly { readonly label: string; readonly value: string }[];
 }
 
+interface FrontendAudit {
+  readonly components: readonly string[];
+  readonly version: string;
+}
+
+type SummaryRenderer = (record: AuditRecord, failedStage: string | undefined) => string;
+
+const ACTION_SUMMARIES: Readonly<Record<AuditRecord["action"], SummaryRenderer>> = {
+  deploy: deploySummary,
+  migrate: migrateSummary,
+  rollback: rollbackSummary,
+  prune: pruneSummary,
+};
+
 export function auditView(record: AuditRecord): AuditView {
-  const artifact = record.artifact ? artifactIdentity(record.artifact) : null;
-  const recordedFrontends = record.components?.filter((component) => component === "cac" || component === "platform") ?? [];
-  const legacyFrontend = legacyFrontendDetail(record.detail);
-  const frontendComponents = artifact
-    ? [artifact.app]
-    : recordedFrontends.length
-      ? [...new Set(recordedFrontends)]
-      : legacyFrontend.components;
-  const frontend = frontendComponents.length ? {
-    components: frontendComponents,
-    version: record.sourceRefLabel ?? record.gitSha?.slice(0, 7) ?? "Unversioned release",
-  } : null;
-  if (artifact && frontend) frontend.version = artifact.version;
-  const failedStage = record.failedStage ?? legacyFrontend.failedStage ?? fallbackFailedStage(record);
-  const title = frontend
-    ? frontendTitle(frontend.components)
-    : record.action === "migrate"
-      ? "Database migrations"
-      : record.action === "rollback"
-        ? "Backend rollback"
-        : record.action === "prune"
-          ? "Task-definition cleanup"
-          : record.images && record.images.length > 1
-            ? "Backend + migrations"
-            : "Backend service";
-  const version = frontend?.version ?? record.sourceRefLabel ?? record.gitSha?.slice(0, 7) ?? null;
-  const result = record.ok ? "Succeeded" : `Failed · ${stageLabel(failedStage)}`;
+  const frontend = frontendAudit(record);
+  const failedStage = record.failedStage ?? legacyFrontendDetail(record.detail).failedStage ?? fallbackFailedStage(record);
 
   return {
-    title,
-    version,
-    result,
+    title: auditTitle(record, frontend),
+    version: auditVersion(record, frontend),
+    result: record.ok ? "Succeeded" : `Failed · ${stageLabel(failedStage)}`,
     summary: summary(record, frontend, failedStage),
     facts: facts(record),
   };
 }
 
+function frontendAudit(record: AuditRecord): FrontendAudit | null {
+  const artifact = record.artifact ? artifactIdentity(record.artifact) : null;
+  const components = frontendComponents(record, artifact);
+  if (components.length === 0) return null;
+  return {
+    components,
+    version: artifact?.version ?? record.sourceRefLabel ?? record.gitSha?.slice(0, 7) ?? "Unversioned release",
+  };
+}
+
+function frontendComponents(
+  record: AuditRecord,
+  artifact: { readonly app: string; readonly version: string } | null,
+): readonly string[] {
+  const recordedFrontends = record.components?.filter((component) => component === "cac" || component === "platform") ?? [];
+  const legacyFrontend = legacyFrontendDetail(record.detail);
+  return artifact
+    ? [artifact.app]
+    : recordedFrontends.length
+      ? [...new Set(recordedFrontends)]
+      : legacyFrontend.components;
+}
+
+function auditTitle(record: AuditRecord, frontend: FrontendAudit | null): string {
+  if (frontend) return frontendTitle(frontend.components);
+  if (record.action === "migrate") return "Database migrations";
+  if (record.action === "rollback") return "Backend rollback";
+  if (record.action === "prune") return "Task-definition cleanup";
+  return record.images && record.images.length > 1 ? "Backend + migrations" : "Backend service";
+}
+
+function auditVersion(record: AuditRecord, frontend: FrontendAudit | null): string | null {
+  return frontend?.version ?? record.sourceRefLabel ?? record.gitSha?.slice(0, 7) ?? null;
+}
+
 function summary(
   record: AuditRecord,
-  artifact: { readonly components: readonly string[]; readonly version: string } | null,
+  frontend: FrontendAudit | null,
   failedStage: string | undefined,
 ): string {
-  if (artifact) {
-    if (record.detail?.includes(": deployed ") || record.detail?.includes(": failed at ")) {
-      return sentence(record.detail);
-    }
-    if (record.ok) {
-      const invalidation = record.detail?.match(/\binv=([^\s;]+)/)?.[1];
-      return `Published ${artifact.version}${invalidation && invalidation !== "-" ? `; CloudFront invalidation ${invalidation} started` : ""}.`;
-    }
-    return `Stopped during ${stageLabel(failedStage)}.${thrownDetail(record.detail)}`;
-  }
+  return frontend ? frontendSummary(record, frontend, failedStage) : ACTION_SUMMARIES[record.action](record, failedStage);
+}
 
-  if (record.action === "deploy") {
-    if (record.ok) {
-      return `${revision(record.deployedTaskDef) ?? "The selected revision"} is live and passed health checks.`;
-    }
-    const rollback = revision(record.rolledBackTo);
-    return `Stopped during ${stageLabel(failedStage)}${rollback ? `; ECS returned to ${rollback}` : ""}.${thrownDetail(record.detail)}`;
+function frontendSummary(record: AuditRecord, frontend: FrontendAudit, failedStage: string | undefined): string {
+  if (record.detail?.includes(": deployed ") || record.detail?.includes(": failed at ")) {
+    return sentence(record.detail);
   }
-  if (record.action === "migrate") {
-    return record.ok
-      ? "The selected Flyway release completed successfully."
-      : `Migration stopped during ${stageLabel(failedStage)}.${thrownDetail(record.detail)}`;
+  if (!record.ok) return `Stopped during ${stageLabel(failedStage)}.${thrownDetail(record.detail)}`;
+  const invalidation = record.detail?.match(/\binv=([^\s;]+)/)?.[1];
+  return `Published ${frontend.version}${invalidation && invalidation !== "-" ? `; CloudFront invalidation ${invalidation} started` : ""}.`;
+}
+
+function deploySummary(record: AuditRecord, failedStage: string | undefined): string {
+  if (record.ok) {
+    return `${revision(record.deployedTaskDef) ?? "The selected revision"} is live and passed health checks.`;
   }
-  if (record.action === "rollback") {
-    const from = revision(record.preDeployLive);
-    const to = revision(record.rolledBackTo);
-    return record.ok
-      ? `Service moved${from ? ` from ${from}` : ""}${to ? ` to ${to}` : " to the previous revision"}.`
-      : `Rollback did not verify.${thrownDetail(record.detail)}`;
-  }
+  const rollback = revision(record.rolledBackTo);
+  return `Stopped during ${stageLabel(failedStage)}${rollback ? `; ECS returned to ${rollback}` : ""}.${thrownDetail(record.detail)}`;
+}
+
+function migrateSummary(record: AuditRecord, failedStage: string | undefined): string {
+  return record.ok
+    ? "The selected Flyway release completed successfully."
+    : `Migration stopped during ${stageLabel(failedStage)}.${thrownDetail(record.detail)}`;
+}
+
+function rollbackSummary(record: AuditRecord): string {
+  const from = revision(record.preDeployLive);
+  const to = revision(record.rolledBackTo);
+  return record.ok
+    ? `Service moved${from ? ` from ${from}` : ""}${to ? ` to ${to}` : " to the previous revision"}.`
+    : `Rollback did not verify.${thrownDetail(record.detail)}`;
+}
+
+function pruneSummary(record: AuditRecord): string {
   return record.detail ? sentence(record.detail) : record.ok ? "Cleanup completed." : "Cleanup failed.";
 }
 

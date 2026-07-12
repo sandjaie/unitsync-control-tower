@@ -6,7 +6,7 @@
  *   (register/roll/verify/smoke/prune) from read-only AWS state. No Ink, no
  *   AWS, no timers: all dashboard decision logic is HERE and unit-tested;
  *   the render layer stays thin (UCT-12 — tests never render ANSI).
- * Consumers: cli/src/commands/artifact-rows.ts, cli/src/commands/rollback.ts, cli/src/commands/status.ts, cli/src/ui/dashboard/Dashboard.tsx
+ * Consumers: cli/src/commands/artifact-rows.ts, cli/src/commands/rollback.ts, cli/src/commands/status.ts, cli/src/ui/dashboard/DashboardBody.tsx, cli/src/ui/dashboard/use-dashboard-poll.ts
  * Feature: UnitSync deploy control tower — live status dashboard (TUI Phase 1).
  */
 
@@ -24,56 +24,10 @@ const counts = (s: StatusSnapshot) => `${s.service.running}/${s.service.desired}
 
 export function diffSnapshots(prev: StatusSnapshot, next: StatusSnapshot): ChangedFields {
   const changed: ChangedFields = new Map();
-
-  if (prev.service.status !== next.service.status) {
-    changed.set('service.status', next.service.status === 'ACTIVE' ? 'good' : 'bad');
-  }
-  if (counts(prev) !== counts(next)) {
-    changed.set('service.counts', countsConverged(next.service) ? 'good' : 'bad');
-  }
-  if (prev.service.rollout !== next.service.rollout) {
-    changed.set(
-      'service.rollout',
-      next.service.rollout === 'COMPLETED' ? 'good' : next.service.rollout === 'FAILED' ? 'bad' : 'identity',
-    );
-  }
-  if (prev.service.taskDef !== next.service.taskDef) changed.set('service.taskDef', 'identity');
-  if (imageIdentity(prev) !== imageIdentity(next)) changed.set('image', 'identity');
-  if (prev.service.circuitBreakerEnabled !== next.service.circuitBreakerEnabled) {
-    changed.set('breaker', next.service.circuitBreakerEnabled ? 'good' : 'bad');
-  }
-  if (prev.rds.status !== next.rds.status) {
-    changed.set('rds', next.rds.status === 'available' ? 'good' : 'bad');
-  }
-
-  const prevTasks = new Map(prev.tasks.map((t) => [t.taskArn, t]));
-  const nextTasks = new Map(next.tasks.map((t) => [t.taskArn, t]));
-  for (const [arn, task] of nextTasks) {
-    const before = prevTasks.get(arn);
-    if (!before) changed.set(`task:${arn}`, 'good');
-    else if (before.health !== task.health || before.lastStatus !== task.lastStatus) {
-      changed.set(`task:${arn}`, task.health === 'HEALTHY' ? 'good' : 'bad');
-    }
-  }
-  for (const arn of prevTasks.keys()) {
-    if (!nextTasks.has(arn)) changed.set(`task:${arn}`, 'bad');
-  }
-
-  const prevHttp = new Map(prev.health.results.map((r) => [r.path, r]));
-  for (const result of next.health.results) {
-    const before = prevHttp.get(result.path);
-    if (before && (before.ok !== result.ok || before.status !== result.status)) {
-      changed.set(`http:${result.path}`, result.ok ? 'good' : 'bad');
-    }
-  }
-
-  // Frontend identity is informational — a version change flashes 'identity'
-  // (never good/bad; a deploy is neither a health improvement nor a failure).
-  const prevFe = new Map(prev.frontends.map((f) => [f.key, f]));
-  for (const f of next.frontends) {
-    const before = prevFe.get(f.key);
-    if (before && before.version !== f.version) changed.set(`frontend:${f.key}`, 'identity');
-  }
+  diffServiceFields(changed, prev, next);
+  diffTaskFields(changed, prev, next);
+  diffHttpFields(changed, prev, next);
+  diffFrontendFields(changed, prev, next);
   return changed;
 }
 
@@ -87,6 +41,76 @@ export interface DashboardEvent {
  * ordering is the caller's concern; entries are stamped with next.fetchedAt. */
 export function deriveEvents(prev: StatusSnapshot, next: StatusSnapshot): DashboardEvent[] {
   const at = next.fetchedAt;
+  return [
+    ...serviceEvents(prev, next, at),
+    ...taskEvents(prev, next, at),
+    ...httpEvents(prev, next, at),
+    ...infrastructureEvents(prev, next, at),
+  ];
+}
+
+function diffServiceFields(changed: ChangedFields, prev: StatusSnapshot, next: StatusSnapshot): void {
+  if (prev.service.status !== next.service.status) {
+    changed.set('service.status', next.service.status === 'ACTIVE' ? 'good' : 'bad');
+  }
+  if (counts(prev) !== counts(next)) {
+    changed.set('service.counts', countsConverged(next.service) ? 'good' : 'bad');
+  }
+  if (prev.service.rollout !== next.service.rollout) {
+    changed.set('service.rollout', rolloutFlash(next.service.rollout));
+  }
+  if (prev.service.taskDef !== next.service.taskDef) changed.set('service.taskDef', 'identity');
+  if (imageIdentity(prev) !== imageIdentity(next)) changed.set('image', 'identity');
+  if (prev.service.circuitBreakerEnabled !== next.service.circuitBreakerEnabled) {
+    changed.set('breaker', next.service.circuitBreakerEnabled ? 'good' : 'bad');
+  }
+  if (prev.rds.status !== next.rds.status) {
+    changed.set('rds', next.rds.status === 'available' ? 'good' : 'bad');
+  }
+}
+
+function rolloutFlash(rollout: StatusSnapshot['service']['rollout']): FlashKind {
+  if (rollout === 'COMPLETED') return 'good';
+  if (rollout === 'FAILED') return 'bad';
+  return 'identity';
+}
+
+function diffTaskFields(changed: ChangedFields, prev: StatusSnapshot, next: StatusSnapshot): void {
+  const prevTasks = new Map(prev.tasks.map((t) => [t.taskArn, t]));
+  const nextTasks = new Map(next.tasks.map((t) => [t.taskArn, t]));
+  for (const [arn, task] of nextTasks) {
+    const before = prevTasks.get(arn);
+    if (!before) changed.set(`task:${arn}`, 'good');
+    else if (before.health !== task.health || before.lastStatus !== task.lastStatus) {
+      changed.set(`task:${arn}`, task.health === 'HEALTHY' ? 'good' : 'bad');
+    }
+  }
+  for (const arn of prevTasks.keys()) {
+    if (!nextTasks.has(arn)) changed.set(`task:${arn}`, 'bad');
+  }
+}
+
+function diffHttpFields(changed: ChangedFields, prev: StatusSnapshot, next: StatusSnapshot): void {
+  const prevHttp = new Map(prev.health.results.map((r) => [r.path, r]));
+  for (const result of next.health.results) {
+    const before = prevHttp.get(result.path);
+    if (before && (before.ok !== result.ok || before.status !== result.status)) {
+      changed.set(`http:${result.path}`, result.ok ? 'good' : 'bad');
+    }
+  }
+}
+
+function diffFrontendFields(changed: ChangedFields, prev: StatusSnapshot, next: StatusSnapshot): void {
+  // Frontend identity is informational: a version change flashes 'identity'
+  // (never good/bad; a deploy is neither a health improvement nor a failure).
+  const prevFe = new Map(prev.frontends.map((f) => [f.key, f]));
+  for (const f of next.frontends) {
+    const before = prevFe.get(f.key);
+    if (before && before.version !== f.version) changed.set(`frontend:${f.key}`, 'identity');
+  }
+}
+
+function serviceEvents(prev: StatusSnapshot, next: StatusSnapshot, at: string): DashboardEvent[] {
   const events: DashboardEvent[] = [];
   const push = (text: string, kind: DashboardEvent['kind']) => events.push({ at, text, kind });
 
@@ -105,7 +129,12 @@ export function deriveEvents(prev: StatusSnapshot, next: StatusSnapshot): Dashbo
       countsConverged(next.service) ? 'good' : 'info',
     );
   }
+  return events;
+}
 
+function taskEvents(prev: StatusSnapshot, next: StatusSnapshot, at: string): DashboardEvent[] {
+  const events: DashboardEvent[] = [];
+  const push = (text: string, kind: DashboardEvent['kind']) => events.push({ at, text, kind });
   const prevTasks = new Map(prev.tasks.map((t) => [t.taskArn, t]));
   const nextTasks = new Map(next.tasks.map((t) => [t.taskArn, t]));
   for (const [arn, task] of nextTasks) {
@@ -122,7 +151,12 @@ export function deriveEvents(prev: StatusSnapshot, next: StatusSnapshot): Dashbo
   for (const arn of prevTasks.keys()) {
     if (!nextTasks.has(arn)) push(`task stopped ${shortArn(arn)}`, 'warn');
   }
+  return events;
+}
 
+function httpEvents(prev: StatusSnapshot, next: StatusSnapshot, at: string): DashboardEvent[] {
+  const events: DashboardEvent[] = [];
+  const push = (text: string, kind: DashboardEvent['kind']) => events.push({ at, text, kind });
   const prevHttp = new Map(prev.health.results.map((r) => [r.path, r]));
   for (const result of next.health.results) {
     const before = prevHttp.get(result.path);
@@ -131,6 +165,12 @@ export function deriveEvents(prev: StatusSnapshot, next: StatusSnapshot): Dashbo
       push(`${result.path} ${show(before.status)} → ${show(result.status)}`, result.ok ? 'good' : 'warn');
     }
   }
+  return events;
+}
+
+function infrastructureEvents(prev: StatusSnapshot, next: StatusSnapshot, at: string): DashboardEvent[] {
+  const events: DashboardEvent[] = [];
+  const push = (text: string, kind: DashboardEvent['kind']) => events.push({ at, text, kind });
   if (prev.rds.status !== next.rds.status) {
     push(`rds → ${next.rds.status}`, next.rds.status === 'available' ? 'good' : 'warn');
   }

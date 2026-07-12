@@ -2,7 +2,7 @@
  * File: cli/src/ui/shell/TextInputScreen.tsx
  * Purpose: Free-text entry screen (custom source ref), replacing @clack's p.text.
  *   Built from Ink's useInput char accumulation — no ink-text-input dependency.
- * Consumers: cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/ui/shell/SelectionScreenRouter.tsx
  * Feature: UnitSync deploy control tower — unified nav shell.
  */
 import React, { useReducer } from 'react';

@@ -2,7 +2,7 @@
  * File: cli/src/commands/logs.ts
  * Purpose: Print a recent window of the backend's CloudWatch logs. Absorbs
  *   aws-ops.sh `logs` (the non-follow path). A live tail is a future addition.
- * Consumers: cli/src/index.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/dispatch-resolved-action.ts
  * Feature: UnitSync deploy control tower — logs command.
  */
 

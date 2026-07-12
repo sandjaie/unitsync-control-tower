@@ -1,7 +1,7 @@
 /**
  * File: cli/src/commands/deploy-orchestration.ts
  * Purpose: CLI rendering and frontend follow-up around shared backend deploy orchestration.
- * Consumers: cli/src/index.ts, cli/src/ui/shell/Shell.tsx
+ * Consumers: cli/src/commands/run-action-handlers.ts, cli/src/ui/shell/run-deploy-or-migrate.ts
  * Feature: UnitSync control tower fallback CLI.
  */
 
