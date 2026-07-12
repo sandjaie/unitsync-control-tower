@@ -28,6 +28,8 @@ export function OverviewServiceConfig({
 }) {
   const service = status?.service;
   const firstTask = status?.tasks[0];
+  const backendImage = dockerImageName(status?.image?.ref, status?.image?.tag);
+  const ecrRef = dockerImageRef(status?.image?.ref, status?.image?.tag);
 
   return (
     <Card className="border-border/70 bg-card/70">
@@ -36,12 +38,12 @@ export function OverviewServiceConfig({
         <CardDescription>The ECS resources behind this snapshot</CardDescription>
       </CardHeader>
       <CardContent className="divide-y divide-border/60">
-        <EcsFact label="Cluster" value={environment.ecs.cluster} />
-        <EcsFact label="Service" value={environment.ecs.service} />
-        <EcsFact label="Task definition" value={shortResource(service?.taskDef)} />
+        <EcsFact label="Cluster" value={environment.ecs.cluster} copyable />
+        <EcsFact label="Service" value={environment.ecs.service} copyable />
+        <EcsFact label="Task definition" value={shortResource(service?.taskDef)} copyValue={service?.taskDef} copyable={Boolean(service?.taskDef)} />
         <EcsFact label="Container" value={environment.ecs.backendContainer} />
-        <EcsFact label="Backend image" value={dockerImageName(status?.image?.ref, status?.image?.tag)} />
-        <EcsFact label="ECR image reference" value={dockerImageRef(status?.image?.ref, status?.image?.tag)} />
+        <EcsFact label="Backend image" value={backendImage} copyable={backendImage !== "—"} />
+        <EcsFact label="ECR image reference" value={ecrRef} copyable={ecrRef !== "—"} />
         <EcsFact
           label="Compute"
           value={formatResources(firstTask?.cpu ?? environment.ecs.taskCpu, firstTask?.memory ?? environment.ecs.taskMemory)}
@@ -51,6 +53,14 @@ export function OverviewServiceConfig({
           value={service?.circuitBreakerEnabled ? "Enabled" : "Disabled"}
           ok={service?.circuitBreakerEnabled}
         />
+        <EcsFact
+          label="PostgreSQL"
+          value={status?.rds.status ?? "—"}
+          ok={status?.rds.status === "available"}
+        />
+        {status?.rds.endpoint ? (
+          <EcsFact label="RDS endpoint" value={status.rds.endpoint} copyable />
+        ) : null}
       </CardContent>
     </Card>
   );

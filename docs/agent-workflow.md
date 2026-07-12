@@ -87,13 +87,16 @@ Two tiers — do not collapse them:
 | Tier | When | Command | Purpose |
 |------|------|---------|---------|
 | Commit | Every commit (pre-commit hooks) | `npm run lint`, `npm run typecheck`, `npm test`, plus hygiene hooks | Fast feedback; keep hooks runnable so they are not skipped |
-| Merge | Before opening a PR, after review fixes, and before merge | `npm run verify` then `pre-commit run --all-files` | Full npm-only gate: backend/CLI lint + tests + typechecks + build + install smoke + web lint/typecheck/production build |
+| Merge | Before opening a PR, after review fixes, and before merge | `npm run verify` then `pre-commit run --all-files` | Full local gate: backend/CLI lint + tests + typechecks + build + install smoke + web lint/typecheck/production build |
+| GitHub CI | Every PR / push to develop|main | `npm run verify:ci` (+ secret scan) | Same as local verify **except** CLI install smoke (`verify:install`) — kept local-only to save Actions minutes |
 
 ```bash
 npm run verify
 pre-commit run --all-files
 ```
 
+GitHub Actions runs `npm run verify:ci` (no `verify:install`). Local merge still requires
+full `npm run verify`, including the install smoke.
 `npm test` alone is **not** enough to take a PR out of draft or to merge. Agents must
 record `npm run verify` (command + pass/fail) in the PR body's Local Verification section.
 If a check cannot run, state the exact command, failure reason, and residual risk in the PR

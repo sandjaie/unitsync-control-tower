@@ -7,6 +7,7 @@
 
 import { Cloud } from "lucide-react";
 
+import { CopyValue } from "@/components/copy-value";
 import { StatusBadge } from "@/components/status-badge";
 import {
   Card,
@@ -16,7 +17,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import type { loadOverview } from "@/lib/control-tower";
-import { formatDate } from "@/lib/overview-format";
+import { formatDate, frontendAppLabel } from "@/lib/overview-format";
 
 type OverviewStatus = Awaited<ReturnType<typeof loadOverview>>["status"];
 type FrontendStatus = NonNullable<OverviewStatus>["frontends"][number];
@@ -43,15 +44,25 @@ export function OverviewFrontends({ status }: { readonly status: OverviewStatus 
 }
 
 function FrontendCard({ frontend }: { readonly frontend: FrontendStatus }) {
+  const tone = frontend.error
+    ? "fail"
+    : frontend.cloudfront.enabled === false
+      ? "warn"
+      : "ok";
+
   return (
     <div className="rounded-lg border border-border/70 bg-background/35 p-4">
       <div className="mb-4 flex items-center justify-between">
-        <p className="font-medium capitalize">{frontend.key}</p>
-        <StatusBadge ok={!frontend.error && frontend.cloudfront.enabled !== false}>
+        <p className="font-medium">{frontendAppLabel(frontend.key)}</p>
+        <StatusBadge tone={tone}>
           {frontend.cloudfront.invalidating ? "Invalidating" : (frontend.cloudfront.status ?? "Unknown")}
         </StatusBadge>
       </div>
-      <p className="truncate font-mono text-xs text-foreground">{frontend.version ?? "Not stamped"}</p>
+      {frontend.version ? (
+        <CopyValue value={frontend.version} className="text-xs text-foreground" />
+      ) : (
+        <p className="font-mono text-xs text-muted-foreground">Not stamped</p>
+      )}
       <p className="mt-1 text-xs text-muted-foreground">
         {frontend.lastModified ? formatDate(frontend.lastModified) : "No deployment timestamp"}
       </p>

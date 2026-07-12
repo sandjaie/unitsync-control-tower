@@ -1,14 +1,14 @@
 /**
  * File: web/src/components/overview/overview-ecs-runtime.tsx
- * Purpose: ECS runtime section for deployed image convergence, desired capacity,
- *   and live task details.
+ * Purpose: ECS runtime section for deployed image identity, desired capacity,
+ *   and live task details without repeating digests when converged.
  * Consumers: web/src/components/overview/overview-dashboard.tsx
  * Feature: UnitSync control tower overview.
  */
 
 import { Container } from "lucide-react";
 
-import { TaskFact } from "@/components/overview/task-fact";
+import { CopyValue } from "@/components/copy-value";
 import { StatusBadge } from "@/components/status-badge";
 import {
   Card,
@@ -20,22 +20,24 @@ import {
 import { Progress } from "@/components/ui/progress";
 import type { loadOverview } from "@/lib/control-tower";
 import {
-  dockerImageName,
   formatResources,
   formatTime,
   imageRepository,
+  imageShortCommit,
+  shortDigest,
   shortResource,
 } from "@/lib/overview-format";
+import { ecsServiceTone, imageConvergence, taskImageRelation, type StatusTone } from "@/lib/overview-status";
 
 type OverviewStatus = Awaited<ReturnType<typeof loadOverview>>["status"];
 type RuntimeTask = NonNullable<OverviewStatus>["tasks"][number];
 
 export function OverviewEcsRuntime({
   status,
-  imageConverged,
+  convergence,
 }: {
   readonly status: OverviewStatus;
-  readonly imageConverged: boolean;
+  readonly convergence: ReturnType<typeof imageConvergence>;
 }) {
   const service = status?.service;
   const runningPercent = service?.desired
@@ -50,21 +52,32 @@ export function OverviewEcsRuntime({
             <CardTitle>ECS runtime</CardTitle>
             <CardDescription>Service intent compared with containers actually running</CardDescription>
           </div>
-          <StatusBadge ok={Boolean(service && service.running === service.desired)}>
+          <StatusBadge tone={ecsServiceTone(service)}>
             {service?.status ?? "Unavailable"}
           </StatusBadge>
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 pt-6">
-        <DeployedImage status={status} imageConverged={imageConverged} />
+        <DeployedImage status={status} convergence={convergence} />
         <DesiredCapacity status={status} runningPercent={runningPercent} />
-        <TaskList tasks={status?.tasks ?? []} />
+        <TaskList tasks={status?.tasks ?? []} deployedDigest={status?.image?.digest} />
       </CardContent>
     </Card>
   );
 }
 
-function DeployedImage({ status, imageConverged }: { readonly status: OverviewStatus; readonly imageConverged: boolean }) {
+function DeployedImage({
+  status,
+  convergence,
+}: {
+  readonly status: OverviewStatus;
+  readonly convergence: { readonly tone: StatusTone; readonly label: string };
+}) {
+  const tag = status?.image?.tag;
+  const commit = imageShortCommit(status?.image);
+  const digest = status?.image?.digest;
+  const repo = imageRepository(status?.image?.ref);
+
   return (
     <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.04] p-4">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -72,20 +85,28 @@ function DeployedImage({ status, imageConverged }: { readonly status: OverviewSt
           <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.14em] text-emerald-400">
             <Container className="size-3.5" /> Deployed image
           </div>
-          <p className="truncate font-mono text-sm font-medium" title={status?.image?.ref}>
-            {dockerImageName(status?.image?.ref, status?.image?.tag)}
+          <p className="truncate font-mono text-sm font-medium" title={tag ?? undefined}>
+            {tag ? (
+              <>
+                {tag}
+                {commit !== "—" ? <span className="text-muted-foreground"> · {commit}</span> : null}
+              </>
+            ) : (
+              commit
+            )}
           </p>
-          <p className="mt-1 break-all font-mono text-[11px] leading-5 text-muted-foreground">
-            {status?.image?.digest ?? "No task-definition digest available"}
+          {digest ? (
+            <div className="mt-1 text-xs text-muted-foreground">
+              <CopyValue value={digest} display={shortDigest(digest)} className="max-w-full" />
+            </div>
+          ) : (
+            <p className="mt-1 text-xs text-muted-foreground">No task-definition digest available</p>
+          )}
+          <p className="mt-1 truncate text-xs text-muted-foreground" title={status?.image?.ref}>
+            {repo}
           </p>
         </div>
-        <StatusBadge ok={imageConverged}>
-          {imageConverged ? "Tasks match" : "Not verified"}
-        </StatusBadge>
-      </div>
-      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-emerald-500/10 pt-3 text-xs text-muted-foreground">
-        <span>Tag <strong className="font-mono font-normal text-foreground">{status?.image?.tag ?? "—"}</strong></span>
-        <span>Source <strong className="font-mono font-normal text-foreground">{status?.image?.sha?.slice(0, 7) ?? "—"}</strong></span>
+        <StatusBadge tone={convergence.tone}>{convergence.label}</StatusBadge>
       </div>
     </div>
   );
@@ -106,46 +127,81 @@ function DesiredCapacity({ status, runningPercent }: { readonly status: Overview
   );
 }
 
-function TaskList({ tasks }: { readonly tasks: RuntimeTask[] }) {
+function TaskList({
+  tasks,
+  deployedDigest,
+}: {
+  readonly tasks: RuntimeTask[];
+  readonly deployedDigest?: string | null;
+}) {
   return (
     <div className="flex flex-col gap-3">
-      {tasks.length ? tasks.map((task) => <RuntimeTaskCard key={task.taskArn} task={task} />) : <EmptyTaskList />}
+      {tasks.length ? (
+        tasks.map((task) => (
+          <RuntimeTaskCard key={task.taskArn} task={task} deployedDigest={deployedDigest} />
+        ))
+      ) : (
+        <EmptyTaskList />
+      )}
     </div>
   );
 }
 
-function RuntimeTaskCard({ task }: { readonly task: RuntimeTask }) {
+function RuntimeTaskCard({
+  task,
+  deployedDigest,
+}: {
+  readonly task: RuntimeTask;
+  readonly deployedDigest?: string | null;
+}) {
+  const relation = taskImageRelation(task.containerImageDigest, deployedDigest);
+  const healthTone = task.health === "HEALTHY" ? "ok" : task.health === "UNHEALTHY" ? "fail" : "warn";
+
   return (
     <div className="rounded-lg border border-border/70 bg-background/25 p-4">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="truncate font-mono text-xs font-medium" title={task.taskArn}>
-            {shortResource(task.taskArn)}
+            <CopyValue value={task.taskArn} display={shortResource(task.taskArn)} />
           </p>
-          <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground" title={task.taskDef}>
+          <p className="mt-1 truncate font-mono text-xs text-muted-foreground" title={task.taskDef}>
             {shortResource(task.taskDef)}
           </p>
         </div>
-        <StatusBadge ok={task.health === "HEALTHY"}>{task.health}</StatusBadge>
+        <StatusBadge tone={healthTone}>{task.health}</StatusBadge>
       </div>
-      <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border/50 pt-3 text-xs sm:grid-cols-3">
-        <TaskFact label="Placement" value={`${task.launchType ?? "—"} · ${task.availabilityZone ?? "—"}`} />
-        <TaskFact label="Resources" value={formatResources(task.cpu, task.memory)} />
-        <TaskFact label="Started" value={formatTime(task.startedAt)} />
-      </div>
-      <div className="mt-4 rounded-md border border-border/60 bg-background/45 p-3">
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Running image</p>
-          <p className="text-[10px] text-muted-foreground">
-            {task.lastStatus} · container {task.containerStatus ?? "—"}
-          </p>
-        </div>
-        <p className="mt-2 truncate font-mono text-xs" title={task.containerImage}>
-          {imageRepository(task.containerImage)}
-        </p>
-        <p className="mt-1 break-all font-mono text-[10px] leading-4 text-muted-foreground">
-          {task.containerImageDigest ?? "Digest unavailable"}
-        </p>
+      <p className="mt-3 text-xs text-muted-foreground">
+        {[
+          `${task.launchType ?? "—"} · ${task.availabilityZone ?? "—"}`,
+          formatResources(task.cpu, task.memory),
+          `Started ${formatTime(task.startedAt)}`,
+          `${task.lastStatus} · container ${task.containerStatus ?? "—"}`,
+        ].join(" · ")}
+      </p>
+      <div className="mt-3 border-t border-border/50 pt-3 text-xs">
+        {relation === "match" ? (
+          <p className="text-muted-foreground">Image: matches deployed image</p>
+        ) : relation === "mismatch" && task.containerImageDigest ? (
+          <div className="flex flex-col gap-1">
+            <p className="text-amber-400">Image: digest differs from deployed</p>
+            <CopyValue
+              value={task.containerImageDigest}
+              display={shortDigest(task.containerImageDigest)}
+              className="text-muted-foreground"
+            />
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1">
+            <p className="text-muted-foreground">Image: not verified</p>
+            {task.containerImageDigest ? (
+              <CopyValue
+                value={task.containerImageDigest}
+                display={shortDigest(task.containerImageDigest)}
+                className="text-muted-foreground"
+              />
+            ) : null}
+          </div>
+        )}
       </div>
     </div>
   );

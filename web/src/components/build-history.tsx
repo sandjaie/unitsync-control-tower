@@ -12,6 +12,7 @@ import { TerminalSquare } from "lucide-react";
 import { HistoryColumnFilter } from "@/components/history-column-filter";
 import { BuildRunDetail, sourceLabel } from "@/components/latest-build";
 import { StatusBadge } from "@/components/status-badge";
+import { operationRunTone } from "@/lib/overview-status";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -135,7 +136,7 @@ export function BuildHistory() {
                       <p className="mt-0.5 text-xs text-muted-foreground">Source: {source}</p>
                     </TableCell>
                     <TableCell className="text-right">
-                      <StatusBadge ok={run.status === "succeeded"}>{run.status}</StatusBadge>
+                      <StatusBadge tone={operationRunTone(run.status)}>{run.status}</StatusBadge>
                     </TableCell>
                   </TableRow>
                 ))
@@ -161,7 +162,7 @@ export function BuildHistory() {
                 <CardTitle>{buildActionLabel(selectedBuild.action)}</CardTitle>
                 <CardDescription>{selectedBuild.id}</CardDescription>
               </div>
-              <StatusBadge ok={selectedBuild.status === "succeeded"}>{selectedBuild.status}</StatusBadge>
+              <StatusBadge tone={operationRunTone(selectedBuild.status)}>{selectedBuild.status}</StatusBadge>
             </div>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">

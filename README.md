@@ -112,7 +112,8 @@ All AWS resource identifiers live in
 `backend/src/config/environments.ts`. Do not duplicate them in the web or CLI.
 
 ```bash
-npm run verify              # merge-blocking local gate (includes web:verify)
+npm run verify              # merge-blocking local gate (includes install smoke + web:verify)
+npm run verify:ci           # CI gate (same as verify, without CLI install smoke)
 npm run web:verify          # debug-only subset: web lint/typecheck/Next build
 pre-commit run --all-files  # also runs on every commit via hooks
 ```

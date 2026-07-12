@@ -18,7 +18,7 @@
  *   into every release artifact — confirmed reachable by reviewer testing),
  *   install the tarball into a scratch global prefix, and assert the built
  *   CLI actually runs.
- * Consumers: package.json (`verify:install`), .github/workflows/ci.yml,
+ * Consumers: package.json (`verify:install` / local `npm run verify`),
  *   the release-this skill (post-tag install check).
  * Feature: UnitSync control tower — release install guardrail.
  */

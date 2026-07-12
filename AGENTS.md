@@ -56,7 +56,8 @@ pre-commit run --all-files
 
 `npm run verify` is the merge-blocking local check: backend/CLI lint, tests, typechecks,
 build/install smoke test, and web lint/typecheck/production build. Record its result in the
-PR body. `npm test` alone is not enough to merge.
+PR body. `npm test` alone is not enough to merge. GitHub CI runs `npm run verify:ci` instead
+(same gate without the CLI install smoke) to save Actions minutes.
 
 Individual pieces when debugging:
 

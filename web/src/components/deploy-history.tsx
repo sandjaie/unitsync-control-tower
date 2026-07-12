@@ -133,7 +133,7 @@ export function DeployHistory({
                     ) : null}
                   </TableCell>
                   <TableCell className="py-3 text-right align-top">
-                    <StatusBadge ok={audit.ok}>{view.result}</StatusBadge>
+                    <StatusBadge tone={audit.ok ? "ok" : "fail"}>{view.result}</StatusBadge>
                   </TableCell>
                 </TableRow>
               ))
