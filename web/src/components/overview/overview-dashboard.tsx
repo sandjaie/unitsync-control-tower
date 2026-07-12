@@ -16,15 +16,12 @@ import { OverviewMetrics } from "@/components/overview/overview-metrics";
 import { OverviewServiceConfig } from "@/components/overview/overview-service-config";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import type { loadOverview } from "@/lib/control-tower";
+import { imageConvergence } from "@/lib/overview-status";
 
 type OverviewDashboardProps = Awaited<ReturnType<typeof loadOverview>>;
 
 export function OverviewDashboard({ environment, status, error, latestAudit }: OverviewDashboardProps) {
-  const imageConverged = Boolean(
-    status?.image?.digest &&
-    status.tasks.length > 0 &&
-    status.tasks.every((task) => task.containerImageDigest === status.image?.digest),
-  );
+  const convergence = imageConvergence(status?.tasks ?? [], status?.image?.digest);
 
   return (
     <div className="flex flex-col gap-6">
@@ -45,7 +42,7 @@ export function OverviewDashboard({ environment, status, error, latestAudit }: O
       <OverviewMetrics status={status} latestAudit={latestAudit} />
 
       <section className="grid gap-4 xl:grid-cols-[1.7fr_1fr]">
-        <OverviewEcsRuntime status={status} imageConverged={imageConverged} />
+        <OverviewEcsRuntime status={status} convergence={convergence} />
         <OverviewServiceConfig environment={environment} status={status} />
       </section>
 

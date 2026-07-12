@@ -129,7 +129,7 @@ function DoctorCompletionBadge({
   return running || doneOk === null ? (
     <StatusBadge ok>Running</StatusBadge>
   ) : (
-    <StatusBadge ok={doneOk}>{doneOk ? "Ready" : "Attention"}</StatusBadge>
+    <StatusBadge tone={doneOk ? "ok" : "warn"}>{doneOk ? "Ready" : "Attention"}</StatusBadge>
   );
 }
 

@@ -15,6 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Separator } from "@/components/ui/separator";
 import { buildActionLabel, latestBuildRun, resolveLatestBuildSelection } from "@/lib/build-actions";
 import type { OperationRun } from "@/lib/operation-runs";
+import { operationRunTone } from "@/lib/overview-status";
 
 export function LatestBuild({
   runs,
@@ -46,7 +47,7 @@ export function LatestBuild({
               </CardDescription>
             ) : null}
           </div>
-          {run ? <StatusBadge ok={run.status === "succeeded"}>{run.status}</StatusBadge> : null}
+          {run ? <StatusBadge tone={operationRunTone(run.status)}>{run.status}</StatusBadge> : null}
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

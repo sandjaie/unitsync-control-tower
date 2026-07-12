@@ -27,17 +27,17 @@ import {
   shortDigest,
   shortResource,
 } from "@/lib/overview-format";
-import { ecsServiceTone, taskImageRelation } from "@/lib/overview-status";
+import { ecsServiceTone, imageConvergence, taskImageRelation, type StatusTone } from "@/lib/overview-status";
 
 type OverviewStatus = Awaited<ReturnType<typeof loadOverview>>["status"];
 type RuntimeTask = NonNullable<OverviewStatus>["tasks"][number];
 
 export function OverviewEcsRuntime({
   status,
-  imageConverged,
+  convergence,
 }: {
   readonly status: OverviewStatus;
-  readonly imageConverged: boolean;
+  readonly convergence: ReturnType<typeof imageConvergence>;
 }) {
   const service = status?.service;
   const runningPercent = service?.desired
@@ -58,7 +58,7 @@ export function OverviewEcsRuntime({
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 pt-6">
-        <DeployedImage status={status} imageConverged={imageConverged} />
+        <DeployedImage status={status} convergence={convergence} />
         <DesiredCapacity status={status} runningPercent={runningPercent} />
         <TaskList tasks={status?.tasks ?? []} deployedDigest={status?.image?.digest} />
       </CardContent>
@@ -66,7 +66,13 @@ export function OverviewEcsRuntime({
   );
 }
 
-function DeployedImage({ status, imageConverged }: { readonly status: OverviewStatus; readonly imageConverged: boolean }) {
+function DeployedImage({
+  status,
+  convergence,
+}: {
+  readonly status: OverviewStatus;
+  readonly convergence: { readonly tone: StatusTone; readonly label: string };
+}) {
   const tag = status?.image?.tag;
   const commit = imageShortCommit(status?.image);
   const digest = status?.image?.digest;
@@ -100,9 +106,7 @@ function DeployedImage({ status, imageConverged }: { readonly status: OverviewSt
             {repo}
           </p>
         </div>
-        <StatusBadge tone={imageConverged ? "ok" : "warn"}>
-          {imageConverged ? "Tasks match" : "Not verified"}
-        </StatusBadge>
+        <StatusBadge tone={convergence.tone}>{convergence.label}</StatusBadge>
       </div>
     </div>
   );
@@ -177,18 +181,14 @@ function RuntimeTaskCard({
       <div className="mt-3 border-t border-border/50 pt-3 text-xs">
         {relation === "match" ? (
           <p className="text-muted-foreground">Image: matches deployed image</p>
-        ) : relation === "mismatch" ? (
+        ) : relation === "mismatch" && task.containerImageDigest ? (
           <div className="flex flex-col gap-1">
             <p className="text-amber-400">Image: digest differs from deployed</p>
-            {task.containerImageDigest ? (
-              <CopyValue
-                value={task.containerImageDigest}
-                display={shortDigest(task.containerImageDigest)}
-                className="text-muted-foreground"
-              />
-            ) : (
-              <p className="text-muted-foreground">Digest unavailable</p>
-            )}
+            <CopyValue
+              value={task.containerImageDigest}
+              display={shortDigest(task.containerImageDigest)}
+              className="text-muted-foreground"
+            />
           </div>
         ) : (
           <div className="flex flex-col gap-1">

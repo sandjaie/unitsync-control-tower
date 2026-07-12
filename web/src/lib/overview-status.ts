@@ -1,7 +1,7 @@
 /**
  * File: web/src/lib/overview-status.ts
  * Purpose: Pure severity and display derivations for the overview dashboard.
- * Consumers: web/src/components/overview/metric-card.tsx, web/src/components/overview/overview-ecs-runtime.tsx, web/src/components/overview/overview-latest-operation.tsx, web/src/components/overview/overview-metrics.tsx, web/src/components/status-badge.tsx, tests/overview-status.test.ts
+ * Consumers: web/src/components/build-history.tsx, web/src/components/latest-build.tsx, web/src/components/overview/metric-card.tsx, web/src/components/overview/overview-auto-refresh.tsx, web/src/components/overview/overview-dashboard.tsx, web/src/components/overview/overview-ecs-runtime.tsx, web/src/components/overview/overview-latest-operation.tsx, web/src/components/overview/overview-metrics.tsx, web/src/components/status-badge.tsx, tests/overview-status.test.ts
  * Feature: UnitSync control tower overview.
  */
 
@@ -19,6 +19,13 @@ export function resolveStatusTone(tone?: StatusTone, ok?: boolean): StatusTone {
   if (tone) return tone;
   if (ok === false) return "fail";
   return "ok";
+}
+
+/** Map web-run / build status strings to three-tier tones (running is warn, not fail). */
+export function operationRunTone(status: string): StatusTone {
+  if (status === "succeeded") return "ok";
+  if (status === "running") return "warn";
+  return "fail";
 }
 
 export function ecsServiceTone(service: {
@@ -61,8 +68,21 @@ export function taskImageRelation(
   return taskDigest === deployedDigest ? "match" : "mismatch";
 }
 
-export function taskMatchesDeployed(taskDigest: string | null | undefined, deployedDigest: string | null | undefined): boolean {
-  return taskImageRelation(taskDigest, deployedDigest) === "match";
+export function imageConvergence(tasks: readonly { readonly containerImageDigest?: string | null }[], deployedDigest: string | null | undefined): {
+  readonly tone: StatusTone;
+  readonly label: string;
+} {
+  if (!deployedDigest || tasks.length === 0) {
+    return { tone: "warn", label: "Not verified" };
+  }
+  const relations = tasks.map((task) => taskImageRelation(task.containerImageDigest, deployedDigest));
+  if (relations.every((relation) => relation === "match")) {
+    return { tone: "ok", label: "Tasks match" };
+  }
+  if (relations.some((relation) => relation === "mismatch")) {
+    return { tone: "warn", label: "Tasks diverge" };
+  }
+  return { tone: "warn", label: "Not verified" };
 }
 
 export function shouldPauseOverviewRefresh(input: {

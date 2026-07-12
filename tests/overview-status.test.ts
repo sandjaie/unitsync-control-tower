@@ -11,12 +11,13 @@ import { describe, it } from "node:test";
 import {
   ecsServiceTone,
   failingProbePaths,
+  imageConvergence,
   latestOperationTone,
+  operationRunTone,
   probesTone,
   resolveStatusTone,
   shouldPauseOverviewRefresh,
   taskImageRelation,
-  taskMatchesDeployed,
 } from "../web/src/lib/overview-status.js";
 
 describe("resolveStatusTone", () => {
@@ -25,6 +26,14 @@ describe("resolveStatusTone", () => {
     assert.equal(resolveStatusTone(undefined, false), "fail");
     assert.equal(resolveStatusTone(undefined, true), "ok");
     assert.equal(resolveStatusTone(undefined, undefined), "ok");
+  });
+});
+
+describe("operationRunTone", () => {
+  it("keeps running as warn, not fail", () => {
+    assert.equal(operationRunTone("succeeded"), "ok");
+    assert.equal(operationRunTone("running"), "warn");
+    assert.equal(operationRunTone("failed"), "fail");
   });
 });
 
@@ -66,8 +75,24 @@ describe("taskImageRelation", () => {
     assert.equal(taskImageRelation("sha256:other", digest), "mismatch");
     assert.equal(taskImageRelation(null, digest), "unknown");
     assert.equal(taskImageRelation(digest, null), "unknown");
-    assert.equal(taskMatchesDeployed(digest, digest), true);
-    assert.equal(taskMatchesDeployed(null, digest), false);
+  });
+});
+
+describe("imageConvergence", () => {
+  it("labels match, diverge, and not verified", () => {
+    const digest = "sha256:abc";
+    assert.deepEqual(imageConvergence([{ containerImageDigest: digest }], digest), {
+      tone: "ok",
+      label: "Tasks match",
+    });
+    assert.deepEqual(imageConvergence([{ containerImageDigest: "sha256:other" }], digest), {
+      tone: "warn",
+      label: "Tasks diverge",
+    });
+    assert.deepEqual(imageConvergence([{ containerImageDigest: null }], digest), {
+      tone: "warn",
+      label: "Not verified",
+    });
   });
 });
 

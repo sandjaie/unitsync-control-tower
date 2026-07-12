@@ -31,8 +31,10 @@ export function OverviewMetrics({
   const healthyProbes = status?.health.results.filter((probe) => probe.ok).length ?? 0;
   const totalProbes = status?.health.results.length ?? 0;
   const failing = status ? failingProbePaths(status.health.results) : [];
-  const backendVersion = status?.image?.tag ?? "—";
+  const backendVersion = status?.image?.tag ?? null;
   const frontends = status?.frontends ?? [];
+  const hasAnyVersion = Boolean(backendVersion) || frontends.some((row) => row.version);
+  const versionsTone = hasAnyVersion ? "ok" : "warn";
 
   return (
     <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -62,11 +64,11 @@ export function OverviewMetrics({
         icon={GitBranch}
         label="Versions"
         href="/deploy"
-        tone="ok"
+        tone={versionsTone}
         mono
         value={
           <div className="flex flex-col gap-1 text-left text-sm font-medium normal-case">
-            <VersionLine label="Backend" value={backendVersion} />
+            <VersionLine label="Backend" value={backendVersion ?? "—"} muted={!backendVersion} />
             {(["cac", "platform"] as const).map((key) => {
               const frontend = frontends.find((row) => row.key === key);
               return (
