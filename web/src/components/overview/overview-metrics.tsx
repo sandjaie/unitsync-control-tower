@@ -5,8 +5,6 @@
  * Feature: UnitSync control tower overview.
  */
 
-import { GitBranch, History, Server, ShieldCheck } from "lucide-react";
-
 import { MetricCard } from "@/components/overview/metric-card";
 import type { loadOverview } from "@/lib/control-tower";
 import { formatRelativeAge, frontendAppLabel } from "@/lib/overview-format";
@@ -37,9 +35,8 @@ export function OverviewMetrics({
   const versionsTone = hasAnyVersion ? "ok" : "warn";
 
   return (
-    <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+    <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
       <MetricCard
-        icon={Server}
         label="ECS service"
         href="/resources"
         value={service ? `${service.running}/${service.desired}` : "—"}
@@ -47,7 +44,6 @@ export function OverviewMetrics({
         tone={ecsServiceTone(service)}
       />
       <MetricCard
-        icon={ShieldCheck}
         label="HTTP probes"
         href="/health"
         value={totalProbes ? `${healthyProbes}/${totalProbes}` : "—"}
@@ -61,13 +57,12 @@ export function OverviewMetrics({
         tone={probesTone(status?.health)}
       />
       <MetricCard
-        icon={GitBranch}
         label="Versions"
         href="/deploy"
         tone={versionsTone}
         mono
         value={
-          <div className="flex flex-col gap-1 text-left text-sm font-medium normal-case">
+          <div className="flex flex-col gap-0.5 text-left text-sm font-medium normal-case">
             <VersionLine label="Backend" value={backendVersion ?? "—"} muted={!backendVersion} />
             {(["cac", "platform"] as const).map((key) => {
               const frontend = frontends.find((row) => row.key === key);
@@ -88,7 +83,6 @@ export function OverviewMetrics({
         detail="Live backend + frontend identity"
       />
       <MetricCard
-        icon={History}
         label="Latest operation"
         href="/history"
         value={latestAudit?.action ?? "—"}
@@ -114,7 +108,7 @@ function VersionLine({
 }) {
   return (
     <div className="flex min-w-0 items-baseline gap-2">
-      <span className="w-16 shrink-0 text-[11px] font-normal uppercase tracking-[0.08em] text-muted-foreground">
+      <span className="w-14 shrink-0 text-[10px] font-normal uppercase tracking-[0.08em] text-muted-foreground">
         {label}
       </span>
       <span className={`truncate text-xs font-normal ${muted ? "text-muted-foreground" : "text-foreground"}`} title={value}>
