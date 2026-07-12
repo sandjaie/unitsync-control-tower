@@ -867,11 +867,12 @@ function main() {
       detail: `${n} high-confidence dead export${n === 1 ? '' : 's'} with no importers and no external references. Remove after a quick dynamic-use check.`,
     });
   }
-  if (overExports.length > 0) {
+  if (overExports.some((e) => e.severity === 'medium' || e.severity === 'low')) {
+    const n = overExports.filter((e) => e.severity === 'medium' || e.severity === 'low').length;
     recommendations.push({
       priority: 'P1',
       title: 'Un-export same-module-only symbols',
-      detail: `${overExports.length} symbols are exported but only used inside their defining file. Drop \`export\` to shrink the public surface (especially backend AWS helpers).`,
+      detail: `${n} symbols are exported but only used inside their defining file. Drop \`export\` to shrink the public surface (especially backend AWS helpers).`,
     });
   }
   if (unusedFiles.length > 0) {
@@ -1153,16 +1154,24 @@ function main() {
       </table>
       <h3>Suggested refactor order</h3>
       <ol>
-        <li>Split the current top complexity hotspots${
+        ${
           productComplexity.length
-            ? ` (${productComplexity
+            ? `<li>Split the current top complexity hotspots (${productComplexity
                 .slice(0, 5)
                 .map((h) => `<code>${escapeHtml(h.name)}</code>`)
-                .join(', ')})`
+                .join(', ')}) into pure stage helpers.</li>`
             : ''
-        } into pure stage helpers.</li>
-        <li>Delete or un-export symbols with zero importers after a quick grep for string/dynamic references.</li>
-        <li>Deduplicate identical helper bodies across CLI/web presentation layers — keep behavior in <code>backend/</code>.</li>
+        }
+        ${
+          unusedExports.length
+            ? '<li>Delete or un-export symbols with zero importers after a quick grep for string/dynamic references.</li>'
+            : ''
+        }
+        ${
+          productDuplicates.length
+            ? '<li>Deduplicate identical helper bodies across CLI/web presentation layers — keep behavior in <code>backend/</code>.</li>'
+            : ''
+        }
         <li>Optionally enable ESLint <code>complexity</code> / max-lines-per-function as warn-only for new code.</li>
       </ol>
     </section>

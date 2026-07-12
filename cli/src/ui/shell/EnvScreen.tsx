@@ -11,6 +11,7 @@ import { Box, Text, useInput } from 'ink';
 import {
   reducePicker, initialPickerState, cursorRow, type PickerRow,
 } from '../list-picker/list-picker-state.js';
+import { PickerListRows } from './picker-list.js';
 
 export function EnvScreen({
   envs,
@@ -41,18 +42,7 @@ export function EnvScreen({
   return (
     <Box flexDirection="column">
       <Text color="green">Which environment?</Text>
-      {state.rows.map((r, i) => {
-        const active = i === state.cursor;
-        const colorProp = active ? ({ color: 'green' } as const) : {};
-        return (
-          <Box key={r.id}>
-            <Text dimColor={!r.selectable} {...colorProp}>
-              {active ? '› ' : '  '}{r.label}
-            </Text>
-            {r.badges[0] ? <Text dimColor>  {r.badges[0]}</Text> : null}
-          </Box>
-        );
-      })}
+      <PickerListRows state={state} dimUnselectable />
     </Box>
   );
 }

@@ -122,7 +122,8 @@ describe('code-health analysis helpers', () => {
       assert.match(html, /id="unused-exports"/);
       assert.match(html, /id="complexity"/);
       assert.match(html, /npm run analyze:code-health/);
-      assert.match(html, /Files scanned/);
+      assert.match(html, /\d{2,} files/);
+      assert.match(html, /backend\/src\//);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
