@@ -42,11 +42,11 @@ Required on every PR, before merge into `develop`.
 
 ### Architecture boundaries
 
-- AWS SDK access lives only in `src/aws/` wrappers. Command modules in `src/commands/`
-  orchestrate; they must not call SDK clients directly or parse AWS CLI text.
-- AWS resource names live only in `src/config/environments.ts`. Any literal cluster,
+- AWS SDK access lives only in `backend/src/aws/` wrappers. Command modules in
+  `backend/src/commands/` orchestrate; they must not call SDK clients directly or parse AWS CLI text.
+- AWS resource names live only in `backend/src/config/environments.ts`. Any literal cluster,
   service, repository, bucket, or secret name elsewhere is a finding.
-- Operator prompts and display formatting live in `src/ui/`, not in command logic.
+- Operator prompts and display formatting live in `cli/src/ui/`, not in command logic.
 - Build/deploy code references images by immutable digest, never by mutable tag, when
   mutating ECS revisions.
 
@@ -54,8 +54,9 @@ Required on every PR, before merge into `develop`.
 
 - Strict TypeScript, ESM, `NodeNext`: relative imports use `.js` suffixes.
 - No `any` escapes, unchecked casts, or non-null assertions papering over real cases.
-- Typed SDK inputs preserved end-to-end — no field-stripping that drops infra-owned
-  task-definition shape (secrets, roles, log config).
+- Typed SDK inputs preserve the complete UCT-owned task-definition spec. Infra-owned
+  facts (roles, sizing, ports, resource identifiers) come from `EnvConfig`, never from
+  cloning a prior ECS revision.
 - Source files keep the required header (`File:`, `Purpose:`, `Consumers:`, `Feature:`)
   and the header still tells the truth after the change.
 

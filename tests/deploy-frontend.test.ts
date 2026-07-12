@@ -1,61 +1,73 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { deployFrontends, deployFrontendFromArtifact } from '../src/commands/deploy-frontend.js';
-import { resolveEnv } from '../src/config/environments.js';
-import { captureReporter } from '../src/ui/deploy-view/reporter.js';
-import { sourceRefToBuildEnv } from '../src/build/deployment-env.js';
-import { frontendStampBody } from '../src/build/frontend-identity.js';
-import { packArtifact } from '../src/build/frontend-artifact.js';
-import { auditLogPath, configureAudit, type AuditRecord } from '../src/audit.js';
+import { deployFrontendFromArtifact } from '../backend/src/commands/deploy-frontend.js';
+import { resolveEnv } from '../backend/src/config/environments.js';
+import { captureReporter } from '../cli/src/ui/deploy-view/reporter.js';
+import { sourceRefToBuildEnv } from '../backend/src/build/deployment-env.js';
+import { frontendStampBody } from '../backend/src/build/frontend-identity.js';
+import { packArtifact } from '../backend/src/build/frontend-artifact.js';
+import { auditLogPath, configureAudit, type AuditRecord } from '../backend/src/audit.js';
 
-const sourceRef = { kind: 'local', path: '/tmp/does-not-matter' } as const;
+const suiteAuditDir = mkdtempSync(join(tmpdir(), 'uct-deploy-frontend-audit-'));
+process.env.UCT_AUDIT_DIR = suiteAuditDir;
+configureAudit({ echo: false });
+
+after(() => {
+  delete process.env.UCT_AUDIT_DIR;
+  rmSync(suiteAuditDir, { recursive: true, force: true });
+});
 
 const IDENTITY_FIXTURE = fileURLToPath(new URL('./fixtures/deployment-identity.mjs', import.meta.url));
+const ARTIFACT_KEY = 'frontend/cac/develop-abc1234-staging.tar.gz';
 
 test('deploy wiring: env → stamp produces the #963-identical index metadata', async () => {
-  // The build stage shells out to npm, so the existing tests short-circuit at
-  // gate/preflight and never exercise it. Verify instead that the two pure
-  // helpers the wiring composes produce exactly the index metadata deployFrontends
-  // will pass to syncDir — using the real #963 format functions.
+  // Artifact deploy stamps from S3 metadata written at build time. Verify the
+  // pure helpers that produce that stamp still match #963's format.
   const root = mkdtempSync(join(tmpdir(), 'uct-wire-'));
   mkdirSync(join(root, 'scripts'));
   copyFileSync(IDENTITY_FIXTURE, join(root, 'scripts', 'deployment-identity.mjs'));
+  execFileSync('git', ['init', '-q', '-b', 'master'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 't@t'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 't'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'identity'], { cwd: root });
+  execFileSync('git', ['tag', 'v1.4.0'], { cwd: root });
 
-  const env = sourceRefToBuildEnv({ kind: 'release', tag: 'v1.4.0', sha: 'abc1234def5678', label: 'v1.4.0' }, root);
-  const stamp = await frontendStampBody(env, root);
+  const env = await sourceRefToBuildEnv({ kind: 'release', tag: 'v1.4.0', sha: 'abc1234def5678', label: 'v1.4.0' }, root);
+  const stamp = frontendStampBody(env, root);
   const indexMetadata = stamp ? { 'uct-version': stamp } : undefined;
-  // versionFrom('v1.4.0')='1.4.0', slugify('v1.4.0')='v1-4-0' (verified vs the fixture).
-  assert.deepEqual(indexMetadata, { 'uct-version': '1.4.0+v1-4-0.abc1234' });
+  assert.deepEqual(indexMetadata, { 'uct-version': '1.4.0' });
 });
 
-test('gate off → every app reported blocked, nothing built', async () => {
+test('gate off → app reported blocked, nothing downloaded', async () => {
   const env = { ...resolveEnv('staging'), frontends: { deployEnabled: false, apps: {} } };
-  const res = await deployFrontends({} as never, env, { apps: ['cac'], sourceRef });
-  const r = res[0]!;
-  assert.equal(r.ok, false);
-  assert.equal(r.failedStage, 'gate');
+  const res = await deployFrontendFromArtifact({} as never, env, { app: 'cac', artifactKey: ARTIFACT_KEY });
+  assert.equal(res.ok, false);
+  assert.equal(res.failedStage, 'gate');
 });
 
 test('unconfigured app (platform absent from env config) → not-provisioned refusal', async () => {
   const env = resolveEnv('staging');
   const envNoPlatform = { ...env, frontends: { ...env.frontends, apps: { cac: env.frontends.apps.cac! } } };
-  const res = await deployFrontends({} as never, envNoPlatform, { apps: ['platform'], sourceRef });
-  const r = res[0]!;
-  assert.equal(r.ok, false);
-  assert.equal(r.failedStage, 'gate');
-  assert.match(r.reason ?? '', /not provisioned/i);
+  const res = await deployFrontendFromArtifact({} as never, envNoPlatform, {
+    app: 'platform',
+    artifactKey: 'frontend/platform/develop-abc1234-staging.tar.gz',
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.failedStage, 'gate');
+  assert.match(res.reason ?? '', /not provisioned/i);
 });
 
 test('preflight failure means sync is never attempted', async () => {
   const env = resolveEnv('staging');
   // Count every s3.send. HeadBucket (preflight) is the FIRST; syncDir's
   // PutObject/ListObjectsV2/DeleteObjects would be the 2nd+. If preflight's
-  // throw correctly breaks the loop before build/sync, s3.send fires EXACTLY
-  // once — proving no upload happened after a failed preflight.
+  // throw correctly returns before download/sync, s3.send fires EXACTLY once.
   let s3Sends = 0;
   const clients = {
     sts: { send: () => Promise.resolve({ Account: '928747699841' }) },
@@ -67,9 +79,9 @@ test('preflight failure means sync is never attempted', async () => {
     },
     cloudfront: { send: () => Promise.resolve({}) },
   } as never;
-  const res = await deployFrontends(clients, env, { apps: ['cac'], sourceRef });
-  assert.equal(res[0]!.failedStage, 'preflight');
-  assert.equal(s3Sends, 1); // only HeadBucket — syncDir never ran
+  const res = await deployFrontendFromArtifact(clients, env, { app: 'cac', artifactKey: ARTIFACT_KEY });
+  assert.equal(res.failedStage, 'preflight');
+  assert.equal(s3Sends, 1); // only HeadBucket — download/sync never ran
 });
 
 test('preflight reports per-check progress under one spinner (no static freeze)', async () => {
@@ -82,49 +94,56 @@ test('preflight reports per-check progress under one spinner (no static freeze)'
     cloudfront: { send: () => Promise.reject(new Error('AccessDenied GetDistribution')) },
   } as never;
   const { reporter, events } = captureReporter();
-  await deployFrontends(clients, env, { apps: ['cac'], sourceRef }, { reporter });
+  await deployFrontendFromArtifact(clients, env, { app: 'cac', artifactKey: ARTIFACT_KEY }, { reporter });
 
-  // One spinner opens (stageStart 'build'), then a progress line per preflight
+  // One spinner opens (stageStart 'preflight'), then a progress line per preflight
   // check — this is what stops the "Preflight cac…" line from freezing.
-  const progress = events.filter((e) => e.t === 'progress' && e.stage === 'build');
+  const progress = events.filter((e) => e.t === 'progress' && e.stage === 'preflight');
   assert.equal(progress.length, 3);
   assert.match((progress[0] as { detail: string }).detail, /verifying AWS account/i);
   assert.match((progress[1] as { detail: string }).detail, /checking bucket/i);
   assert.match((progress[2] as { detail: string }).detail, /checking CloudFront/i);
 });
 
-test('preflight closes its spinner before build reuses the build stage', async () => {
+test('preflight closes its spinner before artifact download starts', async () => {
   const env = resolveEnv('staging');
-  // All three preflight checks pass; the run then fails at build
-  // (materializeSourceRef can't check out the fake /tmp ref). We only care
-  // that preflight emitted a 'done' on the 'build' stage BEFORE build's own
-  // 'start' — proving the preflight spinner is stopped, not orphaned to keep
-  // ticking under the build output.
+  // All three preflight checks pass; GetObject then rejects so download fails.
+  // We only care that preflight emitted a 'done' BEFORE download's own 'start'.
   const clients = {
     sts: { send: () => Promise.resolve({ Account: '928747699841' }) },
-    s3: { send: () => Promise.resolve({}) },
-    cloudfront: { send: () => Promise.resolve({}) },
+    s3: {
+      send: (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'HeadBucketCommand') return Promise.resolve({});
+        if (cmd.constructor.name === 'GetObjectCommand') {
+          return Promise.reject(new Error('NoSuchKey'));
+        }
+        return Promise.resolve({});
+      },
+    },
+    cloudfront: {
+      send: (cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
+        return Promise.resolve({});
+      },
+    },
   } as never;
   const { reporter, events } = captureReporter();
-  await deployFrontends(clients, env, { apps: ['cac'], sourceRef }, { reporter });
+  await deployFrontendFromArtifact(clients, env, { app: 'cac', artifactKey: ARTIFACT_KEY }, { reporter });
 
   const preflightStartIdx = events.findIndex(
-    (e) => e.t === 'start' && e.stage === 'build' && /Preflight/i.test(e.label),
+    (e) => e.t === 'start' && e.stage === 'preflight' && /Preflight/i.test(e.label),
   );
   const preflightDoneIdx = events.findIndex(
-    (e) => e.t === 'done' && e.stage === 'build' && /Preflight/i.test(e.summary),
+    (e) => e.t === 'done' && e.stage === 'preflight' && /Preflight/i.test(e.summary),
   );
-  const buildStartIdx = events.findIndex(
-    (e) => e.t === 'start' && e.stage === 'build' && /Building/i.test(e.label),
+  const downloadStartIdx = events.findIndex(
+    (e) => e.t === 'start' && e.stage === 'download' && /Downloading artifact/i.test(e.label),
   );
-  // Pin the full open→close→reopen pairing: preflight opens a spinner, closes
-  // it, and only then does build reuse the stage. Asserting the start too
-  // means dropping preflight's own stageStart can't slip through as "ordered".
   assert.ok(preflightStartIdx >= 0, 'preflight must open a spinner');
   assert.ok(preflightDoneIdx > preflightStartIdx, 'preflight must close the spinner it opened');
   assert.ok(
-    buildStartIdx > preflightDoneIdx,
-    'build stage must start only after preflight closed its spinner',
+    downloadStartIdx > preflightDoneIdx,
+    'artifact download must start only after preflight closed its spinner',
   );
 });
 
@@ -137,6 +156,7 @@ test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps
   const artifactBuf = await packArtifact(src);
 
   let putIndexMetadata: Record<string, string> | undefined;
+  let rejectInvalidation = false;
   const sends: string[] = [];
   const clients = {
     sts: { send: () => Promise.resolve({ Account: env.accountId }) },
@@ -171,6 +191,7 @@ test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps
       send: (cmd: { constructor: { name: string } }) => {
         if (cmd.constructor.name === 'GetDistributionCommand') return Promise.resolve({ Distribution: {} });
         if (cmd.constructor.name === 'CreateInvalidationCommand') {
+          if (rejectInvalidation) return Promise.reject(new Error('AccessDenied invalidation'));
           return Promise.resolve({ Invalidation: { Id: 'INV123' } });
         }
         return Promise.resolve({});
@@ -192,6 +213,23 @@ test('deployFrontendFromArtifact: downloads+syncs the artifact, no build, stamps
   assert.equal(result.uploaded, 2);
   assert.equal(result.invalidationId, 'INV123');
   assert.deepEqual(putIndexMetadata, { 'uct-version': '1.9.0+artifact.abc1234' });
+
+  rejectInvalidation = true;
+  const failed = await deployFrontendFromArtifact(clients, env, {
+    app: 'cac',
+    artifactKey: 'frontend/cac/develop-abc1234-staging.tar.gz',
+  });
+  const records = readFileSync(auditLogPath(), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as AuditRecord);
+  const failedAudit = records.at(-1)!;
+
+  assert.equal(failed.ok, false);
+  assert.equal(failed.failedStage, 'invalidate');
+  assert.equal(failed.distributionId, env.frontends.apps.cac!.distributionId);
+  assert.ok(failedAudit.detail?.includes(`bucket=${env.frontends.apps.cac!.bucket}`));
+  assert.ok(failedAudit.detail?.includes(`dist=${env.frontends.apps.cac!.distributionId}`));
 });
 
 test('deployFrontendFromArtifact: a HeadObject throw right after a successful download does not leak the unpacked temp dir', async () => {
@@ -237,7 +275,7 @@ test('deployFrontendFromArtifact: a HeadObject throw right after a successful do
   });
 
   assert.equal(result.ok, false);
-  assert.equal(result.failedStage, 'build');
+  assert.equal(result.failedStage, 'download');
 
   const after = readdirSync(tmpdir()).filter((n) => n.startsWith('uct-artifact-') && !before.has(n));
   assert.deepEqual(after, [], 'no new uct-artifact- temp dir should survive the call');

@@ -1,9 +1,9 @@
-# CI quality gate: the same npm-only checks agents run locally (lint, both
-# test suites, typecheck, build, and an install-path smoke test — see
-# scripts/verify-install.mjs, all invoked via `npm run verify`) plus a
-# server-side secret scan. Deliberately NO AWS credentials and no Docker —
-# mirrors the pre-commit doctrine that automated gates never touch cloud
-# resources.
+# CI quality gate: lint, tests, typechecks, backend/CLI build, and web
+# verify — same as local `npm run verify:ci`. Deliberately omits the
+# global CLI install smoke (`verify:install`); keep that for local
+# `npm run verify` only to save CI minutes. Also runs a server-side
+# secret scan. No AWS credentials and no Docker — mirrors the
+# pre-commit doctrine that automated gates never touch cloud resources.
 name: ci
 
 on:
@@ -27,8 +27,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
       - run: npm ci
-      - run: npm run verify
+      - run: npm --prefix web ci
+      - run: npm run verify:ci
       # Server-side backstop for the local secret-scan hook (which a
       # --no-verify commit or unhooked clone bypasses). pipefail so a failing
       # `git ls-files` cannot degrade this into a silent zero-file scan.

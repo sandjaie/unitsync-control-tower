@@ -17,7 +17,8 @@ import {
   redactToken,
   ensureManagedCloneFrom,
   allSemverReleaseTags,
-} from '../src/build/source-ref.js';
+  fetchGitHubRefCatalog,
+} from '../backend/src/build/source-ref.js';
 
 describe('managedClonePath', () => {
   it('defaults under $HOME/.uct, overridable via UCT_HOME', () => {
@@ -135,7 +136,10 @@ describe('ensureManagedCloneFrom (token must never persist to disk or leak in er
       // never leaves a trace in the resulting repo's config.
       await ensureManagedCloneFrom(clonePath, remote.url, fakeToken);
       assert.equal(existsSync(join(clonePath, 'HEAD')), true); // git init --bare ran
-      const config = execFileSync('git', ['config', '--list'], { cwd: clonePath, encoding: 'utf8' });
+      const config = execFileSync('git', ['config', '--local', '--list'], {
+        cwd: clonePath,
+        encoding: 'utf8',
+      });
       assert.equal(config.includes(fakeToken), false);
       assert.equal(config.includes('x-access-token'), false);
       assert.equal(config.includes('remote.origin'), false); // no origin ever configured
@@ -183,6 +187,39 @@ describe('latestReleaseTag', () => {
   it('returns null when there are no semver tags', () => {
     assert.equal(latestReleaseTag(['nightly', 'wip']), null);
     assert.equal(latestReleaseTag([]), null);
+  });
+});
+
+describe('fetchGitHubRefCatalog', () => {
+  it('keeps the GitHub token server-side while returning branches and semver release tags', async () => {
+    const calls: Array<{ url: string; authorization: string | null }> = [];
+    const request: typeof fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      calls.push({
+        url,
+        authorization: new Headers(init?.headers).get('Authorization'),
+      });
+      if (url.includes('/branches')) {
+        return Promise.resolve(new Response(JSON.stringify([
+          { name: 'develop', commit: { sha: 'a'.repeat(40) } },
+          { name: 'feature/launch', commit: { sha: 'b'.repeat(40) } },
+        ]), { status: 200 }));
+      }
+      return Promise.resolve(new Response(JSON.stringify([
+        { name: 'v1.4.0', commit: { sha: 'c'.repeat(40) } },
+        { name: 'nightly', commit: { sha: 'd'.repeat(40) } },
+      ]), { status: 200 }));
+    };
+
+    const catalog = await fetchGitHubRefCatalog('test-token', request);
+    assert.deepEqual(catalog.branches, [
+      { name: 'develop', sha: 'a'.repeat(40) },
+      { name: 'feature/launch', sha: 'b'.repeat(40) },
+    ]);
+    assert.deepEqual(catalog.releaseTags, [{ name: 'v1.4.0', sha: 'c'.repeat(40) }]);
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every((call) => call.url.includes('api.github.com/repos/sandjaie/unitsync')));
+    assert.ok(calls.every((call) => call.authorization === 'Bearer test-token'));
   });
 });
 

@@ -1,8 +1,17 @@
 # Build/Deploy Artifact Split — design evaluation & plan
 
-Status: **design locked** (implementation pending). Author: planner. Date: 2026-07-08.
+Status: **implemented** (2026-07-12). Author: planner. Design locked 2026-07-08.
 
-Companion to [`deploy-sequence.md`](./deploy-sequence.md) (the backend mutation path — nothing here regresses it) and [`environments.ts`](../src/config/environments.ts) (the resource registry this touches).
+**Current truth (supersedes “pending” wording below):** frontend deploy is
+artifact-only. `deployFrontendFromArtifact` is the sole product path (web Deploy,
+interactive shell, frontend rollback). The legacy source-built `deployFrontends`
+rebuild-at-deploy path was deleted 2026-07-12. Command-mode/`--ci` still does not
+select frontends (`frontends: []`); see open gap UCT-18 in `GAP-REGISTER.md`.
+Historical sections below retain the original design narrative and may still say
+“pending” or describe coexistence with rebuild-at-deploy — treat those as
+archived planning context, not live behavior.
+
+Companion to [`deploy-sequence.md`](./deploy-sequence.md) (the backend mutation path — nothing here regresses it) and [`environments.ts`](../backend/src/config/environments.ts) (the resource registry this touches).
 
 ## Decision log (locked 2026-07-08)
 
@@ -201,7 +210,7 @@ The proposal's backend/deploy wording maps onto **what `deploy.ts` already does*
 
 - `assertNoRolloutInFlight` single-actor guard (UCT-11) and the shared pre-deploy-live snapshot.
 - Flyway migrate as a **hard gate** via a fresh task-def revision registered at the new digest (never `RunTask` image-override — see `deploy-sequence.md` "Why the migrate image is baked into a fresh revision").
-- Digest-ref assertion (`DIGEST_REF` regex, M4), typed task-def registration (`registerRevisionWithImage` preserving infra shape).
+- Digest-ref assertion (`DIGEST_REF` regex, M4), UCT-owned typed task-definition rendering and registration.
 - Circuit-breaker roll, `circuit-breaker-rollback` / `post-roll-verify` / `rollout-timeout` arbitration, smoke with active revert to the **captured** `preDeployLive`, fail-closed verification, post-success prune.
 - The `DeployFailedStage` closed union ↔ `deploy-sequence.md` failure table invariant.
 - The audit trail (`audit.ts`), account guard, migration-safety preflight.

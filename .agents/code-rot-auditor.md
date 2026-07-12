@@ -34,7 +34,7 @@ Required on every PR, before merge into `develop`.
 - Code the diff orphaned: exports with no remaining importers, branches now unreachable,
   flags nothing reads.
 - Logic duplicated instead of reused — especially AWS call patterns that belong in an
-  existing `src/aws/` wrapper, and prompt/formatting logic that belongs in `src/ui/`.
+  existing `backend/src/aws/` wrapper, and prompt/formatting logic that belongs in `cli/src/ui/`.
 - Copy-paste variants of an existing function with one changed line.
 
 ### Stale abstractions
@@ -51,9 +51,9 @@ Required on every PR, before merge into `develop`.
 
 ### Documentation drift
 
-- `docs/README.md` §4 module map still matches `src/` after the diff.
+- `docs/README.md` §4 module map still matches `backend/src` + `cli/src` after the diff.
 - `docs/deploy-sequence.md` still matches the actual gate order in
-  `src/commands/deploy.ts`.
+  `backend/src/commands/deploy.ts`.
 - `AGENTS.md` commands, guardrails, and conventions still hold.
 - `docs/agent-workflow.md` and `.agents/` lane definitions still agree — any
   contradiction between them is a finding here.
@@ -65,7 +65,7 @@ Required on every PR, before merge into `develop`.
 - One-off scripts that duplicate a pre-commit hook or npm script instead of extending it.
 - New `TODO`/`FIXME` without a tracked gap, new `eslint-disable`, `@ts-ignore`,
   `@ts-expect-error`, or skipped checks — each needs a stated reason.
-- Hard-coded values that belong in `src/config/environments.ts` (resource names) or an
+- Hard-coded values that belong in `backend/src/config/environments.ts` (resource names) or an
   existing config surface.
 
 ## Severity scale

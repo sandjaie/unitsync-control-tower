@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { deployBackend, migrateOnly, type DeployDeps } from '../src/commands/deploy.js';
-import type { smoke } from '../src/aws/health.js';
-import { captureReporter, type DeployEvent } from '../src/ui/deploy-view/reporter.js';
+import { deployBackend, migrateOnly, type DeployDeps } from '../backend/src/commands/deploy.js';
+import type { smoke } from '../backend/src/aws/health.js';
+import { captureReporter, type DeployEvent } from '../cli/src/ui/deploy-view/reporter.js';
 import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
 
 muteStdoutForFile(); // clack spinner ANSI vs runner IPC (UCT-12)
@@ -114,15 +114,8 @@ function rollingBoth(taskDef: string, other: string) {
 
 function registerHandlers(newArn: string) {
   return {
-    DescribeTaskDefinitionCommand: {
-      taskDefinition: {
-        family: 'backend-family',
-        containerDefinitions: [
-          { name: 'backend-api', image: 'old-image' },
-          { name: 'flyway-migrate', image: 'old-image' },
-        ],
-      },
-    },
+    GetParametersCommand: { Parameters: [{ Name: env.parameters.whatsappPublicPhoneE164 }] },
+    DescribeSecretCommand: {},
     RegisterTaskDefinitionCommand: { taskDefinition: { taskDefinitionArn: newArn } },
   };
 }
@@ -159,6 +152,27 @@ describe('deployBackend gate table', () => {
     // Nothing was registered, run, or rolled.
     for (const forbidden of ['RegisterTaskDefinitionCommand', 'RunTaskCommand', 'UpdateServiceCommand']) {
       assert.equal(calls.some((c) => c.name === forbidden), false, forbidden);
+    }
+  });
+
+  it('fails secret preflight before migrate, register, or UpdateService', async () => {
+    const { clients, calls } = fakeClients({
+      DescribeServicesCommand: liveOn(OLD),
+      GetParametersCommand: { InvalidParameters: [env.parameters.whatsappPublicPhoneE164] },
+      DescribeSecretCommand: {},
+    });
+    const result = await deployBackend(clients, env, {
+      runMigrate: true,
+      backendImage: BACKEND_IMG,
+      migrateImage: FLYWAY_IMG,
+    });
+    assert.deepEqual(result, {
+      ok: false,
+      failedStage: 'secret-preflight',
+      preDeployLive: OLD,
+    });
+    for (const forbidden of ['RegisterTaskDefinitionCommand', 'RunTaskCommand', 'UpdateServiceCommand']) {
+      assert.equal(calls.some((call) => call.name === forbidden), false, forbidden);
     }
   });
 
@@ -330,6 +344,31 @@ describe('deployBackend gate table', () => {
     assert.equal((rolls[1]?.input as { taskDefinition?: string }).taskDefinition, OLD);
   });
 
+  it('does not report an unverified smoke-failure revert as completed', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: [
+        liveOn(OLD),
+        settled(NEW),
+        liveOn(NEW),
+        () => { throw new Error('revert verification failed'); },
+      ],
+      ...registerHandlers(NEW),
+      UpdateServiceCommand: {},
+      ...quietLogs,
+    });
+    const result = await deployBackend(
+      clients,
+      env,
+      { runMigrate: false, backendImage: BACKEND_IMG, migrateImage: FLYWAY_IMG },
+      { rollWait: fastWait, smokeFn: smokeRed },
+    );
+
+    assert.equal(result.ok, false);
+    assert.equal(result.failedStage, 'smoke');
+    assert.equal(result.rolledBackTo, undefined);
+    assert.equal(result.preDeployLive, OLD);
+  });
+
   it('does not attempt a revert when there is no distinct prior revision', async () => {
     const { clients, calls } = fakeClients({
       DescribeServicesCommand: [liveOn(OLD), settled(OLD), liveOn(OLD)],
@@ -395,10 +434,11 @@ describe('deployBackend gate table', () => {
         e.t === 'start' || e.t === 'done',
       )
       .map((e) => `${e.t}:${e.stage}`);
-    // migrate → register → roll → verify → smoke → prune, each started then
+    // secret-preflight → migrate → register → roll → verify → smoke → prune, each started then
     // done, in order (this fixture prunes after a green smoke, so the prune
     // stage is exercised too).
     assert.deepEqual(seq, [
+      'start:secret-preflight', 'done:secret-preflight',
       'start:migrate', 'done:migrate',
       'start:register', 'done:register',
       'start:roll', 'done:roll',
@@ -478,15 +518,8 @@ describe('deployBackend failure-stage -> view-stage mapping (event level)', () =
     // so the failure lands on the register stage AFTER the DB was migrated.
     const { clients } = fakeClients({
       DescribeServicesCommand: liveOn(OLD),
-      DescribeTaskDefinitionCommand: {
-        taskDefinition: {
-          family: 'backend-family',
-          containerDefinitions: [
-            { name: 'backend-api', image: 'old-image' },
-            { name: 'flyway-migrate', image: 'old-image' },
-          ],
-        },
-      },
+      GetParametersCommand: { Parameters: [{ Name: env.parameters.whatsappPublicPhoneE164 }] },
+      DescribeSecretCommand: {},
       RegisterTaskDefinitionCommand: [
         { taskDefinition: { taskDefinitionArn: 'arn:aws:ecs:ap-south-1:1:task-definition/flyway-family:9' } },
         () => {

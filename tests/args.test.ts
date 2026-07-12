@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseArgs } from '../src/cli/args.js';
+import { parseArgs } from '../cli/src/cli/args.js';
 
 describe('parseArgs', () => {
   it('parses deploy safety and automation flags', () => {
@@ -62,6 +62,10 @@ describe('parseArgs', () => {
     assert.throws(
       () => parseArgs(['node', 'uct', 'build', '--targets', 'backend,api']),
       /Unknown build target 'api'/,
+    );
+    assert.throws(
+      () => parseArgs(['node', 'uct', 'deploy', '--yes=true']),
+      /Option '--yes' does not take a value/,
     );
   });
 

@@ -75,7 +75,16 @@ for (const file of files) {
   const lines = buffer.toString('utf8').split('\n');
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
-    const hit = patterns.find((pattern) => pattern.regex.test(line));
+    const hit = patterns.find((pattern) => {
+      // A Secrets Manager ARN is a resource identifier, never the secret value.
+      // Mask only that identifier for the generic assignment heuristic; other
+      // credential-shaped content on the same line must still be detected.
+      const candidate =
+        pattern.name === 'password/secret/token assignment'
+          ? line.replace(/\barn:[^:\s]+:secretsmanager:[^\s"',]+/g, '<secret-arn>')
+          : line;
+      return pattern.regex.test(candidate);
+    });
     if (!hit) continue;
 
     failed = true;

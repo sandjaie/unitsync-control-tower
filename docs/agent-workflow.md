@@ -82,14 +82,25 @@ docs(workflow): define develop PR process
 
 ## Local Sanity Gates
 
-Run these before opening or updating a PR:
+Two tiers — do not collapse them:
+
+| Tier | When | Command | Purpose |
+|------|------|---------|---------|
+| Commit | Every commit (pre-commit hooks) | `npm run lint`, `npm run typecheck`, `npm test`, plus hygiene hooks | Fast feedback; keep hooks runnable so they are not skipped |
+| Merge | Before opening a PR, after review fixes, and before merge | `npm run verify` then `pre-commit run --all-files` | Full local gate: backend/CLI lint + tests + typechecks + build + install smoke + web lint/typecheck/production build |
+| GitHub CI | Every PR / push to develop|main | `npm run verify:ci` (+ secret scan) | Same as local verify **except** CLI install smoke (`verify:install`) — kept local-only to save Actions minutes |
 
 ```bash
 npm run verify
 pre-commit run --all-files
 ```
 
-If a check cannot run, state the exact command, failure reason, and residual risk in the PR body.
+GitHub Actions runs `npm run verify:ci` (no `verify:install`). Local merge still requires
+full `npm run verify`, including the install smoke.
+`npm test` alone is **not** enough to take a PR out of draft or to merge. Agents must
+record `npm run verify` (command + pass/fail) in the PR body's Local Verification section.
+If a check cannot run, state the exact command, failure reason, and residual risk in the PR
+body, and obtain an explicit user-approved exception before merge.
 
 Do not run AWS-mutating commands as a sanity check. Read-only commands such as `uct doctor`, `uct status`, or `uct logs` are allowed only when they are relevant and credentials are already available.
 
@@ -123,7 +134,7 @@ This loop is mandatory for every PR, regardless of which agent (Codex, Claude, o
 2. Fix every finding from every lane report — at any severity — in the same PR. Do not defer findings to follow-up PRs or "later".
 3. Only the user can waive a finding. A waiver must be quoted in the PR body, and any waived finding with residual risk must be recorded in `docs/GAP-REGISTER.md`.
 4. After fixing, re-run every lane that reported findings, plus any lane whose trigger paths the fixes touched, against the new HEAD. Repeat until every lane reports `Pass` with zero unfixed, unwaived findings.
-5. Keep the PR draft until the loop completes, and paste the final lane reports (or link to them) in the PR body.
+5. Keep the PR draft until the loop completes, and paste the final lane reports (or link to them) in the PR body. Do not take the PR out of draft or merge until `npm run verify` has passed on that same HEAD (see Local Sanity Gates).
 
 Reviewer lanes stay read-only: the lane reports, the implementer fixes. Never let the same session act as both reviewer and fixer of the same findings without a fresh re-review afterwards.
 
@@ -177,13 +188,14 @@ Merge condition: no unresolved rot that increases maintenance risk without a rec
 
 ### Deploy Safety Reviewer (conditional)
 
-Required only when the diff touches deploy-critical paths: `src/aws/`, `src/build/`, `src/commands/deploy.ts`, `deploy-frontend.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`, `src/config/environments.ts`, `scripts/`, `.pre-commit-config.yaml`, or `docs/deploy-sequence.md`.
+Required only when the diff touches deploy-critical paths: `backend/src/aws/`, `backend/src/build/`, `backend/src/control-tower.ts`, `backend/src/commands/deploy.ts`, `deploy-frontend.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`, `backend/src/config/environments.ts`, operation-launch API code under `web/`, `scripts/`, `.pre-commit-config.yaml`, or `docs/deploy-sequence.md`.
 
 Focus:
 
 - Immutable-digest deploys and the two opposite Docker build contexts.
 - Migration preflight failing closed and the Flyway hard gate ordering.
-- Typed task-def registration preserving the infra-owned shape.
+- UCT-owned backend/Flyway task-definition rendering from committed environment facts.
+- Secret-reference preflight before migration or service rollout.
 - Circuit breaker, rollback detection, and smoke-failure revert to the captured revision.
 - `assertAccount()`, profile pinning, and production remaining unreachable.
 
@@ -197,7 +209,8 @@ Every PR body must include:
 - Why it changed.
 - Base branch: `develop`.
 - Change type: one of `feature`, `fix`, `chore`, `docs`, `test`, `refactor`, `security`, `ci`, or `build`.
-- Local verification commands and results.
+- Local verification: `npm run verify` result on the final HEAD (required for merge), plus
+  any other commands run. `npm test` alone is not sufficient.
 - Reviewer-agent status for Code Reviewer, Security Reviewer, Test Auditor, and Code Rot Auditor — plus Deploy Safety Reviewer when its trigger paths changed.
 - AWS impact: none, read-only, or mutating.
 - Database migration impact: none, additive, or contract/destructive.
@@ -207,7 +220,9 @@ Every PR body must include:
 ## Merge Rules
 
 - Merge only into `develop` for normal work.
-- Required local checks must pass or have an explicit user-approved exception.
+- `npm run verify` must have passed on the PR's final HEAD (or carry an explicit
+  user-approved exception quoted in the PR body). Pre-commit / `npm test` alone is not
+  sufficient for merge.
 - Required reviewer-agent lanes must pass or have explicit user-approved exceptions.
 - Resolve review threads before merge.
 - Prefer squash merge for PRs with noisy or iterative commits.
@@ -228,6 +243,13 @@ Release PRs must:
 Hotfix PRs to `main` require explicit user approval and must be back-merged or cherry-picked into `develop` immediately after release.
 
 ### Release Tagging (UCT-7)
+
+- Before cutting a UnitSync application release, run
+  `npm run verify:infra-contract` from this repo. Drift or missing infra outputs block
+  release. If the agent cannot authenticate to AWS SSO, it must ask the operator to log
+  in or paste a complete flat dump and validate it with `-- --input <file>`. The
+  separate UnitSync release-workflow handoff must be implemented and verified before
+  this becomes an automatic gate.
 
 - On every promotion to `main`, tag the merge commit `v<version>` (e.g. `v0.1.1`). The version field only changes as part of cutting an actual release (bumped on the release branch before promotion) — never as a routine post-release bump on `develop` (see the `release-this` skill's Common Mistakes).
 - Every release builds `npm run build` + `npm pack` and attaches the resulting `.tgz` to the GitHub Release as an asset. Consumers (including the future app-repo GitHub Actions wrapper) pin a build with:

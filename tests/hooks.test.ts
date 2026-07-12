@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -58,6 +58,24 @@ describe('check-commit-message hook', () => {
   });
 });
 
+describe('review lane trigger contract', () => {
+  it('keeps the deploy-safety lane triggers aligned with the authoritative workflow', () => {
+    const workflow = readFileSync('docs/agent-workflow.md', 'utf8');
+    const lane = readFileSync('.agents/deploy-safety-reviewer.md', 'utf8');
+    const workflowSection = workflow.slice(
+      workflow.indexOf('### Deploy Safety Reviewer (conditional)'),
+      workflow.indexOf('\nFocus:', workflow.indexOf('### Deploy Safety Reviewer (conditional)')),
+    );
+    const laneSection = lane.slice(
+      lane.indexOf('## When this lane runs'),
+      lane.indexOf('\n\nIf none', lane.indexOf('## When this lane runs')),
+    );
+    const inlineCode = (value: string) => [...value.matchAll(/`([^`]+)`/g)].map((match) => match[1]).sort();
+
+    assert.deepEqual(inlineCode(laneSection), inlineCode(workflowSection));
+  });
+});
+
 describe('scan-secrets hook', () => {
   it('catches the secret shapes this repo is most likely to leak', () => {
     for (const line of [
@@ -68,6 +86,8 @@ describe('scan-secrets hook', () => {
       'db_pass' + 'word: "aVeryLongSecretValue123456"',
       'API_TO' + 'KEN=aVeryLongSecretValue123456 // rotate me',
       'JWT_SEC' + 'RET_KEY = "aVeryLongSecretValue123456";',
+      'API_TO' +
+        'KEN=aVeryLongSecretValue123456 // arn:aws:secretsmanager:ap-south-1:111111111111:secret:test/runtime-abc123',
       // Split so this test source never contains the literal key-assignment shape.
       'aws_secret_access' + '_key = wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY',
     ]) {
@@ -83,6 +103,8 @@ describe('scan-secrets hook', () => {
       'FLYWAY_PASSWORD is a task-def secret',
       'const token = res.authorizationData?.[0]?.authorizationToken;',
       'password: decoded.slice(sep + 1),',
+      'runtimeArn: ' +
+        "'arn:aws:secretsmanager:ap-south-1:111111111111:secret:test/runtime-abc123',",
     ]) {
       withTempFile(`${line}\n`, (file) => {
         assert.equal(runHook('scan-secrets.mjs', [file]), 0, line);

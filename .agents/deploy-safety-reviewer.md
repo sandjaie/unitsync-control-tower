@@ -12,10 +12,12 @@ never fix them.
 
 Conditional — required whenever the diff touches any of:
 
-- `src/aws/` (SDK wrappers, account guard, clients)
-- `src/build/` (docker build/push, frontends)
-- `src/commands/deploy.ts`, `deploy-frontend.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`
-- `src/config/environments.ts`
+- `backend/src/aws/` (SDK wrappers, account guard, clients)
+- `backend/src/build/` (docker build/push, frontends)
+- `backend/src/control-tower.ts`
+- `backend/src/commands/deploy.ts`, `deploy-frontend.ts`, `rollback.ts`, `prune.ts`, `migration-safety.ts`, `build.ts`
+- `backend/src/config/environments.ts`
+- operation-launch API code under `web/`
 - `scripts/` or `.pre-commit-config.yaml`
 - `docs/deploy-sequence.md`
 
@@ -52,9 +54,11 @@ Walk the deploy sequence and confirm each invariant survives the diff:
    new digest *before* RunTask (RunTask cannot override the image). Rollout proceeds only
    on exit code 0; a null/never-started exit is a failure; a timeout is a clean gate
    failure, not a throw.
-5. **Typed revision registration.** The new backend task-def preserves the entire
-   infra-owned shape (secrets, roles, log config) via typed SDK input. Any field-stripping
-   or hand-rebuilt task-def JSON is a blocker.
+5. **UCT-owned typed revision registration.** Backend and Flyway task definitions are
+   rendered completely from committed typed specs. Infra-owned facts (roles, sizing,
+   ports, resource identifiers) come from `EnvConfig`; no prior ECS revision supplies
+   deploy shape. Missing secret/environment/log/health fields, untyped JSON, or a return
+   to clone-and-swap registration is a blocker.
 6. **Circuit breaker stays on.** Service rolls keep `rollback: true`.
 7. **Rollback detection stays honest.** If the service settles on a different task-def
    than deployed, the tool must report failure, not success.
@@ -70,7 +74,7 @@ And the standing guardrails around the sequence:
 - `--env production` keeps throwing until Epic 62 Phase E.
 - Frontend deploy stays blocked behind `frontends.deployEnabled`.
 - Forward-only migrations: nothing may introduce an automated DB rollback.
-- `src/config/environments.ts` remains the only source of AWS resource names.
+- `backend/src/config/environments.ts` remains the only source of AWS resource names.
 - Pre-commit hooks and scripts keep avoiding AWS calls, Docker pushes, and cloud mutation.
 
 ## Severity scale

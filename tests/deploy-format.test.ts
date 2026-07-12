@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ServiceWaitProgress } from '../src/aws/ecs.js';
-import { formatBackendLog, formatRolloutProgress } from '../src/commands/deploy.js';
+import type { ServiceWaitProgress } from '../backend/src/aws/ecs.js';
+import { formatBackendLog, formatRolloutProgress } from '../backend/src/commands/deploy.js';
 
 describe('formatRolloutProgress', () => {
   it('summarizes service counts, target revision, and deployments', () => {

@@ -8,7 +8,7 @@ export default tseslint.config(
   {
     // .superpowers/ is gitignored SDD scratch (briefs/reports/workflow scripts,
     // not repo source) — never a real lint target.
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**', '.superpowers/**'],
+    ignores: ['dist/**', 'node_modules/**', 'coverage/**', '.superpowers/**', 'web/**'],
   },
   {
     files: ['**/*.{js,mjs,cjs}'],
@@ -20,7 +20,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    files: ['backend/src/**/*.ts', 'backend/src/**/*.tsx', 'cli/src/**/*.ts', 'cli/src/**/*.tsx'],
     extends: [js.configs.recommended, ...tseslint.configs.recommendedTypeChecked],
     languageOptions: {
       ecmaVersion: 'latest',

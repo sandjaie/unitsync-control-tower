@@ -57,7 +57,8 @@ defined authoritatively in `docs/agent-workflow.md`:
    the new HEAD. Repeat until every lane reports `Pass` with zero unfixed, unwaived
    findings.
 4. Paste the final lane reports (or link them) in the PR body before taking the PR out of
-   draft.
+   draft. Also run `npm run verify` on that same HEAD — `npm test` / pre-commit alone is
+   not enough to merge (see Local Sanity Gates in `docs/agent-workflow.md`).
 
 The lane is the reviewer; the implementer session applies the fixes. A session never signs
 off on its own fixes — after fixing, run a fresh review pass.

@@ -1,0 +1,55 @@
+/**
+ * File: web/src/components/overview/overview-dashboard.tsx
+ * Purpose: Full live status dashboard rendered from loaded overview data.
+ * Consumers: web/src/app/page.tsx
+ * Feature: UnitSync control tower overview.
+ */
+
+import { TriangleAlert } from "lucide-react";
+
+import { OverviewAutoRefresh } from "@/components/overview/overview-auto-refresh";
+import { OverviewEcsRuntime } from "@/components/overview/overview-ecs-runtime";
+import { OverviewFrontends } from "@/components/overview/overview-frontends";
+import { OverviewHeader } from "@/components/overview/overview-header";
+import { OverviewLatestOperation } from "@/components/overview/overview-latest-operation";
+import { OverviewMetrics } from "@/components/overview/overview-metrics";
+import { OverviewServiceConfig } from "@/components/overview/overview-service-config";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import type { loadOverview } from "@/lib/control-tower";
+import { imageConvergence } from "@/lib/overview-status";
+
+type OverviewDashboardProps = Awaited<ReturnType<typeof loadOverview>>;
+
+export function OverviewDashboard({ environment, status, error, latestAudit }: OverviewDashboardProps) {
+  const convergence = imageConvergence(status?.tasks ?? [], status?.image?.digest);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <OverviewAutoRefresh />
+      <OverviewHeader fetchedAt={status?.fetchedAt} region={environment.region} />
+
+      {error ? (
+        <Alert variant="destructive" className="border-amber-500/25 bg-amber-500/5 text-foreground">
+          <TriangleAlert className="size-4 text-amber-400" />
+          <AlertTitle>Live AWS data is unavailable</AlertTitle>
+          <AlertDescription className="text-muted-foreground">
+            {error} Run <code className="font-mono text-foreground">aws sso login --profile {environment.profile}</code>,
+            then refresh.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <OverviewMetrics status={status} latestAudit={latestAudit} />
+
+      <section className="grid gap-4 xl:grid-cols-[1.7fr_1fr]">
+        <OverviewEcsRuntime status={status} convergence={convergence} />
+        <OverviewServiceConfig environment={environment} status={status} />
+      </section>
+
+      <section className="grid gap-4 xl:grid-cols-[1fr_1.5fr]">
+        <OverviewLatestOperation latestAudit={latestAudit} />
+        <OverviewFrontends status={status} />
+      </section>
+    </div>
+  );
+}

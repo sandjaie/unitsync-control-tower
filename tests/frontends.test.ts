@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { buildEnvFor, installArgsFor } from '../src/build/frontends.js';
+import { buildEnvFor, installArgsFor } from '../backend/src/build/frontends.js';
 
 test('buildEnvFor merges viteEnv over process.env', () => {
   const env = buildEnvFor({ VITE_API_URL: 'https://api.stg.unitsync.one' }, { PATH: '/usr/bin' });

@@ -1,6 +1,6 @@
 ---
 name: deploy-safety-reviewer
-description: Deploy Safety Reviewer lane for this repo — verifies no deploy gate (immutable digests, migration preflight, Flyway hard gate, circuit breaker, rollback detection, smoke revert, account guard) is weakened. Use when a diff touches src/aws/, src/build/, deploy-related commands, environments.ts, scripts/, or .pre-commit-config.yaml.
+description: Deploy Safety Reviewer lane for this repo — verifies no deploy gate (immutable digests, migration preflight, Flyway hard gate, circuit breaker, rollback detection, smoke revert, account guard) is weakened. Use when a diff touches backend/src/aws/, backend/src/build/, deploy-related commands, backend/src/config/environments.ts, operation-launch API code under web/, scripts/, or .pre-commit-config.yaml.
 tools: Read, Grep, Glob, Bash
 ---
 

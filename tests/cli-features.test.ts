@@ -1,24 +1,26 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseArgs, type ParsedArgs } from '../src/cli/args.js';
-import { runAction, rejectsInteractiveDryRun, requiresAccount } from '../src/index.js';
-import { buildBackendImages } from '../src/commands/build.js';
-import { captureReporter } from '../src/ui/deploy-view/reporter.js';
-import { pruneCandidates } from '../src/aws/ecs.js';
-import { deployDryRun, rollbackDryRun, pruneDryRun } from '../src/commands/dry-run.js';
-import { showStatus, fetchStatusSnapshot } from '../src/commands/status.js';
-import { runDoctor } from '../src/commands/doctor.js';
-import type { smoke } from '../src/aws/health.js';
+import { fileURLToPath } from 'node:url';
+import { parseArgs, type ParsedArgs } from '../cli/src/cli/args.js';
+import { runAction, rejectsInteractiveDryRun, requiresAccount } from '../cli/src/index.js';
+import { buildBackendImages } from '../backend/src/commands/build.js';
+import { captureReporter } from '../cli/src/ui/deploy-view/reporter.js';
+import { pruneCandidates } from '../backend/src/aws/ecs.js';
+import { deployDryRun, rollbackDryRun, pruneDryRun } from '../cli/src/commands/dry-run.js';
+import { showStatus, fetchStatusSnapshot } from '../cli/src/commands/status.js';
+import { runDoctor } from '../cli/src/commands/doctor.js';
+import type { smoke } from '../backend/src/aws/health.js';
 import { testEnv, fakeClients, muteStdoutForFile } from './fixtures.js';
 
 muteStdoutForFile(); // clack note ANSI vs runner IPC (UCT-12)
 
 const env = testEnv();
 const FAMILY = 'arn:aws:ecs:ap-south-1:1:task-definition/backend-family';
+const IDENTITY_FIXTURE = fileURLToPath(new URL('./fixtures/deployment-identity.mjs', import.meta.url));
 
 const smokeGreen: typeof smoke = () =>
   Promise.resolve({
@@ -87,7 +89,7 @@ describe('uct --version', () => {
   it('prints the package.json version and exits cleanly', () => {
     const out = execFileSync(
       process.execPath,
-      ['--import', 'tsx', 'src/index.ts', '--version'],
+      ['--import', 'tsx', 'cli/src/index.ts', '--version'],
       { encoding: 'utf8', timeout: 15_000 }, // a routing regression falls into the interactive menu — fail, don't hang
     ).trim();
     const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
@@ -176,62 +178,39 @@ describe('--dry-run previews issue no mutating calls', () => {
     }
   });
 
-  it('deployDryRun previews a frontends-only plan (provisioned build/sync/invalidate, unprovisioned skipped)', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'uct-fedry-'));
-    try {
-      mkdirSync(join(root, 'backend'), { recursive: true });
-      writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
-      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
-      execFileSync('git', ['init', '-q'], { cwd: root });
-      execFileSync('git', ['add', '.'], { cwd: root });
-      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
-        cwd: root,
-      });
-
-      const feEnv = {
-        ...testEnv(),
-        frontends: {
-          deployEnabled: true,
-          apps: {
-            cac: {
-              buildDir: 'community-admin',
-              outputDir: 'dist',
-              bucket: 'cac-bucket',
-              distributionId: 'ECACDIST',
-              viteEnv: {},
-            },
+  it('deployDryRun previews a frontends-only plan without materializing source', async () => {
+    const feEnv = {
+      ...testEnv(),
+      frontends: {
+        deployEnabled: true,
+        apps: {
+          cac: {
+            buildDir: 'community-admin',
+            outputDir: 'dist',
+            bucket: 'cac-bucket',
+            distributionId: 'ECACDIST',
+            viteEnv: {},
           },
         },
-      };
-      const { clients, calls } = fakeClients({
-        DescribeServicesCommand: {
-          services: [
-            {
-              taskDefinition: `${FAMILY}:42`,
-              deployments: [
-                { status: 'PRIMARY', rolloutState: 'COMPLETED', taskDefinition: `${FAMILY}:42` },
-              ],
-            },
-          ],
-        },
-      });
-      const out = await captureStdout(() =>
-        deployDryRun(
-          clients,
-          feEnv,
-          { kind: 'local', path: root },
-          { deployBackend: false, runMigrate: false, frontends: ['cac', 'platform'] },
-        ),
-      );
-      // Provisioned app previews the full build → sync → invalidate line.
-      assert.match(out, /would deploy cac: build → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
-      // Unprovisioned platform (absent from feEnv.frontends.apps) is reported as SKIP, not silently dropped.
-      assert.match(out, /would SKIP platform \(not provisioned\)/);
-      // Still read-only — no mutating AWS call slips in.
-      assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      },
+    };
+    const { clients, calls } = fakeClients({});
+    // Path need not exist — frontends-only dry-run must not materialize source.
+    const out = await captureStdout(() =>
+      deployDryRun(
+        clients,
+        feEnv,
+        { kind: 'local', path: '/nonexistent-uct-frontend-dry-run' },
+        { deployBackend: false, runMigrate: false, frontends: ['cac', 'platform'] },
+      ),
+    );
+    assert.match(out, /source ref {2}\(not required — frontend deploy uses a published artifact/);
+    // Provisioned app previews the artifact → sync → invalidate line.
+    assert.match(out, /would deploy cac from a published artifact → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
+    // Unprovisioned platform (absent from feEnv.frontends.apps) is reported as SKIP, not silently dropped.
+    assert.match(out, /would SKIP platform \(not provisioned\)/);
+    // Still read-only — no AWS call at all for frontends-only (no ECS in-flight check).
+    assert.equal(calls.length, 0, JSON.stringify(calls.map((c) => c.name)));
   });
 });
 
@@ -300,17 +279,78 @@ describe('--json output', () => {
         },
       },
       DescribeImagesCommand: {
-        imageDetails: [{ imageTags: [`release-v1-4-2-${sha.slice(0, 7)}-20260704120000-4242-a1b2c3`] }],
+        imageDetails: [{ imageTags: [`release-v1-4-2-${sha.slice(0, 7)}-20260704120000-4242-a1b2c3`, '1.4.2'] }],
       },
     });
     const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
-    const parsed = JSON.parse(out) as { image: { tag: string; sha: string } | null };
+    const parsed = JSON.parse(out) as { image: { tag: string; sha: string; ref: string; digest: string } | null };
     assert.ok(parsed.image);
     assert.equal(parsed.image?.sha, sha.slice(0, 7));
-    assert.match(parsed.image?.tag ?? '', /^release-v1-4-2-/);
+    assert.equal(parsed.image?.tag, '1.4.2');
+    assert.equal(parsed.image?.ref, `${env.ecr.registry}/${env.ecr.backendRepo}@sha256:${'d'.repeat(64)}`);
+    assert.equal(parsed.image?.digest, `sha256:${'d'.repeat(64)}`);
   });
 
-  it('status --json falls back to image: null when the live image lookup fails (e.g. no matching tag)', async () => {
+  it('status --json preserves an ECR tag outside the canonical version formats', async () => {
+    const { clients } = fakeClients({
+      DescribeServicesCommand: {
+        services: [{ taskDefinition: `${FAMILY}:42` }],
+      },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: {
+          containerDefinitions: [
+            { name: 'backend-api', image: `${env.ecr.registry}/${env.ecr.backendRepo}@sha256:${'e'.repeat(64)}` },
+          ],
+        },
+      },
+      DescribeImagesCommand: { imageDetails: [{ imageTags: ['staging-current'] }] },
+    });
+    const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as { image: { tag: string | null } | null };
+    assert.equal(parsed.image?.tag, 'staging-current');
+  });
+
+  it('status --json retains a task-definition image that has no digest', async () => {
+    const image = `${env.ecr.registry}/${env.ecr.backendRepo}:staging-current`;
+    const { clients } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: `${FAMILY}:42` }] },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: { containerDefinitions: [{ name: 'backend-api', image }] },
+      },
+    });
+    const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as {
+      image: { ref: string; digest: string | null; tag: string | null; sha: string | null } | null;
+    };
+    assert.deepEqual(parsed.image, { ref: image, digest: null, tag: null, sha: null });
+  });
+
+  it('status --json retains the immutable image ref when ECR tag lookup fails', async () => {
+    const digest = `sha256:${'f'.repeat(64)}`;
+    const image = `${env.ecr.registry}/${env.ecr.backendRepo}@${digest}`;
+    const { clients } = fakeClients({
+      DescribeServicesCommand: { services: [{ taskDefinition: `${FAMILY}:42` }] },
+      ListTasksCommand: { taskArns: [] },
+      DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
+      DescribeTaskDefinitionCommand: {
+        taskDefinition: { containerDefinitions: [{ name: 'backend-api', image }] },
+      },
+      DescribeImagesCommand: () => {
+        throw new Error('ECR unavailable');
+      },
+    });
+    const out = await captureStdout(() => showStatus(clients, env, true, { smokeFn: smokeGreen }));
+    const parsed = JSON.parse(out) as {
+      image: { ref: string; digest: string | null; tag: string | null; sha: string | null } | null;
+    };
+    assert.deepEqual(parsed.image, { ref: image, digest, tag: null, sha: null });
+  });
+
+  it('status --json falls back to image: null when the live task-definition image lookup fails', async () => {
     const { clients } = fakeClients({
       DescribeServicesCommand: {
         services: [
@@ -387,7 +427,7 @@ describe('--json output', () => {
       DescribeTargetGroupsCommand: { TargetGroups: [{ HealthCheckPath: '/healthz' }] },
       DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
       DescribeSecretCommand: {},
-      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: env.logs.backendGroup }] },
+      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: '/ecs/test-backend' }] },
     });
     const out = await captureStdout(() => runDoctor(clients, env, true, { smokeFn: smokeGreen }));
     const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ name: string; ok: boolean }> };
@@ -438,6 +478,7 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
       cwd: root,
     });
+    execFileSync('git', ['tag', 'v1.0.0'], { cwd: root });
     return root;
   }
 
@@ -452,7 +493,7 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
     ],
   };
 
-  it('deploy --dry-run (with migrate + a CONTRACT finding) mutates nothing and exits 1', async () => {
+  it('deploy --dry-run treats source-only CONTRACT findings as non-blocking hints', async () => {
     const root = appRepo(true);
     const savedExitCode = process.exitCode;
     try {
@@ -472,8 +513,9 @@ describe('runAction dispatch honors --dry-run end-to-end (the no-mutation promis
         true,
         JSON.stringify(calls.map((c) => c.name)),
       );
-      // The contract finding is a blocking condition -> machine-readable exit 1.
-      assert.equal(process.exitCode, 1);
+      // Dry-run cannot run the selected Flyway image without placing an ECS
+      // task. Only the real run's Flyway-Pending plan is authoritative.
+      assert.notEqual(process.exitCode, 1);
     } finally {
       process.exitCode = savedExitCode;
       rmSync(root, { recursive: true, force: true });
@@ -542,6 +584,8 @@ describe('command-mode deploy/migrate uses the clack reporter path, never Ink', 
     mkdirSync(join(root, 'backend/src/db/migrations'), { recursive: true });
     writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
     writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
+    mkdirSync(join(root, 'scripts'));
+    copyFileSync(IDENTITY_FIXTURE, join(root, 'scripts', 'deployment-identity.mjs'));
     // A clean, additive migration so the CI migration-safety preflight passes
     // (ok:true) without any interactive prompt and we reach the build step.
     writeFileSync(
@@ -553,6 +597,7 @@ describe('command-mode deploy/migrate uses the clack reporter path, never Ink', 
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
       cwd: root,
     });
+    execFileSync('git', ['tag', 'v1.0.0'], { cwd: root });
     return root;
   }
 
@@ -759,9 +804,15 @@ describe('dry-run migrate-only parity', () => {
           throw new Error('unavailable'); // clean-SQL fallback scan
         },
       });
-      await deployDryRun(clients, env, { kind: 'local', path: root }, { deployBackend: false, runMigrate: true });
+      const out = await captureStdout(() =>
+        deployDryRun(clients, env, { kind: 'local', path: root }, { deployBackend: false, runMigrate: true }),
+      );
       // In-flight is informational for migrate-only: no blocking exit code.
       assert.notEqual(process.exitCode, 1);
+      assert.match(
+        out,
+        /render Flyway task definition → validate task secrets → register fresh Flyway revision → RunTask → gate on exit 0/,
+      );
     } finally {
       process.exitCode = savedExitCode;
       rmSync(root, { recursive: true, force: true });
@@ -791,7 +842,7 @@ describe('--json red paths', () => {
       DescribeTargetGroupsCommand: { TargetGroups: [{ HealthCheckPath: '/healthz' }] },
       DescribeDBInstancesCommand: { DBInstances: [{ DBInstanceStatus: 'available' }] },
       DescribeSecretCommand: {},
-      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: env.logs.backendGroup }] },
+      DescribeLogGroupsCommand: { logGroups: [{ logGroupName: '/ecs/test-backend' }] },
     });
     const out = await captureStdout(() => runDoctor(clients, env, true, { smokeFn: smokeGreen }));
     const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ name: string; ok: boolean }> };

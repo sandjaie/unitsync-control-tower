@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ROOT, topScreen, pushScreen, popScreen, replaceTop, atRoot, breadcrumb,
-} from '../src/ui/shell/screen-stack.js';
+} from '../cli/src/ui/shell/screen-stack.js';
 
 describe('screen-stack', () => {
   it('starts at the menu root', () => {

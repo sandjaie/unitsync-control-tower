@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { rollbackPickerRows } from '../src/commands/rollback.js';
-import type { RevisionRow } from '../src/aws/ecs.js';
+import { rollbackPickerRows } from '../cli/src/commands/rollback.js';
+import type { RevisionRow } from '../backend/src/aws/ecs.js';
 
 const NOW = new Date('2026-07-05T00:00:00Z').getTime();
 const rev = (revision: number, isLive: boolean, imageSha: string | null, registeredAt: string | null): RevisionRow => ({

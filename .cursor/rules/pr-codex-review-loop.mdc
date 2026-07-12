@@ -1,0 +1,20 @@
+---
+description: PR ready-for-review mode and Codex review babysit loop
+alwaysApply: true
+---
+
+# Pull requests and Codex review
+
+## Opening PRs
+
+- After finishing implementation work, open the PR **ready for review** (not draft) so CI and Codex review start automatically.
+- Do not leave the PR in draft and wait for the user to click “Ready for review.”
+- If a PR was opened as draft by mistake, mark it ready before stopping.
+
+## Codex review loop
+
+- After the PR is open and ready, poll every **4–5 minutes** for Codex review activity (PR body reactions, issue comments, review comments).
+- Treat Codex review as **complete** when Codex leaves a **thumbs-up** reaction on the pull request body.
+- Once that thumbs-up is present and there are no outstanding Codex comments to fix, **merge into `develop` without asking the user**.
+- While waiting, if Codex posts review comments or findings, **patch them in the same PR**, push, and continue the loop until the thumbs-up appears (or the user stops you).
+- Do not ask the user to flip draft → ready, kick off Codex manually, or approve the merge after a clean Codex thumbs-up.

@@ -1,38 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { taggableRefOf, buildTargetsForSelection } from '../src/commands/build.js';
-import type { SourceRef } from '../src/build/source-ref.js';
-import { resolveEnv, type EnvConfig } from '../src/config/environments.js';
-import { captureReporter } from '../src/ui/deploy-view/reporter.js';
-import type { AwsClients } from '../src/aws/clients.js';
-import { ARTIFACTS_BUCKET } from '../src/config/environments.js';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { buildTargetsForSelection } from '../backend/src/commands/build.js';
+import type { SourceRef } from '../backend/src/build/source-ref.js';
+import { resolveEnv, type EnvConfig } from '../backend/src/config/environments.js';
+import { captureReporter } from '../cli/src/ui/deploy-view/reporter.js';
+import type { AwsClients } from '../backend/src/aws/clients.js';
+import { ARTIFACTS_BUCKET } from '../backend/src/config/environments.js';
 
-describe('taggableRefOf (maps a resolved SourceRef to deployTag\'s narrower TaggableRef)', () => {
-  it('maps every SourceRef kind to its correct TaggableRef, dropping sha/label but keeping the identifying field', () => {
-    const cases: Array<[SourceRef, ReturnType<typeof taggableRefOf>]> = [
-      [{ kind: 'develop', sha: 'a'.repeat(40), label: 'develop (tip)' }, { kind: 'develop' }],
-      [
-        { kind: 'release', tag: 'v1.4.2', sha: 'b'.repeat(40), label: 'v1.4.2' },
-        { kind: 'release', tag: 'v1.4.2' },
-      ],
-      [
-        { kind: 'branch', name: 'feature/foo', sha: 'c'.repeat(40), label: 'feature/foo' },
-        { kind: 'branch', name: 'feature/foo' },
-      ],
-      [
-        { kind: 'custom', value: 'deadbeef', sha: 'd'.repeat(40), label: 'deadbeef' },
-        { kind: 'custom', value: 'deadbeef' },
-      ],
-      [{ kind: 'local', path: '/some/path' }, { kind: 'local' }],
-    ];
-    for (const [ref, expected] of cases) {
-      assert.deepEqual(taggableRefOf(ref), expected);
-    }
-  });
-});
+const IDENTITY_FIXTURE = fileURLToPath(new URL('./fixtures/deployment-identity.mjs', import.meta.url));
 
 describe('buildTargetsForSelection (frontend routing)', () => {
   it('skips an unprovisioned frontend target (platform when absent from env config) without building or throwing', async () => {
@@ -75,6 +55,14 @@ describe('buildTargetsForSelection (frontend routing)', () => {
     mkdirSync(join(fixtureRoot, 'backend'));
     writeFileSync(join(fixtureRoot, 'backend', 'Dockerfile'), 'FROM scratch');
     writeFileSync(join(fixtureRoot, 'backend', 'flyway.Dockerfile'), 'FROM scratch');
+    mkdirSync(join(fixtureRoot, 'scripts'));
+    copyFileSync(IDENTITY_FIXTURE, join(fixtureRoot, 'scripts', 'deployment-identity.mjs'));
+    execFileSync('git', ['init', '-q', '-b', 'develop'], { cwd: fixtureRoot });
+    execFileSync('git', ['config', 'user.email', 't@t'], { cwd: fixtureRoot });
+    execFileSync('git', ['config', 'user.name', 't'], { cwd: fixtureRoot });
+    execFileSync('git', ['add', '.'], { cwd: fixtureRoot });
+    execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: fixtureRoot });
+    execFileSync('git', ['tag', 'v1.0.0'], { cwd: fixtureRoot });
     const sourceRef: SourceRef = { kind: 'local', path: fixtureRoot };
 
     const env: EnvConfig = {
@@ -96,6 +84,9 @@ describe('buildTargetsForSelection (frontend routing)', () => {
     let putKey: string | undefined;
     let putBucket: string | undefined;
     const fakeSend = (cmd: { constructor: { name: string }; input: { Key?: string; Bucket?: string } }) => {
+      if (cmd.constructor.name === 'HeadObjectCommand') {
+        return Promise.reject(Object.assign(new Error('not found'), { name: 'NotFound' }));
+      }
       if (cmd.constructor.name === 'PutObjectCommand') {
         putKey = cmd.input.Key;
         putBucket = cmd.input.Bucket;
@@ -108,9 +99,13 @@ describe('buildTargetsForSelection (frontend routing)', () => {
     const result = await buildTargetsForSelection(clients, env, ['platform'], sourceRef, env.key, reporter);
 
     assert.equal(result.frontends.length, 1);
+    assert.equal(result.frontends[0]?.target, 'platform');
+    assert.equal(result.frontends[0]?.version, '1.0.0');
+    assert.equal(result.frontends[0]?.artifactKey, 'frontend/platform/stg/1.0.0.tar.gz');
+    assert.ok((result.frontends[0]?.sizeBytes ?? 0) > 0);
     assert.ok(putKey, 'expected a PutObjectCommand to have been sent');
     assert.equal(putBucket, ARTIFACTS_BUCKET);
-    assert.match(putKey, /^frontend\/platform\/.*-staging\.tar\.gz$/);
+    assert.match(putKey, /^frontend\/platform\/stg\/1\.0\.0\.tar\.gz$/);
   });
 
   it('refuses a frontend-only build outside the app repo — no artifact uploaded', async () => {

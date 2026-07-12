@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { StatusSnapshot } from '../src/commands/status.js';
+import type { StatusSnapshot } from '../backend/src/commands/status.js';
 import {
   diffSnapshots,
   deriveEvents,
@@ -11,7 +11,7 @@ import {
   relativeAge,
   INITIAL_TRACKER,
   type StageTrackerState,
-} from '../src/ui/dashboard/snapshot-diff.js';
+} from '../cli/src/ui/dashboard/snapshot-diff.js';
 
 const ARN_A = 'arn:aws:ecs:ap-south-1:1:task/cluster/aaaa1111';
 const ARN_B = 'arn:aws:ecs:ap-south-1:1:task/cluster/bbbb2222';
@@ -36,7 +36,12 @@ function base(over: Partial<StatusSnapshot> = {}): StatusSnapshot {
         { path: 'readyz', url: 'u', status: 200, ok: true },
       ],
     },
-    image: { tag: 'develop-abc1234-20260705120000-1-aaaa', sha: 'abc1234' },
+    image: {
+      ref: `registry/backend@sha256:${'a'.repeat(64)}`,
+      digest: `sha256:${'a'.repeat(64)}`,
+      tag: 'develop-abc1234-20260705120000-1-aaaa',
+      sha: 'abc1234',
+    },
     frontends: [],
     fetchedAt: '2026-07-05T10:00:00.000Z',
     ...over,
@@ -54,7 +59,12 @@ describe('diffSnapshots', () => {
   it('classifies identity changes (taskDef, image) as identity', () => {
     const d1 = diffSnapshots(base(), svc({ taskDef: `${TD}:43` }));
     assert.equal(d1.get('service.taskDef'), 'identity');
-    const d2 = diffSnapshots(base(), base({ image: { tag: 'develop-d4e5f60-x', sha: 'd4e5f60' } }));
+    const d2 = diffSnapshots(base(), base({ image: {
+      ref: `registry/backend@sha256:${'b'.repeat(64)}`,
+      digest: `sha256:${'b'.repeat(64)}`,
+      tag: 'develop-d4e5f60-x',
+      sha: 'd4e5f60',
+    } }));
     assert.equal(d2.get('image'), 'identity');
   });
 
@@ -126,7 +136,12 @@ describe('deriveEvents', () => {
     const oneUnhealthy = base({
       service: { ...base().service, running: 1, taskDef: `${TD}:43` },
       tasks: [{ taskArn: ARN_A, lastStatus: 'RUNNING', health: 'UNKNOWN' }],
-      image: { tag: 'develop-d4e5f60-x', sha: 'd4e5f60' },
+      image: {
+        ref: `registry/backend@sha256:${'b'.repeat(64)}`,
+        digest: `sha256:${'b'.repeat(64)}`,
+        tag: 'develop-d4e5f60-x',
+        sha: 'd4e5f60',
+      },
       rds: { status: 'rebooting', endpoint: 'db.internal' },
       health: {
         ok: false,

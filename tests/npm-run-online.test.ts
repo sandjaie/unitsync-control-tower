@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { runNpmForTest } from '../src/build/frontends.js';
+import { runNpmForTest } from '../backend/src/build/frontends.js';
 
 describe('runNpm onLine', () => {
   it('forwards at least one output line from npm -v', async () => {

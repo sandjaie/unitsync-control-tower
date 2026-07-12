@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveEnv, frontendApp } from '../src/config/environments.js';
+import { resolveEnv, frontendApp } from '../backend/src/config/environments.js';
 
 test('staging CAC + Platform frontends are configured', () => {
   const env = resolveEnv('staging');

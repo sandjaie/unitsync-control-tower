@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { runForTest } from '../src/build/docker.js';
+import { runForTest } from '../backend/src/build/docker.js';
 
 describe('docker run onLine', () => {
   it('forwards child stdout lines to onLine', async () => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   makeScroll, reduceScroll, visibleWindow, visibleLines, atBottom,
   type ScrollState,
-} from '../src/ui/shell/log-buffer.js';
+} from '../cli/src/ui/shell/log-buffer.js';
 
 function press(s: ScrollState, kinds: ('scrollUp' | 'scrollDown' | 'pageUp' | 'pageDown')[], linesLength: number, height: number): ScrollState {
   return kinds.reduce((acc, kind) => reduceScroll(acc, { kind }, linesLength, height), s);

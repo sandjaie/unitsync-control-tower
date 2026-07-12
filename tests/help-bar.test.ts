@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { formatHints, HINT } from '../src/ui/help-bar.js';
+import { formatHints, HINT } from '../cli/src/ui/help-bar.js';
 
 describe('formatHints', () => {
   it('renders each hint as [keys] label, joined by a middot', () => {

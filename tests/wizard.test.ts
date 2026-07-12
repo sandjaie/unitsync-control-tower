@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildSourceRefOptions, toDeployPlan } from '../src/ui/wizard.js';
-import type { RefCatalog } from '../src/build/source-ref.js';
+import { buildSourceRefOptions, toDeployPlan } from '../cli/src/ui/wizard.js';
+import type { RefCatalog } from '../backend/src/build/source-ref.js';
 
 /**
  * pickSourceRef is the FIRST prompt in both the build and deploy/migrate

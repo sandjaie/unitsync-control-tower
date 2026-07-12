@@ -1,5 +1,5 @@
-import type { AwsClients } from '../src/aws/clients.js';
-import type { EnvConfig } from '../src/config/environments.js';
+import type { AwsClients } from '../backend/src/aws/clients.js';
+import type { EnvConfig } from '../backend/src/config/environments.js';
 
 /**
  * Drop clack UI output from stdout for the whole test file (UCT-12): the
@@ -52,6 +52,11 @@ export function testEnv(): EnvConfig {
       flywayTaskFamily: 'flyway-family',
       backendContainer: 'backend-api',
       flywayContainer: 'flyway-migrate',
+      executionRoleArn: 'arn:aws:iam::111111111111:role/ecs-execution',
+      taskRoleArn: 'arn:aws:iam::111111111111:role/ecs-task',
+      taskCpu: '512',
+      taskMemory: '1024',
+      containerPort: 3000,
     },
     rds: {
       instanceId: 'test-db',
@@ -59,16 +64,48 @@ export function testEnv(): EnvConfig {
       port: 5432,
       database: 'unitsync',
       user: 'app',
+      passwordSecretArn:
+        'arn:aws:secretsmanager:ap-south-1:111111111111:secret:test/database-password-abc123',
+    },
+    redis: { endpoint: 'test-redis.example.internal', port: 6379 },
+    storage: {
+      mediaBucket: 'test-media',
+      uploadsBucket: 'test-uploads',
+      reportsBucket: 'test-reports',
     },
     network: {
       subnets: ['subnet-1'],
       securityGroups: ['sg-1'],
       assignPublicIp: 'ENABLED',
     },
-    logs: { backendGroup: '/ecs/test-backend' },
-    secrets: { runtime: '/test/runtime' },
+    logs: {
+      backendGroupArn: 'arn:aws:logs:ap-south-1:111111111111:log-group:/ecs/test-backend',
+      flywayGroupArn: 'arn:aws:logs:ap-south-1:111111111111:log-group:/ecs/test-flyway',
+    },
+    secrets: {
+      runtimeArn: 'arn:aws:secretsmanager:ap-south-1:111111111111:secret:test/runtime-abc123',
+      runtimeKeys: [
+        'WHATSAPP_APP_SECRET',
+        'WHATSAPP_VERIFY_TOKEN',
+        'WHATSAPP_ACCESS_TOKEN',
+        'WHATSAPP_APP_ID',
+        'WHATSAPP_BUSINESS_ACCOUNT_ID',
+        'WHATSAPP_PHONE_NUMBER_ID',
+        'PLATFORM_TOTP_ENCRYPTION_KEY',
+        'INTERNAL_OPS_TOKEN',
+      ],
+      databaseUrlArn:
+        'arn:aws:secretsmanager:ap-south-1:111111111111:secret:test/database-url-abc123',
+      redisAuthTokenArn:
+        'arn:aws:secretsmanager:ap-south-1:111111111111:secret:test/redis-auth-abc123',
+    },
+    parameters: { whatsappPublicPhoneE164: '/test/config/WHATSAPP_PUBLIC_PHONE_E164' },
     alb: { targetGroupArn: 'arn:aws:elasticloadbalancing:...:targetgroup/test/1' },
-    api: { baseHost: 'api.test.example' },
+    api: {
+      baseHost: 'api.test.example',
+      baseDomain: 'test.example',
+      platformAdminHost: 'platform.test.example',
+    },
     frontends: { deployEnabled: false, apps: {} },
   };
 }
@@ -124,6 +161,7 @@ export function fakeClients(handlers: Record<string, Handler | Handler[]>): {
     elb: client,
     rds: client,
     secrets: client,
+    ssm: client,
     sts: client,
   } as unknown as AwsClients;
 
