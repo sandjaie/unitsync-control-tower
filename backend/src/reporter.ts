@@ -5,7 +5,21 @@
  * Feature: UnitSync control tower shared backend.
  */
 
-export type DeployStage = 'build' | 'sync' | 'invalidate' | 'migration-plan' | 'migration-safety' | 'secret-preflight' | 'migrate' | 'register' | 'roll' | 'verify' | 'smoke' | 'prune';
+export type DeployStage =
+  | 'build'
+  | 'preflight'
+  | 'download'
+  | 'sync'
+  | 'invalidate'
+  | 'migration-plan'
+  | 'migration-safety'
+  | 'secret-preflight'
+  | 'migrate'
+  | 'register'
+  | 'roll'
+  | 'verify'
+  | 'smoke'
+  | 'prune';
 export type NoteKind = 'migration-safety' | 'info' | 'warn';
 
 export interface DeployReporter {

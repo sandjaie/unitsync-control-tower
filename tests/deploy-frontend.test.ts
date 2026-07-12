@@ -96,20 +96,19 @@ test('preflight reports per-check progress under one spinner (no static freeze)'
   const { reporter, events } = captureReporter();
   await deployFrontendFromArtifact(clients, env, { app: 'cac', artifactKey: ARTIFACT_KEY }, { reporter });
 
-  // One spinner opens (stageStart 'build'), then a progress line per preflight
+  // One spinner opens (stageStart 'preflight'), then a progress line per preflight
   // check — this is what stops the "Preflight cac…" line from freezing.
-  const progress = events.filter((e) => e.t === 'progress' && e.stage === 'build');
+  const progress = events.filter((e) => e.t === 'progress' && e.stage === 'preflight');
   assert.equal(progress.length, 3);
   assert.match((progress[0] as { detail: string }).detail, /verifying AWS account/i);
   assert.match((progress[1] as { detail: string }).detail, /checking bucket/i);
   assert.match((progress[2] as { detail: string }).detail, /checking CloudFront/i);
 });
 
-test('preflight closes its spinner before artifact download reuses the build stage', async () => {
+test('preflight closes its spinner before artifact download starts', async () => {
   const env = resolveEnv('staging');
   // All three preflight checks pass; GetObject then rejects so download fails.
-  // We only care that preflight emitted a 'done' on the 'build' stage BEFORE
-  // download's own 'start' — proving the preflight spinner is stopped.
+  // We only care that preflight emitted a 'done' BEFORE download's own 'start'.
   const clients = {
     sts: { send: () => Promise.resolve({ Account: '928747699841' }) },
     s3: {
@@ -132,13 +131,13 @@ test('preflight closes its spinner before artifact download reuses the build sta
   await deployFrontendFromArtifact(clients, env, { app: 'cac', artifactKey: ARTIFACT_KEY }, { reporter });
 
   const preflightStartIdx = events.findIndex(
-    (e) => e.t === 'start' && e.stage === 'build' && /Preflight/i.test(e.label),
+    (e) => e.t === 'start' && e.stage === 'preflight' && /Preflight/i.test(e.label),
   );
   const preflightDoneIdx = events.findIndex(
-    (e) => e.t === 'done' && e.stage === 'build' && /Preflight/i.test(e.summary),
+    (e) => e.t === 'done' && e.stage === 'preflight' && /Preflight/i.test(e.summary),
   );
   const downloadStartIdx = events.findIndex(
-    (e) => e.t === 'start' && e.stage === 'build' && /Downloading artifact/i.test(e.label),
+    (e) => e.t === 'start' && e.stage === 'download' && /Downloading artifact/i.test(e.label),
   );
   assert.ok(preflightStartIdx >= 0, 'preflight must open a spinner');
   assert.ok(preflightDoneIdx > preflightStartIdx, 'preflight must close the spinner it opened');
@@ -276,7 +275,7 @@ test('deployFrontendFromArtifact: a HeadObject throw right after a successful do
   });
 
   assert.equal(result.ok, false);
-  assert.equal(result.failedStage, 'build');
+  assert.equal(result.failedStage, 'download');
 
   const after = readdirSync(tmpdir()).filter((n) => n.startsWith('uct-artifact-') && !before.has(n));
   assert.deepEqual(after, [], 'no new uct-artifact- temp dir should survive the call');

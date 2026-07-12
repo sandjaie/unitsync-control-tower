@@ -160,7 +160,7 @@
     <h1>UnitSync Control Tower</h1>
     <p><strong>Point-in-time snapshot</strong> — not a source of truth. Regenerate with <code>npm run analyze:code-health</code> before acting on findings.</p>
     <p>Repository code-health analysis: dead / unused / unwanted code, AST complexity hotspots, and reduction recommendations. Static TypeScript AST + import-graph scan (no runtime execution).</p>
-    <div class="meta">Generated 2026-07-12T15:31:15.547Z · 240 files · 29,876 lines · regenerate before acting</div>
+    <div class="meta">Generated 2026-07-12T16:39:19.666Z · 240 files · 29,708 lines · regenerate before acting</div>
     <nav class="toc">
       <a href="#summary">Summary</a>
       <a href="#recommendations">Recommendations</a>
@@ -182,8 +182,8 @@
         <div class="card"><div class="n">240</div><div class="l">Files scanned</div></div>
         <div class="card"><div class="n">0</div><div class="l">Orphan modules</div></div>
         <div class="card"><div class="n">0</div><div class="l">Dead / unused exports</div></div>
-        <div class="card"><div class="n">69</div><div class="l">Over-exported locals</div></div>
-        <div class="card"><div class="n">103</div><div class="l">Product complexity hits</div></div>
+        <div class="card"><div class="n">68</div><div class="l">Over-exported locals</div></div>
+        <div class="card"><div class="n">102</div><div class="l">Product complexity hits</div></div>
         <div class="card"><div class="n">0</div><div class="l">Product duplicates</div></div>
         <div class="card"><div class="n">0</div><div class="l">Unused deps</div></div>
         <div class="card"><div class="n">2</div><div class="l">Debt markers</div></div>
@@ -192,7 +192,7 @@
       <table>
         <thead><tr><th>Area</th><th>Files</th><th>Lines</th></tr></thead>
         <tbody>
-          <tr><td>tests</td><td class="mono">57</td><td class="mono">9,187</td></tr><tr><td>web</td><td class="mono">88</td><td class="mono">7,121</td></tr><tr><td>backend</td><td class="mono">31</td><td class="mono">6,195</td></tr><tr><td>cli</td><td class="mono">53</td><td class="mono">5,277</td></tr><tr><td>scripts</td><td class="mono">10</td><td class="mono">2,013</td></tr><tr><td>other</td><td class="mono">1</td><td class="mono">83</td></tr>
+          <tr><td>tests</td><td class="mono">57</td><td class="mono">9,162</td></tr><tr><td>web</td><td class="mono">88</td><td class="mono">7,122</td></tr><tr><td>backend</td><td class="mono">31</td><td class="mono">6,079</td></tr><tr><td>cli</td><td class="mono">53</td><td class="mono">5,249</td></tr><tr><td>scripts</td><td class="mono">10</td><td class="mono">2,013</td></tr><tr><td>other</td><td class="mono">1</td><td class="mono">83</td></tr>
         </tbody>
       </table>
     </section>
@@ -207,7 +207,7 @@
       </table>
       <h3>Suggested refactor order</h3>
       <ol>
-        <li>Split the current top complexity hotspots (<code>BuildHistory</code>, <code>ListPicker</code>, <code>SourceRefPicker</code>, <code>DeployView</code>, <code>DeployLauncher</code>) into pure stage helpers.</li>
+        <li>Split the current top complexity hotspots (<code>deployDryRun</code>, <code>BuildHistory</code>, <code>ListPicker</code>, <code>SourceRefPicker</code>, <code>DeployView</code>) into pure stage helpers.</li>
 
 
         <li>Optionally enable ESLint <code>complexity</code> / max-lines-per-function as warn-only for new code.</li>
@@ -227,7 +227,7 @@
     </section>
 
     <section id="over-exports">
-      <h2>Over-exported locals <span class="count">69</span></h2>
+      <h2>Over-exported locals <span class="count">68</span></h2>
       <p class="lead">Symbols marked <code>export</code> but only referenced inside their defining module (or unused shadcn kit surface). Not dead — candidates to drop <code>export</code> / thin kits. Severity <code>info</code> = reserved shadcn primitives.</p>
       <table>
         <thead><tr><th>Severity</th><th>Symbol</th><th>Kind</th><th>Location</th><th>Notes</th></tr></thead>
@@ -241,7 +241,6 @@
 <tr><td><span class="sev sev-info">info</span></td><td><code>BuildTarget</code></td><td>interface</td><td><code>backend/src/build/docker.ts:29</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>ArtifactMetadata</code></td><td>interface</td><td><code>backend/src/build/frontend-artifact.ts:29</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>GitHubRefCatalog</code></td><td>interface</td><td><code>backend/src/build/source-ref.ts:188</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
-<tr><td><span class="sev sev-info">info</span></td><td><code>FrontendDeployInput</code></td><td>interface</td><td><code>backend/src/commands/deploy-frontend.ts:42</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>RollServiceAndWatchStageResult</code></td><td>interface</td><td><code>backend/src/commands/deploy-stages.ts:71</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>DeployInput</code></td><td>interface</td><td><code>backend/src/commands/deploy.ts:39</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>DoctorReport</code></td><td>interface</td><td><code>backend/src/commands/doctor.ts:24</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
@@ -306,23 +305,23 @@
     </section>
 
     <section id="complexity">
-      <h2>AST complexity hotspots (product) <span class="count">103</span></h2>
+      <h2>AST complexity hotspots (product) <span class="count">102</span></h2>
       <p class="lead">Cyclomatic complexity from AST control-flow nodes (<code>if</code>/<code>for</code>/<code>case</code>/<code>&&</code>/<code>||</code>/<code>??</code>/<code>catch</code>/ternary). Score = complexity×2 + LOC/20 + nest + max(0, params−4). Threshold: complexity ≥ 10, LOC ≥ 80, nest ≥ 8, or score ≥ 20. Analysis/tooling scripts listed separately below.</p>
       <table>
         <thead><tr><th>Score</th><th>Complexity</th><th>LOC</th><th>Nest</th><th>Params</th><th>Symbol</th><th>Location</th></tr></thead>
         <tbody>
-          <tr><td><span class="pill">48</span></td><td><span class="mono">17</span></td><td><span class="mono">151</span></td><td><span class="mono">7</span></td><td><span class="mono">0</span></td><td><code>BuildHistory</code></td><td><code>web/src/components/build-history.tsx:24</code></td></tr>
+          <tr><td><span class="pill">49</span></td><td><span class="mono">18</span></td><td><span class="mono">89</span></td><td><span class="mono">8</span></td><td><span class="mono">5</span></td><td><code>deployDryRun</code></td><td><code>cli/src/commands/dry-run.ts:26</code></td></tr>
+<tr><td><span class="pill">48</span></td><td><span class="mono">17</span></td><td><span class="mono">151</span></td><td><span class="mono">7</span></td><td><span class="mono">0</span></td><td><code>BuildHistory</code></td><td><code>web/src/components/build-history.tsx:24</code></td></tr>
 <tr><td><span class="pill">43</span></td><td><span class="mono">16</span></td><td><span class="mono">48</span></td><td><span class="mono">9</span></td><td><span class="mono">1</span></td><td><code>ListPicker</code></td><td><code>cli/src/ui/list-picker/ListPicker.tsx:21</code></td></tr>
 <tr><td><span class="pill">43</span></td><td><span class="mono">16</span></td><td><span class="mono">94</span></td><td><span class="mono">7</span></td><td><span class="mono">1</span></td><td><code>SourceRefPicker</code></td><td><code>web/src/components/source-ref-picker.tsx:26</code></td></tr>
 <tr><td><span class="pill">43</span></td><td><span class="mono">15</span></td><td><span class="mono">99</span></td><td><span class="mono">9</span></td><td><span class="mono">1</span></td><td><code>DeployView</code></td><td><code>cli/src/ui/deploy-view/DeployView.tsx:35</code></td></tr>
 <tr><td><span class="pill">42</span></td><td><span class="mono">15</span></td><td><span class="mono">122</span></td><td><span class="mono">6</span></td><td><span class="mono">0</span></td><td><code>DeployLauncher</code></td><td><code>web/src/components/deploy-launcher.tsx:29</code></td></tr>
 <tr><td><span class="pill">42</span></td><td><span class="mono">14</span></td><td><span class="mono">94</span></td><td><span class="mono">8</span></td><td><span class="mono">6</span></td><td><code>buildTargetsForSelection</code></td><td><code>backend/src/commands/build.ts:190</code></td></tr>
-<tr><td><span class="pill">41</span></td><td><span class="mono">16</span></td><td><span class="mono">56</span></td><td><span class="mono">4</span></td><td><span class="mono">7</span></td><td><code>runDeployWithBuiltImages</code></td><td><code>backend/src/commands/deploy-orchestration.ts:135</code></td></tr>
+<tr><td><span class="pill">41</span></td><td><span class="mono">16</span></td><td><span class="mono">56</span></td><td><span class="mono">4</span></td><td><span class="mono">7</span></td><td><code>runDeployWithBuiltImages</code></td><td><code>backend/src/commands/deploy-orchestration.ts:132</code></td></tr>
 <tr><td><span class="pill">40</span></td><td><span class="mono">17</span></td><td><span class="mono">28</span></td><td><span class="mono">5</span></td><td><span class="mono">2</span></td><td><code>runningTasks</code></td><td><code>backend/src/aws/status.ts:66</code></td></tr>
 <tr><td><span class="pill">39</span></td><td><span class="mono">15</span></td><td><span class="mono">61</span></td><td><span class="mono">6</span></td><td><span class="mono">3</span></td><td><code>waitServiceStable</code></td><td><code>backend/src/aws/ecs.ts:435</code></td></tr>
 <tr><td><span class="pill">39</span></td><td><span class="mono">15</span></td><td><span class="mono">74</span></td><td><span class="mono">6</span></td><td><span class="mono">3</span></td><td><code>syncDir</code></td><td><code>backend/src/aws/s3.ts:114</code></td></tr>
 <tr><td><span class="pill">38</span></td><td><span class="mono">16</span></td><td><span class="mono">33</span></td><td><span class="mono">5</span></td><td><span class="mono">1</span></td><td><code>defaultExecute</code></td><td><code>web/src/lib/operation-run-manager.ts:281</code></td></tr>
-<tr><td><span class="pill">38</span></td><td><span class="mono">14</span></td><td><span class="mono">77</span></td><td><span class="mono">6</span></td><td><span class="mono">5</span></td><td><code>deployDryRun</code></td><td><code>cli/src/commands/dry-run.ts:26</code></td></tr>
 <tr><td><span class="pill">37</span></td><td><span class="mono">10</span></td><td><span class="mono">58</span></td><td><span class="mono">15</span></td><td><span class="mono">2</span></td><td><code>useDashboardPoll</code></td><td><code>cli/src/ui/dashboard/use-dashboard-poll.ts:37</code></td></tr>
 <tr><td><span class="pill">36</span></td><td><span class="mono">12</span></td><td><span class="mono">59</span></td><td><span class="mono">10</span></td><td><span class="mono">1</span></td><td><code>splitSqlStatements</code></td><td><code>backend/src/commands/migration-safety.ts:312</code></td></tr>
 <tr><td><span class="pill">36</span></td><td><span class="mono">12</span></td><td><span class="mono">134</span></td><td><span class="mono">6</span></td><td><span class="mono">1</span></td><td><code>DeployHistory</code></td><td><code>web/src/components/deploy-history.tsx:21</code></td></tr>
@@ -334,19 +333,18 @@
 <tr><td><span class="pill">33</span></td><td><span class="mono">13</span></td><td><span class="mono">35</span></td><td><span class="mono">6</span></td><td><span class="mono">0</span></td><td><code>reconcileAll</code></td><td><code>web/src/lib/operation-run-manager.ts:158</code></td></tr>
 <tr><td><span class="pill">33</span></td><td><span class="mono">12</span></td><td><span class="mono">88</span></td><td><span class="mono">5</span></td><td><span class="mono">4</span></td><td><code>deployBackend</code></td><td><code>backend/src/commands/deploy.ts:98</code></td></tr>
 <tr><td><span class="pill">33</span></td><td><span class="mono">10</span></td><td><span class="mono">88</span></td><td><span class="mono">7</span></td><td><span class="mono">6</span></td><td><code>buildBackendImages</code></td><td><code>backend/src/commands/build.ts:100</code></td></tr>
-<tr><td><span class="pill">32</span></td><td><span class="mono">11</span></td><td><span class="mono">97</span></td><td><span class="mono">6</span></td><td><span class="mono">4</span></td><td><code>deployFrontendFromArtifactImpl</code></td><td><code>backend/src/commands/deploy-frontend.ts:186</code></td></tr>
+<tr><td><span class="pill">32</span></td><td><span class="mono">11</span></td><td><span class="mono">97</span></td><td><span class="mono">6</span></td><td><span class="mono">4</span></td><td><code>deployFrontendFromArtifactImpl</code></td><td><code>backend/src/commands/deploy-frontend.ts:59</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">12</span></td><td><span class="mono">50</span></td><td><span class="mono">5</span></td><td><span class="mono">2</span></td><td><code>reduceDeployEvent</code></td><td><code>cli/src/ui/deploy-view/deploy-state.ts:76</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">12</span></td><td><span class="mono">93</span></td><td><span class="mono">3</span></td><td><span class="mono">1</span></td><td><code>BackendReleaseCard</code></td><td><code>web/src/components/deploy/backend-release-card.tsx:27</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">11</span></td><td><span class="mono">87</span></td><td><span class="mono">4</span></td><td><span class="mono">5</span></td><td><code>runFlywayTask</code></td><td><code>backend/src/aws/ecs.ts:317</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">11</span></td><td><span class="mono">50</span></td><td><span class="mono">6</span></td><td><span class="mono">5</span></td><td><code>scanPendingMigrations</code></td><td><code>backend/src/commands/migration-safety.ts:141</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">11</span></td><td><span class="mono">70</span></td><td><span class="mono">6</span></td><td><span class="mono">3</span></td><td><code>deploy</code></td><td><code>backend/src/control-tower.ts:185</code></td></tr>
-<tr><td><span class="pill">31</span></td><td><span class="mono">10</span></td><td><span class="mono">108</span></td><td><span class="mono">6</span></td><td><span class="mono">4</span></td><td><code>deployFrontends</code></td><td><code>backend/src/commands/deploy-frontend.ts:48</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">10</span></td><td><span class="mono">47</span></td><td><span class="mono">9</span></td><td><span class="mono">4</span></td><td><code>createRolloutReporter</code></td><td><code>backend/src/commands/deploy-stages.ts:342</code></td></tr>
 <tr><td><span class="pill">31</span></td><td><span class="mono">9</span></td><td><span class="mono">67</span></td><td><span class="mono">7</span></td><td><span class="mono">7</span></td><td><code>verifyRolloutSettledStage</code></td><td><code>backend/src/commands/deploy-stages.ts:128</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">13</span></td><td><span class="mono">39</span></td><td><span class="mono">3</span></td><td><span class="mono">1</span></td><td><code>OverviewMetrics</code></td><td><code>web/src/components/overview/overview-metrics.tsx:16</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">12</span></td><td><span class="mono">77</span></td><td><span class="mono">3</span></td><td><span class="mono">1</span></td><td><code>FrontendAppPanel</code></td><td><code>web/src/components/deploy/frontend-app-panel.tsx:29</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">11</span></td><td><span class="mono">22</span></td><td><span class="mono">7</span></td><td><span class="mono">1</span></td><td><code>latestReleaseTag</code></td><td><code>backend/src/build/source-ref.ts:268</code></td></tr>
-<tr><td><span class="pill">30</span></td><td><span class="mono">10</span></td><td><span class="mono">39</span></td><td><span class="mono">8</span></td><td><span class="mono">5</span></td><td><code>runDeployOrMigrate</code></td><td><code>cli/src/ui/shell/run-deploy-or-migrate.ts:41</code></td></tr>
+<tr><td><span class="pill">30</span></td><td><span class="mono">10</span></td><td><span class="mono">39</span></td><td><span class="mono">8</span></td><td><span class="mono">5</span></td><td><code>runDeployOrMigrate</code></td><td><code>cli/src/ui/shell/run-deploy-or-migrate.ts:37</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">9</span></td><td><span class="mono">50</span></td><td><span class="mono">7</span></td><td><span class="mono">7</span></td><td><code>runSmokeWithRollbackStage</code></td><td><code>backend/src/commands/deploy-stages.ts:196</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">9</span></td><td><span class="mono">31</span></td><td><span class="mono">11</span></td><td><span class="mono">0</span></td><td><code>tick</code></td><td><code>cli/src/ui/dashboard/use-dashboard-poll.ts:51</code></td></tr>
 <tr><td><span class="pill">30</span></td><td><span class="mono">9</span></td><td><span class="mono">95</span></td><td><span class="mono">8</span></td><td><span class="mono">1</span></td><td><code>SidebarProvider</code></td><td><code>web/src/components/ui/sidebar.tsx:55</code></td></tr>
@@ -357,6 +355,7 @@
 <tr><td><span class="pill">29</span></td><td><span class="mono">10</span></td><td><span class="mono">28</span></td><td><span class="mono">8</span></td><td><span class="mono">1</span></td><td><code>TextInputScreen</code></td><td><code>cli/src/ui/shell/TextInputScreen.tsx:12</code></td></tr>
 <tr><td><span class="pill">28</span></td><td><span class="mono">12</span></td><td><span class="mono">31</span></td><td><span class="mono">3</span></td><td><span class="mono">1</span></td><td><code>buildFrontendDeployAuditRecord</code></td><td><code>backend/src/audit.ts:103</code></td></tr>
 <tr><td><span class="pill">28</span></td><td><span class="mono">12</span></td><td><span class="mono">19</span></td><td><span class="mono">4</span></td><td><span class="mono">3</span></td><td><code>diffServiceFields</code></td><td><code>cli/src/ui/dashboard/snapshot-diff.ts:52</code></td></tr>
+<tr><td><span class="pill">28</span></td><td><span class="mono">10</span></td><td><span class="mono">42</span></td><td><span class="mono">5</span></td><td><span class="mono">5</span></td><td><code>handleMigrateOrDeployAction</code></td><td><code>cli/src/commands/run-action-handlers.ts:147</code></td></tr>
 <tr><td><span class="pill">28</span></td><td><span class="mono">9</span></td><td><span class="mono">51</span></td><td><span class="mono">5</span></td><td><span class="mono">7</span></td><td><code>rollServiceAndWatchStage</code></td><td><code>backend/src/commands/deploy-stages.ts:76</code></td></tr>
 <tr><td><span class="pill">28</span></td><td><span class="mono">9</span></td><td><span class="mono">44</span></td><td><span class="mono">8</span></td><td><span class="mono">1</span></td><td><code>SourceRefScreen</code></td><td><code>cli/src/ui/shell/SourceRefScreen.tsx:18</code></td></tr>
 <tr><td><span class="pill">28</span></td><td><span class="mono">9</span></td><td><span class="mono">44</span></td><td><span class="mono">6</span></td><td><span class="mono">6</span></td><td><code>startOperation</code></td><td><code>web/src/lib/operation-run-manager.ts:72</code></td></tr>

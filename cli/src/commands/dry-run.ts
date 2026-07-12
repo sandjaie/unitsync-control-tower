@@ -31,21 +31,31 @@ export async function deployDryRun(
   _options: { allowContractMigrations?: boolean } = {},
 ): Promise<void> {
   const frontends = plan.frontends ?? [];
-  const root = await materializeSourceRef(sourceRef);
-  assertAppRepo(root);
-  const sha = gitSha(root);
-  const targets = buildTargets(env);
-  const wouldBuild = [
-    ...(plan.deployBackend ? [`backend (${targets.backend.dockerfile}, context repo-root)`] : []),
-    ...(plan.runMigrate ? [`flyway (${targets.flyway.dockerfile}, context backend/)`] : []),
-  ];
+  // Frontend deploy is artifact-only — no source materialize / vite rebuild.
+  // Only backend/migrate previews need a resolved worktree + git SHA.
+  const needsSource = plan.deployBackend || plan.runMigrate;
+  const lines: string[] = [];
 
-  const lines: string[] = [
-    `source ref  ${sourceRefLabel(sourceRef)}`,
-    `repo        ${root}`,
-    `git sha     ${sha}`,
-    `would build ${wouldBuild.join(' + ')} → push to ${env.ecr.registry}`,
-  ];
+  if (needsSource) {
+    const root = await materializeSourceRef(sourceRef);
+    assertAppRepo(root);
+    const sha = gitSha(root);
+    const targets = buildTargets(env);
+    const wouldBuild = [
+      ...(plan.deployBackend ? [`backend (${targets.backend.dockerfile}, context repo-root)`] : []),
+      ...(plan.runMigrate ? [`flyway (${targets.flyway.dockerfile}, context backend/)`] : []),
+    ];
+    lines.push(
+      `source ref  ${sourceRefLabel(sourceRef)}`,
+      `repo        ${root}`,
+      `git sha     ${sha}`,
+      `would build ${wouldBuild.join(' + ')} → push to ${env.ecr.registry}`,
+    );
+  } else {
+    lines.push(
+      'source ref  (not required — frontend deploy uses a published artifact, not a rebuild)',
+    );
+  }
 
   // Blocking conditions set a failure exit code so a CI wrapper can use the
   // preview as a machine preflight without scraping text.
@@ -53,19 +63,21 @@ export async function deployDryRun(
 
   if (plan.runMigrate) lines.push('migration   the real run asks the selected Flyway image which migrations are Pending');
 
-  try {
-    const live = await assertNoRolloutInFlight(clients, env);
-    lines.push(`service     settled on ${shortArn(live)} — a deploy would capture it as the revert target`);
-  } catch (e) {
-    if (plan.deployBackend) {
-      blocking = true;
-      lines.push(`service     BLOCKING — a deploy would refuse: ${(e as Error).message}`);
-    } else {
-      // Parity with reality: migrate-only deliberately has NO in-flight guard
-      // (no UpdateService to arbitrate; Flyway holds its own DB lock).
-      lines.push(
-        `service     (informational — migrate-only does not refuse): ${(e as Error).message}`,
-      );
+  if (needsSource) {
+    try {
+      const live = await assertNoRolloutInFlight(clients, env);
+      lines.push(`service     settled on ${shortArn(live)} — a deploy would capture it as the revert target`);
+    } catch (e) {
+      if (plan.deployBackend) {
+        blocking = true;
+        lines.push(`service     BLOCKING — a deploy would refuse: ${(e as Error).message}`);
+      } else {
+        // Parity with reality: migrate-only deliberately has NO in-flight guard
+        // (no UpdateService to arbitrate; Flyway holds its own DB lock).
+        lines.push(
+          `service     (informational — migrate-only does not refuse): ${(e as Error).message}`,
+        );
+      }
     }
   }
 
@@ -76,7 +88,7 @@ export async function deployDryRun(
         (plan.runMigrate ? 'run the Flyway hard gate → ' : '') +
         'register owned backend revision → roll with circuit breaker → verify settled → smoke → prune',
     );
-  } else {
+  } else if (plan.runMigrate) {
     lines.push(
       'would then  render Flyway task definition → validate task secrets → ' +
         'register fresh Flyway revision → RunTask → gate on exit 0',

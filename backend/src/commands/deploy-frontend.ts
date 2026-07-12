@@ -20,7 +20,7 @@ import { downloadAndUnpack } from '../aws/artifacts.js';
 import { silentReporter, type DeployReporter } from '../reporter.js';
 import { recordAudit, buildFrontendDeployAuditRecord } from '../audit.js';
 
-export type FrontendFailedStage = 'gate' | 'preflight' | 'build' | 'sync' | 'invalidate';
+export type FrontendFailedStage = 'gate' | 'preflight' | 'download' | 'sync' | 'invalidate';
 
 export interface FrontendDeployResult {
   readonly key: FrontendAppKey;
@@ -75,21 +75,21 @@ async function deployFrontendFromArtifactImpl(
   }
 
   // ── preflight (before any download) ──
-  reporter.stageStart('build', `Preflight ${key}`);
+  reporter.stageStart('preflight', `Preflight ${key}`);
   try {
-    reporter.stageProgress('build', `Preflight ${key}: verifying AWS account ${env.accountId}`);
+    reporter.stageProgress('preflight', `Preflight ${key}: verifying AWS account ${env.accountId}`);
     await assertAccount(clients, env);
-    reporter.stageProgress('build', `Preflight ${key}: checking bucket ${app.bucket}`);
+    reporter.stageProgress('preflight', `Preflight ${key}: checking bucket ${app.bucket}`);
     await headBucket(clients, app.bucket);
-    reporter.stageProgress('build', `Preflight ${key}: checking CloudFront ${app.distributionId}`);
+    reporter.stageProgress('preflight', `Preflight ${key}: checking CloudFront ${app.distributionId}`);
     await assertDistribution(clients, app.distributionId);
-    reporter.stageDone('build', `Preflight ${key}: ok`);
+    reporter.stageDone('preflight', `Preflight ${key}: ok`);
   } catch (e) {
-    reporter.stageFailed('build', (e as Error).message);
+    reporter.stageFailed('preflight', (e as Error).message);
     return { key, ok: false, failedStage: 'preflight', reason: (e as Error).message };
   }
 
-  // ── download + unpack (replaces build) ──
+  // ── download + unpack ──
   // outDir is assigned by downloadAndUnpack and then used all the way through
   // sync/invalidate below — the outer try/finally now STARTS here (rather than
   // after this block) so any throw between a successful downloadAndUnpack and
@@ -100,14 +100,14 @@ async function deployFrontendFromArtifactImpl(
   try {
     let stamp: string | null;
     try {
-      reporter.stageStart('build', `Downloading artifact ${artifactKey}`);
+      reporter.stageStart('download', `Downloading artifact ${artifactKey}`);
       outDir = await downloadAndUnpack(clients, artifactKey);
       const { metadata } = await headObject(clients, ARTIFACTS_BUCKET, artifactKey);
       stamp = metadata['uct-version'] ?? null;
-      reporter.stageDone('build', `Unpacked ${artifactKey}`);
+      reporter.stageDone('download', `Unpacked ${artifactKey}`);
     } catch (e) {
-      reporter.stageFailed('build', (e as Error).message);
-      return { key, ok: false, failedStage: 'build', reason: (e as Error).message };
+      reporter.stageFailed('download', (e as Error).message);
+      return { key, ok: false, failedStage: 'download', reason: (e as Error).message };
     }
     const unpackedDir = outDir;
 

@@ -178,62 +178,39 @@ describe('--dry-run previews issue no mutating calls', () => {
     }
   });
 
-  it('deployDryRun previews a frontends-only plan (provisioned build/sync/invalidate, unprovisioned skipped)', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'uct-fedry-'));
-    try {
-      mkdirSync(join(root, 'backend'), { recursive: true });
-      writeFileSync(join(root, 'backend/Dockerfile'), 'FROM scratch\n');
-      writeFileSync(join(root, 'backend/flyway.Dockerfile'), 'FROM scratch\n');
-      execFileSync('git', ['init', '-q'], { cwd: root });
-      execFileSync('git', ['add', '.'], { cwd: root });
-      execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x'], {
-        cwd: root,
-      });
-
-      const feEnv = {
-        ...testEnv(),
-        frontends: {
-          deployEnabled: true,
-          apps: {
-            cac: {
-              buildDir: 'community-admin',
-              outputDir: 'dist',
-              bucket: 'cac-bucket',
-              distributionId: 'ECACDIST',
-              viteEnv: {},
-            },
+  it('deployDryRun previews a frontends-only plan without materializing source', async () => {
+    const feEnv = {
+      ...testEnv(),
+      frontends: {
+        deployEnabled: true,
+        apps: {
+          cac: {
+            buildDir: 'community-admin',
+            outputDir: 'dist',
+            bucket: 'cac-bucket',
+            distributionId: 'ECACDIST',
+            viteEnv: {},
           },
         },
-      };
-      const { clients, calls } = fakeClients({
-        DescribeServicesCommand: {
-          services: [
-            {
-              taskDefinition: `${FAMILY}:42`,
-              deployments: [
-                { status: 'PRIMARY', rolloutState: 'COMPLETED', taskDefinition: `${FAMILY}:42` },
-              ],
-            },
-          ],
-        },
-      });
-      const out = await captureStdout(() =>
-        deployDryRun(
-          clients,
-          feEnv,
-          { kind: 'local', path: root },
-          { deployBackend: false, runMigrate: false, frontends: ['cac', 'platform'] },
-        ),
-      );
-      // Provisioned app previews the artifact → sync → invalidate line.
-      assert.match(out, /would deploy cac from a published artifact → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
-      // Unprovisioned platform (absent from feEnv.frontends.apps) is reported as SKIP, not silently dropped.
-      assert.match(out, /would SKIP platform \(not provisioned\)/);
-      // Still read-only — no mutating AWS call slips in.
-      assert.equal(calls.every((c) => READ_ONLY.includes(c.name)), true, JSON.stringify(calls.map((c) => c.name)));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+      },
+    };
+    const { clients, calls } = fakeClients({});
+    // Path need not exist — frontends-only dry-run must not materialize source.
+    const out = await captureStdout(() =>
+      deployDryRun(
+        clients,
+        feEnv,
+        { kind: 'local', path: '/nonexistent-uct-frontend-dry-run' },
+        { deployBackend: false, runMigrate: false, frontends: ['cac', 'platform'] },
+      ),
+    );
+    assert.match(out, /source ref {2}\(not required — frontend deploy uses a published artifact/);
+    // Provisioned app previews the artifact → sync → invalidate line.
+    assert.match(out, /would deploy cac from a published artifact → sync s3:\/\/cac-bucket → invalidate ECACDIST/);
+    // Unprovisioned platform (absent from feEnv.frontends.apps) is reported as SKIP, not silently dropped.
+    assert.match(out, /would SKIP platform \(not provisioned\)/);
+    // Still read-only — no AWS call at all for frontends-only (no ECS in-flight check).
+    assert.equal(calls.length, 0, JSON.stringify(calls.map((c) => c.name)));
   });
 });
 
