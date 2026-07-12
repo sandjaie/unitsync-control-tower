@@ -160,7 +160,7 @@
     <h1>UnitSync Control Tower</h1>
     <p><strong>Point-in-time snapshot</strong> — not a source of truth. Regenerate with <code>npm run analyze:code-health</code> before acting on findings.</p>
     <p>Repository code-health analysis: dead / unused / unwanted code, AST complexity hotspots, and reduction recommendations. Static TypeScript AST + import-graph scan (no runtime execution).</p>
-    <div class="meta">Generated 2026-07-12T15:25:53.498Z · 240 files · 29,876 lines · regenerate before acting</div>
+    <div class="meta">Generated 2026-07-12T15:31:15.547Z · 240 files · 29,876 lines · regenerate before acting</div>
     <nav class="toc">
       <a href="#summary">Summary</a>
       <a href="#recommendations">Recommendations</a>
@@ -182,7 +182,7 @@
         <div class="card"><div class="n">240</div><div class="l">Files scanned</div></div>
         <div class="card"><div class="n">0</div><div class="l">Orphan modules</div></div>
         <div class="card"><div class="n">0</div><div class="l">Dead / unused exports</div></div>
-        <div class="card"><div class="n">70</div><div class="l">Over-exported locals</div></div>
+        <div class="card"><div class="n">69</div><div class="l">Over-exported locals</div></div>
         <div class="card"><div class="n">103</div><div class="l">Product complexity hits</div></div>
         <div class="card"><div class="n">0</div><div class="l">Product duplicates</div></div>
         <div class="card"><div class="n">0</div><div class="l">Unused deps</div></div>
@@ -198,11 +198,11 @@
     </section>
 
     <section id="recommendations">
-      <h2>Complexity reduction plan <span class="count">2</span></h2>
+      <h2>Complexity reduction plan <span class="count">1</span></h2>
       <table>
         <thead><tr><th>Priority</th><th>Action</th><th>Detail</th></tr></thead>
         <tbody>
-          <tr><td class="prio">P1</td><td>Un-export same-module-only symbols</td><td>1 symbols are exported but only used inside their defining file. Drop `export` to shrink the public surface (especially backend AWS helpers).</td></tr><tr><td class="prio">P2</td><td>Keep complexity under thresholds</td><td>Target cyclomatic complexity ≤ 15 and function LOC ≤ 80 for new code. Enforce via review checklist / optional eslint complexity rule.</td></tr>
+          <tr><td class="prio">P2</td><td>Keep complexity under thresholds</td><td>Target cyclomatic complexity ≤ 15 and function LOC ≤ 80 for new code. Enforce via review checklist / optional eslint complexity rule.</td></tr>
         </tbody>
       </table>
       <h3>Suggested refactor order</h3>
@@ -227,7 +227,7 @@
     </section>
 
     <section id="over-exports">
-      <h2>Over-exported locals <span class="count">70</span></h2>
+      <h2>Over-exported locals <span class="count">69</span></h2>
       <p class="lead">Symbols marked <code>export</code> but only referenced inside their defining module (or unused shadcn kit surface). Not dead — candidates to drop <code>export</code> / thin kits. Severity <code>info</code> = reserved shadcn primitives.</p>
       <table>
         <thead><tr><th>Severity</th><th>Symbol</th><th>Kind</th><th>Location</th><th>Notes</th></tr></thead>
@@ -294,7 +294,6 @@
 <tr><td><span class="sev sev-info">info</span></td><td><code>tabsListVariants</code></td><td>re-export</td><td><code>web/src/components/ui/tabs.tsx:90</code></td><td>shadcn/ui kit export unused by app code today — keep unless deliberately thinning the kit.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>AuditView</code></td><td>interface</td><td><code>web/src/lib/audit-view.ts:4</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>FrontendArtifactOption</code></td><td>interface</td><td><code>web/src/lib/control-tower.ts:67</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
-<tr><td><span class="sev sev-medium">medium</span></td><td><code>artifactsForApp</code></td><td>function</td><td><code>web/src/lib/deploy-catalog.ts:71</code></td><td>Exported but only referenced inside its defining module — candidate to un-export (keep local).</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>DeploymentAction</code></td><td>type</td><td><code>web/src/lib/deploy-stages.ts:10</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>DoctorRowStatus</code></td><td>type</td><td><code>web/src/lib/doctor-stream-ui.ts:8</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>
 <tr><td><span class="sev sev-info">info</span></td><td><code>OperationStartBody</code></td><td>interface</td><td><code>web/src/lib/operation-request.ts:10</code></td><td>Exported for TypeScript declaration emit (appears in a public signature) — keep.</td></tr>

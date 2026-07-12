@@ -68,7 +68,7 @@ export function filterPublishedBuilds(
   ));
 }
 
-export function artifactsForApp(
+function artifactsForApp(
   artifacts: readonly CatalogArtifact[],
   app: FrontendAppKey,
 ): CatalogArtifact[] {
