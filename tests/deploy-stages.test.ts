@@ -16,8 +16,12 @@ describe('deploymentStages', () => {
   });
 
   it('marks a failed frontend stage and supports every deployment action', () => {
-    const stages = deploymentStages('deploy-platform', '[build] ok\n[sync] FAILED: denied', 'failed');
-    assert.deepEqual(stages.map(({ status }) => status), ['succeeded', 'failed', 'pending']);
+    const stages = deploymentStages(
+      'deploy-platform',
+      '[preflight] ok\n[download] ok\n[sync] FAILED: denied',
+      'failed',
+    );
+    assert.deepEqual(stages.map(({ status }) => status), ['succeeded', 'succeeded', 'failed', 'pending']);
     for (const action of ['deploy', 'migrate', 'rollback', 'prune', 'deploy-cac', 'deploy-platform']) {
       assert.equal(isDeploymentAction(action), true);
     }

@@ -1,11 +1,25 @@
 /**
  * File: backend/src/reporter.ts
  * Purpose: UI-neutral deployment progress contract shared by web and CLI.
- * Consumers: backend/src/commands/build.ts, backend/src/commands/deploy-frontend.ts, backend/src/commands/deploy-orchestration.ts, backend/src/commands/deploy-stages.ts, backend/src/commands/deploy.ts, backend/src/commands/migration-safety.ts, backend/src/control-tower.ts, cli/src/commands/deploy-orchestration.ts, cli/src/ui/deploy-view/reporter.ts
+ * Consumers: backend/src/commands/build.ts, backend/src/commands/deploy-frontend.ts, backend/src/commands/deploy-orchestration.ts, backend/src/commands/deploy-stages.ts, backend/src/commands/deploy.ts, backend/src/commands/migration-safety.ts, backend/src/control-tower.ts, cli/src/ui/deploy-view/reporter.ts
  * Feature: UnitSync control tower shared backend.
  */
 
-export type DeployStage = 'build' | 'sync' | 'invalidate' | 'migration-plan' | 'migration-safety' | 'secret-preflight' | 'migrate' | 'register' | 'roll' | 'verify' | 'smoke' | 'prune';
+export type DeployStage =
+  | 'build'
+  | 'preflight'
+  | 'download'
+  | 'sync'
+  | 'invalidate'
+  | 'migration-plan'
+  | 'migration-safety'
+  | 'secret-preflight'
+  | 'migrate'
+  | 'register'
+  | 'roll'
+  | 'verify'
+  | 'smoke'
+  | 'prune';
 export type NoteKind = 'migration-safety' | 'info' | 'warn';
 
 export interface DeployReporter {

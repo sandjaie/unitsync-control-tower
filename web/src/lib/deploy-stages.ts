@@ -29,8 +29,8 @@ const STAGE_IDS: Record<DeploymentAction, readonly string[]> = {
     "prune",
   ],
   migrate: ["migration-plan", "migration-safety", "migrate", "prune"],
-  "deploy-cac": ["build", "sync", "invalidate"],
-  "deploy-platform": ["build", "sync", "invalidate"],
+  "deploy-cac": ["preflight", "download", "sync", "invalidate"],
+  "deploy-platform": ["preflight", "download", "sync", "invalidate"],
   rollback: ["roll"],
   prune: ["prune"],
 };

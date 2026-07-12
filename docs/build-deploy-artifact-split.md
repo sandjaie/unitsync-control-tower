@@ -1,8 +1,17 @@
 # Build/Deploy Artifact Split — design evaluation & plan
 
-Status: **design locked** (implementation pending). Author: planner. Date: 2026-07-08.
+Status: **implemented** (2026-07-12). Author: planner. Design locked 2026-07-08.
 
-Companion to [`deploy-sequence.md`](./deploy-sequence.md) (the backend mutation path — nothing here regresses it) and [`environments.ts`](../src/config/environments.ts) (the resource registry this touches).
+**Current truth (supersedes “pending” wording below):** frontend deploy is
+artifact-only. `deployFrontendFromArtifact` is the sole product path (web Deploy,
+interactive shell, frontend rollback). The legacy source-built `deployFrontends`
+rebuild-at-deploy path was deleted 2026-07-12. Command-mode/`--ci` still does not
+select frontends (`frontends: []`); see open gap UCT-18 in `GAP-REGISTER.md`.
+Historical sections below retain the original design narrative and may still say
+“pending” or describe coexistence with rebuild-at-deploy — treat those as
+archived planning context, not live behavior.
+
+Companion to [`deploy-sequence.md`](./deploy-sequence.md) (the backend mutation path — nothing here regresses it) and [`environments.ts`](../backend/src/config/environments.ts) (the resource registry this touches).
 
 ## Decision log (locked 2026-07-08)
 

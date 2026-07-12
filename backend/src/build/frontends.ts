@@ -1,12 +1,13 @@
 /**
  * File: backend/src/build/frontends.ts
- * Purpose: Local frontend build helpers for the UnitSync apps. This installs
- *   deps (npm ci/install — the deploy worktree is a clean checkout with no
- *   node_modules), runs the app-repo build scripts, bakes each app's per-env
- *   VITE_* into the build process env, and reports the output directories. The
- *   deploy itself (S3 sync + CloudFront invalidation) lives in
- *   commands/deploy-frontend.ts.
- * Consumers: backend/src/commands/build.ts, backend/src/commands/deploy-frontend.ts
+ * Purpose: Local frontend build helpers for the UnitSync apps (producer side
+ *   of the artifact split). Installs deps (npm ci/install — the build worktree
+ *   is a clean checkout with no node_modules), runs the app-repo build scripts,
+ *   bakes each app's per-env VITE_* into the build process env, and reports the
+ *   output directories for packing/upload by build.ts / frontend-artifact.ts.
+ *   Deploy (download → S3 sync → CloudFront invalidation) lives in
+ *   commands/deploy-frontend.ts and never calls this module.
+ * Consumers: backend/src/commands/build.ts
  * Feature: UnitSync deploy control tower — frontend local builds.
  */
 

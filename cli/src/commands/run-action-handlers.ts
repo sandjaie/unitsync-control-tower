@@ -30,7 +30,6 @@ import {
   rollbackDryRun,
 } from './dry-run.js';
 import {
-  deployFrontendsIfSafe,
   makeRunDeploy,
   renderDeployResult,
   type DeployPlan,
@@ -174,12 +173,18 @@ export async function handleMigrateOrDeployAction(
     return;
   }
 
-  const backendOk = await runBackendIfSelected(clients, env, plan, sourceRef, ctx);
+  await runBackendIfSelected(clients, env, plan, sourceRef, ctx);
 
-  // Frontends share the one resolved sourceRef. The Ink deploy view (if any) is
-  // scoped to runDeploy above and has unmounted by now, so frontends always
-  // report through the plain clack reporter — never the Ink panel.
-  await deployFrontendsIfSafe(clients, env, plan, sourceRef, backendOk, clackReporter());
+  // Frontend deploy is artifact-only (web Deploy page / interactive shell).
+  // Command-mode `uct deploy` never rebuilds frontends from source; if a plan
+  // somehow carries frontend keys, refuse rather than silently ignoring them.
+  if (plan.frontends.length > 0) {
+    p.log.warn(
+      'Frontend apps were selected, but command-mode deploy no longer rebuilds from source. ' +
+        'Build artifacts with `uct build`, then deploy them from the web Deploy page or interactive `uct` shell.',
+    );
+    if (process.exitCode === undefined) process.exitCode = 1;
+  }
 }
 
 /** Resolve the SourceRef for this action: --ref flag > interactive picker
@@ -249,8 +254,6 @@ async function runBackendIfSelected(
       // The audit record is written inside runDeploy; keep the promise alive so
       // it lands, and swallow its rejection (already recorded).
       void outcome.deploy.catch(() => {});
-      // Detached: the backend may still be rolling out on ECS — NOT safe to
-      // publish frontends against it yet.
       return false;
     }
     renderDeployResult(outcome.result, plan.deployBackend);

@@ -8,6 +8,7 @@
 const STAGE_LABELS: Record<string, string> = {
   gate: "configuration gate",
   preflight: "AWS preflight",
+  download: "artifact download",
   build: "artifact prepare",
   sync: "S3 publish",
   invalidate: "CloudFront invalidation",

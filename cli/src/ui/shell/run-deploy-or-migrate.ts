@@ -29,13 +29,9 @@ import { runDeployFromArtifact } from './run-deploy-from-artifact.js';
  * command-mode run-action-handlers also uses — so the backend/migrate sequence
  * has one source of truth and can't drift.
  *
- * Frontends are the one place interactive mode diverges from command mode: any
- * app ticked on the deploy plan is deployed via the artifact path (pick
- * artifact → deployFrontendFromArtifact, the same flow the standalone "Deploy
- * frontend from artifact" menu action uses) rather than a rebuild — the
- * operator never wants an interactive `uct deploy` to build inline. Command
- * mode / `--ci` currently leave `frontends: []` (UCT-18), so run-action-handlers'
- * deployFrontendsIfSafe call is a no-op until a non-interactive selector lands.
+ * Frontends on the deploy plan deploy via the artifact path only (pick
+ * artifact → deployFrontendFromArtifact). Command mode / `--ci` leaves
+ * `frontends: []` (UCT-18) until a non-interactive artifact selector lands.
  * Returns the first app with no artifact (if any), so the shell can seed the
  * empty-artifact → Go-to-Build hand-off exactly like the deployArtifact leaf. */
 export async function runDeployOrMigrate(
