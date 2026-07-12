@@ -38,6 +38,9 @@ unitsync-control-tower/
 │       └── lib/               server-only reads/run manager + shared stage/audit helpers
 ├── tests/                     backend, CLI, and web regression suite
 └── scripts/                   repository and release guardrails
+                               (`scripts/analysis/` — optional AST code-health
+                               report; regenerate with `npm run analyze:code-health`,
+                               snapshot at `docs/reports/code-health-analysis.html`)
 ```
 
 The Next.js build first compiles `backend/src` to `dist/backend`; server-only

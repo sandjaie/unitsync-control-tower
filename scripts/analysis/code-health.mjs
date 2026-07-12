@@ -2,7 +2,7 @@
 /**
  * File: scripts/analysis/code-health.mjs
  * Purpose: AST/semantic code-health scan (dead exports, unused files, complexity, deps).
- * Consumers: docs/reports/code-health-analysis.html (generated); npm run via node
+ * Consumers: docs/reports/code-health-analysis.html (generated); `npm run analyze:code-health`.
  * Feature: repository code-health analysis report
  */
 import { createHash } from 'node:crypto';
@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -44,12 +44,13 @@ const ENTRY_HINTS = [
 /** @typedef {{ file: string; name: string; line: number; complexity: number; loc: number; nestDepth: number; params: number; score: number }} ComplexityHit */
 
 function walk(dir, acc = []) {
-  for (const name of readdirSync(dir)) {
-    if (SKIP_DIRS.has(name)) continue;
-    const abs = join(dir, name);
-    const st = statSync(abs);
-    if (st.isDirectory()) walk(abs, acc);
-    else if (/\.(ts|tsx|js|mjs|cjs)$/.test(name)) acc.push(abs);
+  for (const name of readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP_DIRS.has(name.name)) continue;
+    const abs = join(dir, name.name);
+    // Do not follow directory symlinks out of the tree.
+    if (name.isSymbolicLink()) continue;
+    if (name.isDirectory()) walk(abs, acc);
+    else if (name.isFile() && /\.(ts|tsx|js|mjs|cjs)$/.test(name.name)) acc.push(abs);
   }
   return acc;
 }
@@ -261,21 +262,18 @@ function isExported(node) {
 }
 
 function collectExportsAndFns(sf, rel) {
-  /** @type {SymbolInfo[]} */
-  const symbols = [];
   /** @type {ComplexityHit[]} */
   const complexity = [];
-  /** @type {string[]} */
-  const exportedNames = [];
   /** @type {Map<string, {file:string,line:number,kind:string}>} */
   const exportMap = new Map();
 
   const recordExport = (name, kind, line) => {
-    exportedNames.push(name);
     exportMap.set(name, { file: rel, line, kind });
   };
 
-  const analyzeFn = (node, exported) => {
+  const analyzeFn = (node) => {
+    // Never score whole class AST — methods are scored individually below.
+    if (ts.isClassDeclaration(node)) return;
     const name = fnName(node, sf);
     const complexityScore = cyclomaticComplexity(node);
     const start = lineOf(sf, node.getStart(sf));
@@ -283,24 +281,6 @@ function collectExportsAndFns(sf, rel) {
     const loc = end - start + 1;
     const nestDepth = maxNestDepth(node);
     const params = ts.isFunctionLike(node) ? node.parameters.length : 0;
-    const kind = ts.isClassDeclaration(node)
-      ? 'class'
-      : ts.isMethodDeclaration(node)
-        ? 'method'
-        : ts.isArrowFunction(node)
-          ? 'arrow'
-          : 'function';
-    symbols.push({
-      file: rel,
-      name,
-      kind,
-      line: start,
-      exported,
-      complexity: complexityScore,
-      loc,
-      nestDepth,
-      params,
-    });
     const score =
       complexityScore * 2 + Math.floor(loc / 20) + nestDepth + Math.max(0, params - 4);
     if (complexityScore >= 10 || loc >= 80 || nestDepth >= 8 || score >= 20) {
@@ -346,7 +326,7 @@ function collectExportsAndFns(sf, rel) {
           const name = decl.name.getText(sf);
           recordExport(name, 'variable', lineOf(sf, decl.getStart(sf)));
           if (decl.initializer && (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))) {
-            analyzeFn(decl.initializer, true);
+            analyzeFn(decl.initializer);
           }
         }
       } else if (node.name) {
@@ -360,18 +340,22 @@ function collectExportsAndFns(sf, rel) {
                 ? 'type'
                 : 'enum';
         recordExport(node.name.getText(sf), kind, lineOf(sf, node.name.getStart(sf)));
-        if (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) {
-          analyzeFn(node, true);
+        if (ts.isFunctionDeclaration(node)) {
+          analyzeFn(node);
         }
+        // ClassDeclaration: record export only; methods scored via forEachChild.
       }
-    } else if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) {
-      analyzeFn(node, false);
+    } else if (
+      ts.isFunctionDeclaration(node) ||
+      ts.isMethodDeclaration(node) ||
+      ts.isConstructorDeclaration(node)
+    ) {
+      analyzeFn(node);
     } else if (
       ts.isVariableDeclaration(node) &&
       node.initializer &&
       (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
     ) {
-      // non-export locals handled when parent is not export; still measure complexity
       if (
         !node.parent ||
         !ts.isVariableDeclarationList(node.parent) ||
@@ -379,15 +363,7 @@ function collectExportsAndFns(sf, rel) {
         !ts.isVariableStatement(node.parent.parent) ||
         !isExported(node.parent.parent)
       ) {
-        analyzeFn(node.initializer, false);
-      }
-    }
-
-    if (ts.isClassDeclaration(node)) {
-      for (const member of node.members) {
-        if (ts.isMethodDeclaration(member) || ts.isConstructorDeclaration(member)) {
-          analyzeFn(member, isExported(node));
-        }
+        analyzeFn(node.initializer);
       }
     }
 
@@ -395,21 +371,21 @@ function collectExportsAndFns(sf, rel) {
   };
 
   visit(sf);
-  return { symbols, complexity, exportedNames, exportMap };
+  // Dedupe by file:line:name (defensive against overlapping visit paths).
+  const seen = new Set();
+  const deduped = [];
+  for (const hit of complexity) {
+    const key = `${hit.file}:${hit.line}:${hit.name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(hit);
+  }
+  return { complexity: deduped, exportMap };
 }
 
 function collectImports(sf, absFile) {
   /** @type {{spec:string; names:string[]; line:number; resolved:string|null}[]} */
   const imports = [];
-  /** @type {Set<string>} */
-  const localRefs = new Set();
-
-  const visitRefs = (node) => {
-    if (ts.isIdentifier(node)) {
-      localRefs.add(node.getText(sf));
-    }
-    ts.forEachChild(node, visitRefs);
-  };
 
   for (const stmt of sf.statements) {
     if (ts.isImportDeclaration(stmt) && stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
@@ -495,21 +471,14 @@ function collectImports(sf, absFile) {
     ts.forEachChild(node, visitDyn);
   };
   visitDyn(sf);
-  visitRefs(sf);
 
-  return { imports, localRefs };
+  return { imports };
 }
 
 function fingerprintBody(node, sf) {
   const text = node.getText(sf).replace(/\s+/g, ' ').trim();
   if (text.length < 80) return null;
   return createHash('sha1').update(text).digest('hex').slice(0, 12);
-}
-
-function parseConsumersHeader(text) {
-  const m = text.match(/^[\s\S]*?\* Consumers:\s*(.+)$/m);
-  if (!m) return null;
-  return m[1].trim();
 }
 
 function escapeHtml(s) {
@@ -550,8 +519,6 @@ function main() {
     });
   }
 
-  /** @type {Map<string, SourceFileInfo>} */
-  const byAbs = new Map(sources.map((s) => [s.abs, s]));
   /** @type {Map<string, Set<string>>} importedBy: targetAbs -> set of importer rel */
   const importedBy = new Map();
   /** @type {Map<string, Set<string>>} usedExports: targetAbs -> set of imported symbol names (incl *) */
@@ -564,12 +531,8 @@ function main() {
   const complexityHits = [];
   /** @type {Map<string, {file:string,name:string,line:number}[]>} */
   const bodyDupes = new Map();
-  /** @type {Finding[]} */
-  const findings = [];
   /** @type {{file:string; lines:number; area:string}[]} */
   const largeFiles = [];
-  /** @type {{file:string; header:string|null; importers:string[]}[]} */
-  const consumerMismatches = [];
 
   const packageImportCounts = new Map();
 
@@ -660,10 +623,6 @@ function main() {
     }
   }
 
-  // Count external textual references for export confidence (same-file-only vs truly unused)
-  /** @type {Map<string, number>} */
-  const externalNameHits = new Map();
-
   // Unused / weakly-used files
   /** @type {Finding[]} */
   const unusedFiles = [];
@@ -724,7 +683,6 @@ function main() {
         if (other.abs === src.abs) internalHits = hits;
         else if (hits > 0) externalHits += hits;
       }
-      externalNameHits.set(`${src.path}::${name}`, externalHits);
 
       const isType = meta.kind === 'type' || meta.kind === 'interface';
       const isShadcnKit = src.path.includes('web/src/components/ui/');
@@ -777,50 +735,7 @@ function main() {
     duplicates.push({ fingerprint: fp, occurrences: occ });
   }
 
-  // Consumers header mismatches for backend/cli
-  for (const src of sources) {
-    if (!(src.path.startsWith('backend/src/') || src.path.startsWith('cli/src/'))) continue;
-    const header = parseConsumersHeader(src.text);
-    const importers = [...(importedBy.get(src.abs) ?? [])].filter(
-      (i) =>
-        i !== '<entry>' &&
-        i !== '<next-entry>' &&
-        i !== '<test-runner>' &&
-        !i.startsWith('tests/'),
-    );
-    if (header === null) continue;
-    if (header.includes('(many)')) continue;
-    const claimed = [...header.matchAll(/[\w./-]+\.(?:ts|tsx)/g)].map((m) => m[0]);
-    if (claimed.length === 0 && importers.length === 0) continue;
-    const stem = (p) => p.replace(/\.(tsx?|jsx?)$/, '');
-    const claimedStems = new Set(claimed.map((c) => stem(c.replace(/^(backend|cli)\/src\//, '').replace(/^src\//, ''))));
-    const importerStems = importers.map((i) =>
-      stem(
-        i
-          .replace(/^backend\/src\//, '')
-          .replace(/^cli\/src\//, '')
-          .replace(/^web\/src\//, ''),
-      ),
-    );
-    const stale = [...claimedStems].filter(
-      (c) => !importerStems.some((i) => i === c || i.endsWith('/' + c) || i.endsWith(c)),
-    );
-    if (stale.length > 0) {
-      consumerMismatches.push({
-        file: src.path,
-        header,
-        importers,
-      });
-      findings.push({
-        file: src.path,
-        name: 'Consumers header',
-        kind: 'header',
-        line: 1,
-        reason: `Header may list stale consumers: ${stale.join(', ')}. Live importers: ${importers.join(', ') || '(none)'}.`,
-        severity: 'low',
-      });
-    }
-  }
+  // Consumers: truth is enforced by scripts/pre-commit/check-header-consumers.mjs — do not duplicate here.
 
   // Dependency drift
   const rootPkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
@@ -875,16 +790,18 @@ function main() {
     ...unusedPackageDeps(webPkg.devDependencies, 'web.devDependencies', 'web/'),
   ];
 
-  // Suppressions / debt markers
+  // Suppressions / debt markers (file:line only — do not embed source snippets)
+  const DEBT_RE = /\beslint-disable\b|@ts-ignore|@ts-expect-error|\bTODO\b|\bFIXME\b|\bHACK\b|\bXXX\b/;
   const debtMarkers = [];
   for (const src of sources) {
+    if (src.path === 'scripts/analysis/code-health.mjs') continue;
     const lines = src.text.split(/\r?\n/);
     lines.forEach((line, idx) => {
-      if (/eslint-disable|@ts-ignore|@ts-expect-error|TODO|FIXME|HACK|XXX/.test(line)) {
+      if (DEBT_RE.test(line)) {
         debtMarkers.push({
           file: src.path,
           line: idx + 1,
-          text: line.trim().slice(0, 160),
+          text: '(marker present — open source at location)',
         });
       }
     });
@@ -926,10 +843,11 @@ function main() {
     });
   }
   if (unusedExports.filter((e) => e.severity === 'high').length > 0) {
+    const n = unusedExports.filter((e) => e.severity === 'high').length;
     recommendations.push({
       priority: 'P1',
       title: 'Delete high-confidence dead exports',
-      detail: `${unusedExports.filter((e) => e.severity === 'high').length} exports have no importers and no external references. Remove after a quick dynamic-use check.`,
+      detail: `${n} high-confidence dead export${n === 1 ? '' : 's'} with no importers and no external references. Remove after a quick dynamic-use check.`,
     });
   }
   if (overExports.length > 0) {
@@ -978,7 +896,6 @@ function main() {
     duplicateClusters: productDuplicates.length,
     unusedDeps: unusedDeps.length,
     debtMarkers: debtMarkers.length,
-    consumerMismatches: consumerMismatches.length,
   };
 
   const tableRows = (rows, cols) =>
@@ -1154,6 +1071,7 @@ function main() {
 <body>
   <header class="hero">
     <h1>UnitSync Control Tower</h1>
+    <p><strong>Point-in-time snapshot</strong> — not a source of truth. Regenerate with <code>npm run analyze:code-health</code> before acting on findings.</p>
     <p>Repository code-health analysis: dead / unused / unwanted code, AST complexity hotspots, and reduction recommendations. Static TypeScript AST + import-graph scan (no runtime execution).</p>
     <div class="meta">Generated ${escapeHtml(GENERATED_AT)} · branch analysis · ${summary.filesScanned} files · ${summary.totalLines.toLocaleString()} lines</div>
     <nav class="toc">
@@ -1402,33 +1320,19 @@ function main() {
 
     <section id="debt">
       <h2>Debt markers &amp; suppressions <span class="count">${debtMarkers.length}</span></h2>
+      <p class="lead">Locations only (no source snippets). Consumers-header truth is enforced by <code>scripts/pre-commit/check-header-consumers.mjs</code>, not this report.</p>
       ${
         debtMarkers.length === 0
           ? '<p class="empty">None.</p>'
           : `<table>
-        <thead><tr><th>Location</th><th>Text</th></tr></thead>
+        <thead><tr><th>Location</th><th>Note</th></tr></thead>
         <tbody>
           ${tableRows(debtMarkers, [
             (r) => `<code>${escapeHtml(r.file)}:${r.line}</code>`,
-            (r) => `<code>${escapeHtml(r.text)}</code>`,
+            (r) => escapeHtml(r.text),
           ])}
         </tbody>
       </table>`
-      }
-      ${
-        findings.length
-          ? `<h3>Consumer header notes</h3>
-      <table>
-        <thead><tr><th>Severity</th><th>File</th><th>Finding</th></tr></thead>
-        <tbody>
-          ${tableRows(findings, [
-            (r) => `<span class="sev ${severityClass(r.severity)}">${r.severity}</span>`,
-            (r) => `<code>${escapeHtml(r.file)}</code>`,
-            (r) => escapeHtml(r.reason),
-          ])}
-        </tbody>
-      </table>`
-          : ''
       }
     </section>
 
@@ -1464,7 +1368,6 @@ ${JSON.stringify(
     duplicates: productDuplicates,
     unusedDeps,
     debtMarkers,
-    findings,
     recommendations,
   },
   null,
@@ -1480,6 +1383,23 @@ ${JSON.stringify(
 
   console.log(`Wrote ${relative(ROOT, OUT)}`);
   console.log(JSON.stringify(summary, null, 2));
+  return summary;
 }
 
-main();
+export {
+  ROOT,
+  OUT,
+  mapDistToSource,
+  normalizeImport,
+  resolveModule,
+  cyclomaticComplexity,
+  isProductSource,
+  FRAMEWORK_EXPORTS,
+  main,
+};
+
+const invokedDirectly =
+  process.argv[1] != null && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+if (invokedDirectly) {
+  main();
+}

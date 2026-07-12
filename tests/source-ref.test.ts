@@ -136,7 +136,10 @@ describe('ensureManagedCloneFrom (token must never persist to disk or leak in er
       // never leaves a trace in the resulting repo's config.
       await ensureManagedCloneFrom(clonePath, remote.url, fakeToken);
       assert.equal(existsSync(join(clonePath, 'HEAD')), true); // git init --bare ran
-      const config = execFileSync('git', ['config', '--list'], { cwd: clonePath, encoding: 'utf8' });
+      const config = execFileSync('git', ['config', '--local', '--list'], {
+        cwd: clonePath,
+        encoding: 'utf8',
+      });
       assert.equal(config.includes(fakeToken), false);
       assert.equal(config.includes('x-access-token'), false);
       assert.equal(config.includes('remote.origin'), false); // no origin ever configured
