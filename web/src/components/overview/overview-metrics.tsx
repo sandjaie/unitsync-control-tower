@@ -1,54 +1,123 @@
 /**
  * File: web/src/components/overview/overview-metrics.tsx
- * Purpose: Metric-card row for ECS, probes, PostgreSQL, and live image identity.
+ * Purpose: Metric-card row for ECS, probes, live versions, and latest operation.
  * Consumers: web/src/components/overview/overview-dashboard.tsx
  * Feature: UnitSync control tower overview.
  */
 
-import { Database, GitCommitHorizontal, Server, ShieldCheck } from "lucide-react";
+import { GitBranch, History, Server, ShieldCheck } from "lucide-react";
 
 import { MetricCard } from "@/components/overview/metric-card";
 import type { loadOverview } from "@/lib/control-tower";
-import { shortDigest } from "@/lib/overview-format";
+import { formatRelativeAge, frontendAppLabel } from "@/lib/overview-format";
+import {
+  ecsServiceTone,
+  failingProbePaths,
+  latestOperationTone,
+  probesTone,
+} from "@/lib/overview-status";
 
 type OverviewStatus = Awaited<ReturnType<typeof loadOverview>>["status"];
+type LatestAudit = Awaited<ReturnType<typeof loadOverview>>["latestAudit"];
 
-export function OverviewMetrics({ status, imageConverged }: { status: OverviewStatus; imageConverged: boolean }) {
+export function OverviewMetrics({
+  status,
+  latestAudit,
+}: {
+  status: OverviewStatus;
+  latestAudit: LatestAudit;
+}) {
   const service = status?.service;
   const healthyProbes = status?.health.results.filter((probe) => probe.ok).length ?? 0;
   const totalProbes = status?.health.results.length ?? 0;
+  const failing = status ? failingProbePaths(status.health.results) : [];
+  const backendVersion = status?.image?.tag ?? "—";
+  const frontends = status?.frontends ?? [];
 
   return (
     <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
       <MetricCard
         icon={Server}
         label="ECS service"
+        href="/resources"
         value={service ? `${service.running}/${service.desired}` : "—"}
         detail={service ? `${service.rollout.toLowerCase()} rollout` : "Awaiting AWS session"}
-        ok={Boolean(service && service.running === service.desired)}
+        tone={ecsServiceTone(service)}
       />
       <MetricCard
         icon={ShieldCheck}
         label="HTTP probes"
+        href="/health"
         value={totalProbes ? `${healthyProbes}/${totalProbes}` : "—"}
-        detail={status?.health.ok ? "All endpoints healthy" : "Health attention required"}
-        ok={Boolean(status?.health.ok)}
+        detail={
+          !totalProbes
+            ? "No probe data"
+            : failing.length
+              ? `Failing: ${failing.join(", ")}`
+              : "All endpoints healthy"
+        }
+        tone={probesTone(status?.health)}
       />
       <MetricCard
-        icon={Database}
-        label="PostgreSQL"
-        value={status?.rds.status ?? "—"}
-        detail={status?.rds.endpoint ?? "No live status"}
-        ok={status?.rds.status === "available"}
-      />
-      <MetricCard
-        icon={GitCommitHorizontal}
-        label="Live revision"
-        value={status?.image?.sha?.slice(0, 7) ?? shortDigest(status?.image?.digest)}
-        detail={imageConverged ? "All running tasks match" : (status?.image?.tag ?? "Image identity unavailable")}
-        ok={imageConverged}
+        icon={GitBranch}
+        label="Versions"
+        href="/deploy"
+        tone="ok"
         mono
+        value={
+          <div className="flex flex-col gap-1 text-left text-sm font-medium normal-case">
+            <VersionLine label="Backend" value={backendVersion} />
+            {(["cac", "platform"] as const).map((key) => {
+              const frontend = frontends.find((row) => row.key === key);
+              return (
+                <VersionLine
+                  key={key}
+                  label={frontendAppLabel(key)}
+                  value={frontend?.version ?? "Not stamped"}
+                  muted={!frontend?.version}
+                />
+              );
+            })}
+            {!frontends.length ? (
+              <span className="text-xs font-normal text-muted-foreground">No frontend stamps</span>
+            ) : null}
+          </div>
+        }
+        detail="Live backend + frontend identity"
+      />
+      <MetricCard
+        icon={History}
+        label="Latest operation"
+        href="/history"
+        value={latestAudit?.action ?? "—"}
+        detail={
+          latestAudit
+            ? `${latestAudit.ok ? "Succeeded" : "Failed"} · ${formatRelativeAge(latestAudit.timestamp)}`
+            : "No operations yet"
+        }
+        tone={latestOperationTone(latestAudit?.ok)}
       />
     </section>
+  );
+}
+
+function VersionLine({
+  label,
+  value,
+  muted = false,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly muted?: boolean;
+}) {
+  return (
+    <div className="flex min-w-0 items-baseline gap-2">
+      <span className="w-16 shrink-0 text-[11px] font-normal uppercase tracking-[0.08em] text-muted-foreground">
+        {label}
+      </span>
+      <span className={`truncate text-xs font-normal ${muted ? "text-muted-foreground" : "text-foreground"}`} title={value}>
+        {value}
+      </span>
+    </div>
   );
 }

@@ -15,7 +15,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import type { loadOverview } from "@/lib/control-tower";
-import { formatDate } from "@/lib/overview-format";
+import { formatDate, formatRelativeAge } from "@/lib/overview-format";
+import { latestOperationTone } from "@/lib/overview-status";
 
 type LatestAudit = Awaited<ReturnType<typeof loadOverview>>["latestAudit"];
 
@@ -34,20 +35,25 @@ export function OverviewLatestOperation({ latestAudit }: { readonly latestAudit:
 }
 
 function LatestAuditSummary({ latestAudit }: { readonly latestAudit: NonNullable<LatestAudit> }) {
+  const release = latestAudit.sourceRefLabel ?? latestAudit.gitSha?.slice(0, 7) ?? "—";
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <div>
           <p className="text-lg font-medium capitalize">{latestAudit.action}</p>
-          <p className="font-mono text-xs text-muted-foreground">{formatDate(latestAudit.timestamp)}</p>
+          <p className="text-xs text-muted-foreground" title={formatDate(latestAudit.timestamp)}>
+            {formatRelativeAge(latestAudit.timestamp)}
+          </p>
         </div>
-        <StatusBadge ok={latestAudit.ok}>{latestAudit.ok ? "Succeeded" : "Failed"}</StatusBadge>
+        <StatusBadge tone={latestOperationTone(latestAudit.ok)}>
+          {latestAudit.ok ? "Succeeded" : "Failed"}
+        </StatusBadge>
       </div>
       <div className="grid grid-cols-2 gap-3 text-sm">
         <AuditFact label="Operator" value={latestAudit.user} />
         <AuditFact label="Environment" value={latestAudit.env} />
-        <AuditFact label="Source" value={latestAudit.sourceRefLabel ?? "—"} />
-        <AuditFact label="Commit" value={latestAudit.gitSha?.slice(0, 7) ?? "—"} mono />
+        <AuditFact label="Release" value={release} mono />
       </div>
     </div>
   );
