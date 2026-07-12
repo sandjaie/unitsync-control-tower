@@ -13,7 +13,7 @@
 import type { StatusSnapshot } from '../../commands/status.js';
 import { shortArn, countsConverged, rdsAvailable, taskHealthy } from '../format.js';
 
-export type FlashKind = 'good' | 'bad' | 'identity';
+type FlashKind = 'good' | 'bad' | 'identity';
 
 /** Keyed by field: 'service.status' | 'service.counts' | 'service.rollout' |
  * 'service.taskDef' | 'image' | 'breaker' | 'rds' | `task:${arn}` |

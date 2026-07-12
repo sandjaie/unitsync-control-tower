@@ -3,16 +3,13 @@
  * Purpose: Small shared display formatters and status predicates used across
  *   commands. The one-shot status view and the live dashboard consume the
  *   SAME words and predicates from here so the two views can never drift;
- *   only coloring stays per-view (picocolors vs Ink).
+ *   only coloring stays per-view (picocolors vs Ink). Shared ARN/HTTP text
+ *   comes from backend/src/format.ts.
  * Consumers: cli/src/commands/rollback.ts, cli/src/commands/status.ts, cli/src/ui/dashboard/Dashboard.tsx, cli/src/ui/dashboard/snapshot-diff.ts, cli/src/ui/theme.ts
  * Feature: UnitSync deploy control tower — display formatting.
  */
 
-/** Trim a task-def ARN to `family:revision` for readable output. */
-export function shortArn(arn: string): string {
-  const i = arn.lastIndexOf('/');
-  return i >= 0 ? arn.slice(i + 1) : arn;
-}
+export { shortArn, httpStatusText } from '../../../backend/src/format.js';
 
 /** THE counts-convergence predicate for every status view (one-shot glyph,
  * dashboard glyph, snapshot-diff flash/event kinds). Converged means running
@@ -36,11 +33,4 @@ export function rdsAvailable(status: string): boolean {
 /** ECS container-health predicate behind the status views' task glyph. */
 export function taskHealthy(health: string): boolean {
   return health === 'HEALTHY';
-}
-
-/** HTTP probe text (glyph + status word) shared by every probe view — the
- * one-shot status and deploy smoke lines (via theme.httpGlyph) and the
- * dashboard. status 0 means the probe never got a response. */
-export function httpStatusText(result: { readonly ok: boolean; readonly status: number }): string {
-  return result.ok ? `✓ ${result.status}` : `✗ ${result.status || 'unreachable'}`;
 }

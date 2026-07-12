@@ -15,7 +15,7 @@ import { serviceStatus, rdsStatus, secretReachable } from '../aws/status.js';
 import { logGroupExists } from '../aws/logs.js';
 import { smoke } from '../aws/health.js';
 
-export interface DoctorCheck {
+interface DoctorCheck {
   readonly name: string;
   readonly ok: boolean;
   readonly detail: string;

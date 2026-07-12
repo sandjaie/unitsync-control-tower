@@ -13,6 +13,7 @@ import {
 } from '../list-picker/list-picker-state.js';
 import { BUILD_TARGET_OPTIONS } from '../wizard.js';
 import type { BuildTargetKey } from '../../../../backend/src/commands/build.js';
+import { PickerListRows } from './picker-list.js';
 
 const BUILD_ROWS: PickerRow[] = BUILD_TARGET_OPTIONS.map((o) => ({
   id: o.value,
@@ -42,17 +43,7 @@ export function BuildTargetsScreen({
   return (
     <Box flexDirection="column">
       <Text color="green">What do you want to build?</Text>
-      {state.rows.map((r, i) => {
-        const active = i === state.cursor;
-        const colorProp = active ? ({ color: 'green' } as const) : {};
-        const box = r.selected ? '[x]' : '[ ]';
-        return (
-          <Box key={r.id}>
-            <Text {...colorProp}>{active ? '› ' : '  '}{box} {r.label}</Text>
-            {r.badges[0] ? <Text dimColor>  {r.badges[0]}</Text> : null}
-          </Box>
-        );
-      })}
+      <PickerListRows state={state} showCheckbox />
     </Box>
   );
 }

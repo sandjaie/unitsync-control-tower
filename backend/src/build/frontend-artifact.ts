@@ -8,7 +8,7 @@
  */
 import { spawn } from 'node:child_process';
 import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
-import { ARTIFACTS_BUCKET, type FrontendAppKey, type EnvKey } from '../config/environments.js';
+import { ARTIFACTS_BUCKET, artifactEnvSlug, type FrontendAppKey, type EnvKey } from '../config/environments.js';
 import type { BuildIdentityEnv } from './deployment-env.js';
 import type { AwsClients } from '../aws/clients.js';
 
@@ -23,13 +23,7 @@ export function artifactKey(
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
     throw new Error(`UnitSync build version '${version}' is not a valid artifact basename.`);
   }
-  return `frontend/${app}/${artifactEnv(env)}/${version}.tar.gz`;
-}
-
-function artifactEnv(env: EnvKey): 'stg' | 'prod' {
-  if (env === 'staging') return 'stg';
-  if (env === 'production') return 'prod';
-  throw new Error('Unsupported artifact environment.');
+  return `frontend/${app}/${artifactEnvSlug(env)}/${version}.tar.gz`;
 }
 
 export interface ArtifactMetadata {

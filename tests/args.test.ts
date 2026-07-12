@@ -63,6 +63,10 @@ describe('parseArgs', () => {
       () => parseArgs(['node', 'uct', 'build', '--targets', 'backend,api']),
       /Unknown build target 'api'/,
     );
+    assert.throws(
+      () => parseArgs(['node', 'uct', 'deploy', '--yes=true']),
+      /Option '--yes' does not take a value/,
+    );
   });
 
   it('rejects missing or invalid numeric option values', () => {

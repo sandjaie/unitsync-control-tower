@@ -30,7 +30,7 @@ const NOTE_TITLE: Record<NoteKind, string> = {
   warn: 'Warning',
 };
 
-export interface ClackSpinner {
+interface ClackSpinner {
   start(message?: string): void;
   stop(message?: string, code?: number): void;
   message(message?: string): void;

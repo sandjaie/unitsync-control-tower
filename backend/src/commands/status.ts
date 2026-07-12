@@ -56,7 +56,7 @@ async function liveImageStatus(
   }
 }
 
-export interface LiveImageStatus {
+interface LiveImageStatus {
   readonly ref: string;
   readonly digest: string | null;
   readonly tag: string | null;

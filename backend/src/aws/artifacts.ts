@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import type { AwsClients } from './clients.js';
 import { headObject } from './s3.js';
-import { ARTIFACTS_BUCKET, type FrontendAppKey, type EnvKey } from '../config/environments.js';
+import { ARTIFACTS_BUCKET, artifactEnvSlug, type FrontendAppKey, type EnvKey } from '../config/environments.js';
 
 export interface ArtifactRow {
   readonly key: string;
@@ -36,7 +36,7 @@ export async function listArtifacts(
   env: EnvKey,
   limit: number | null = 10,
 ): Promise<ArtifactRow[]> {
-  const prefix = `frontend/${app}/${artifactEnv(env)}/`;
+  const prefix = `frontend/${app}/${artifactEnvSlug(env)}/`;
   const suffix = '.tar.gz';
   const found: { key: string; lastModified: Date | undefined }[] = [];
   let continuationToken: string | undefined;
@@ -66,12 +66,6 @@ export async function listArtifacts(
     rows.push({ key, app, version: metadata['uct-version'] ?? null, builtAt: lastModified, env });
   }
   return rows;
-}
-
-function artifactEnv(env: EnvKey): 'stg' | 'prod' {
-  if (env === 'staging') return 'stg';
-  if (env === 'production') return 'prod';
-  throw new Error('Unsupported artifact environment.');
 }
 
 /** The key of the row whose `version` matches the currently-live `index.html`

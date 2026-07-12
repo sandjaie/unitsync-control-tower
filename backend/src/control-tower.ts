@@ -19,12 +19,13 @@ import { DEFAULT_PRUNE_KEEP } from './commands/deploy.js';
 import { runDeployWithBuiltImages, type DeployPlan } from './commands/deploy-orchestration.js';
 import { acceptPendingMigrationSafety, scanPendingMigrations } from './commands/migration-safety.js';
 import { deployFrontendFromArtifact } from './commands/deploy-frontend.js';
-import { resolveEnv, type EnvKey, type FrontendAppKey } from './config/environments.js';
+import { artifactEnvSlug, resolveEnv, type EnvKey, type FrontendAppKey } from './config/environments.js';
 import { resolveSourceRef, type SourceRefRequest } from './build/source-ref.js';
 import { flywayTag } from './build/docker.js';
 import { sourceRequestForBuildVersion } from './build/release-pair.js';
 import { materializeSourceRef } from './build/source-ref.js';
 import { resolvePublishedBuildPair } from './aws/ecr.js';
+import { shortArn } from './format.js';
 import type { DeployReporter } from './reporter.js';
 
 export type ControlTowerAction =
@@ -48,7 +49,7 @@ export interface ControlTowerOperation {
   readonly source?: Exclude<SourceRefRequest, { readonly kind: 'local' }>;
 }
 
-export interface ControlTowerOutcome {
+interface ControlTowerOutcome {
   readonly ok: boolean;
   readonly detail: string;
   readonly outputs?: readonly ControlTowerBuildOutput[];
@@ -163,7 +164,7 @@ export class ControlTowerBackend {
     artifactKey: string | undefined,
     reporter: DeployReporter,
   ): Promise<ControlTowerOutcome> {
-    const artifactEnv = this.env.key === 'staging' ? 'stg' : 'prod';
+    const artifactEnv = artifactEnvSlug(this.env.key);
     if (!artifactKey || !artifactKey.startsWith(`frontend/${app}/${artifactEnv}/`) || !artifactKey.endsWith('.tar.gz')) {
       return { ok: false, detail: `Choose a valid ${app}/${this.env.key} artifact.` };
     }
@@ -299,9 +300,4 @@ export class ControlTowerBackend {
       return { ok: false, detail };
     }
   }
-}
-
-function shortArn(arn: string): string {
-  const index = arn.lastIndexOf('/');
-  return index >= 0 ? arn.slice(index + 1) : arn;
 }

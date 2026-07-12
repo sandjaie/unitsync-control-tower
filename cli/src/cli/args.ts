@@ -32,81 +32,128 @@ export interface ParsedArgs {
 
 const ALL_BUILD_TARGETS: readonly BuildTargetKey[] = ['backend', 'flyway', 'cac', 'platform'];
 
+interface MutableArgs {
+  env: EnvKey;
+  repo?: string;
+  ref?: string;
+  targets?: BuildTargetKey[];
+  yes: boolean;
+  ci: boolean;
+  skipMigrate: boolean;
+  migrateOnly: boolean;
+  backendOnly: boolean;
+  allowContractMigrations: boolean;
+  help: boolean;
+  version: boolean;
+  json: boolean;
+  dryRun: boolean;
+  sinceMinutes?: number;
+  keep?: number;
+}
+
+type FlagEffect =
+  | { readonly kind: 'bool'; readonly set: (state: MutableArgs) => void }
+  | { readonly kind: 'value'; readonly set: (state: MutableArgs, value: string) => void };
+
+const FLAG_TABLE: Readonly<Record<string, FlagEffect>> = {
+  '-h': { kind: 'bool', set: (s) => { s.help = true; } },
+  '--help': { kind: 'bool', set: (s) => { s.help = true; } },
+  '-V': { kind: 'bool', set: (s) => { s.version = true; } },
+  '--version': { kind: 'bool', set: (s) => { s.version = true; } },
+  '--json': { kind: 'bool', set: (s) => { s.json = true; } },
+  '--dry-run': { kind: 'bool', set: (s) => { s.dryRun = true; } },
+  '--yes': { kind: 'bool', set: (s) => { s.yes = true; } },
+  '-y': { kind: 'bool', set: (s) => { s.yes = true; } },
+  '--ci': { kind: 'bool', set: (s) => { s.ci = true; } },
+  '--skip-migrate': { kind: 'bool', set: (s) => { s.skipMigrate = true; } },
+  '--no-migrate': { kind: 'bool', set: (s) => { s.skipMigrate = true; } },
+  '--migrate-only': { kind: 'bool', set: (s) => { s.migrateOnly = true; } },
+  '--backend-only': { kind: 'bool', set: (s) => { s.backendOnly = true; } },
+  '--allow-contract-migrations': { kind: 'bool', set: (s) => { s.allowContractMigrations = true; } },
+  '--env': { kind: 'value', set: (s, v) => { s.env = v as EnvKey; } },
+  '--repo': { kind: 'value', set: (s, v) => { s.repo = v; } },
+  '--ref': { kind: 'value', set: (s, v) => { s.ref = v; } },
+  '--targets': { kind: 'value', set: (s, v) => { s.targets = dedupe([...(s.targets ?? []), ...parseTargets(v)]); } },
+  '--target': { kind: 'value', set: (s, v) => { s.targets = dedupe([...(s.targets ?? []), ...parseTargets(v)]); } },
+  '--since': { kind: 'value', set: (s, v) => { s.sinceMinutes = parsePositiveInt(v, '--since'); } },
+  '--keep': { kind: 'value', set: (s, v) => { s.keep = parseKeep(v); } },
+};
+
 /** Minimal arg parsing for operator/CI flags; unknown flags fail clearly. */
 export function parseArgs(argv: string[]): ParsedArgs {
   const args = argv.slice(2);
-  let env: EnvKey = 'staging';
-  let repo: string | undefined;
-  let ref: string | undefined;
-  let action: string | undefined;
-  let targets: BuildTargetKey[] | undefined;
-  let yes = false;
-  let ci = false;
-  let skipMigrate = false;
-  let migrateOnlyFlag = false;
-  let backendOnly = false;
-  let allowContractMigrations = false;
-  let help = false;
-  let version = false;
-  let json = false;
-  let dryRun = false;
-  let sinceMinutes: number | undefined;
-  let keep: number | undefined;
-
-  const addTargets = (raw: string) => {
-    targets = dedupe([...(targets ?? []), ...parseTargets(raw)]);
+  const state: MutableArgs = {
+    env: 'staging',
+    yes: false,
+    ci: false,
+    skipMigrate: false,
+    migrateOnly: false,
+    backendOnly: false,
+    allowContractMigrations: false,
+    help: false,
+    version: false,
+    json: false,
+    dryRun: false,
   };
+  let action: string | undefined;
 
   for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === '-h' || a === '--help') help = true;
-    else if (a === '-V' || a === '--version') version = true;
-    else if (a === '--json') json = true;
-    else if (a === '--dry-run') dryRun = true;
-    else if (a === '--env') env = requireValue(args, ++i, '--env') as EnvKey;
-    else if (a?.startsWith('--env=')) env = a.slice('--env='.length) as EnvKey;
-    else if (a === '--repo') repo = requireValue(args, ++i, '--repo');
-    else if (a?.startsWith('--repo=')) repo = requireNonEmpty(a.slice('--repo='.length), '--repo');
-    else if (a === '--ref') ref = requireValue(args, ++i, '--ref');
-    else if (a?.startsWith('--ref=')) ref = requireNonEmpty(a.slice('--ref='.length), '--ref');
-    else if (a === '--targets' || a === '--target') addTargets(requireValue(args, ++i, a));
-    else if (a?.startsWith('--targets=')) addTargets(a.slice('--targets='.length));
-    else if (a?.startsWith('--target=')) addTargets(a.slice('--target='.length));
-    else if (a === '--yes' || a === '-y') yes = true;
-    else if (a === '--ci') ci = true;
-    else if (a === '--skip-migrate' || a === '--no-migrate') skipMigrate = true;
-    else if (a === '--migrate-only') migrateOnlyFlag = true;
-    else if (a === '--backend-only') backendOnly = true;
-    else if (a === '--allow-contract-migrations') allowContractMigrations = true;
-    else if (a === '--since') sinceMinutes = parsePositiveInt(requireValue(args, ++i, '--since'), '--since');
-    else if (a?.startsWith('--since=')) sinceMinutes = parsePositiveInt(a.slice('--since='.length), '--since');
-    else if (a === '--keep') keep = parseKeep(requireValue(args, ++i, '--keep'));
-    else if (a?.startsWith('--keep=')) keep = parseKeep(a.slice('--keep='.length));
-    else if (a?.startsWith('-')) throw new Error(`Unknown option '${a}'. Use --help for usage.`);
-    else if (!action) action = a;
-    else throw new Error(`Unexpected argument '${a}'. Use --help for usage.`);
+    const token = args[i];
+    if (token === undefined) continue;
+
+    const eq = token.indexOf('=');
+    const flagName = eq >= 0 && token.startsWith('-') ? token.slice(0, eq) : token;
+    const inlineValue = eq >= 0 && token.startsWith('-') ? token.slice(eq + 1) : undefined;
+    const effect = FLAG_TABLE[flagName];
+
+    if (effect) {
+      if (effect.kind === 'bool') {
+        if (inlineValue !== undefined) {
+          throw new Error(`Option '${flagName}' does not take a value.`);
+        }
+        effect.set(state);
+        continue;
+      }
+      const value =
+        inlineValue !== undefined
+          ? requireNonEmpty(inlineValue, flagName)
+          : requireValue(args, ++i, flagName);
+      effect.set(state, value);
+      continue;
+    }
+
+    if (token.startsWith('-')) {
+      throw new Error(`Unknown option '${token}'. Use --help for usage.`);
+    }
+    if (!action) {
+      action = token;
+      continue;
+    }
+    throw new Error(`Unexpected argument '${token}'. Use --help for usage.`);
   }
-  if (ref !== undefined && repo !== undefined) {
+
+  if (state.ref !== undefined && state.repo !== undefined) {
     throw new Error('Choose either --ref or --repo, not both.');
   }
+
   return {
     ...(action ? { action } : {}),
-    env,
-    ...(repo !== undefined ? { repo } : {}),
-    ...(ref !== undefined ? { ref } : {}),
-    ...(targets ? { targets } : {}),
-    yes,
-    ci,
-    skipMigrate,
-    migrateOnly: migrateOnlyFlag,
-    backendOnly,
-    allowContractMigrations,
-    help,
-    version,
-    json,
-    dryRun,
-    ...(sinceMinutes !== undefined ? { sinceMinutes } : {}),
-    ...(keep !== undefined ? { keep } : {}),
+    env: state.env,
+    ...(state.repo !== undefined ? { repo: state.repo } : {}),
+    ...(state.ref !== undefined ? { ref: state.ref } : {}),
+    ...(state.targets ? { targets: state.targets } : {}),
+    yes: state.yes,
+    ci: state.ci,
+    skipMigrate: state.skipMigrate,
+    migrateOnly: state.migrateOnly,
+    backendOnly: state.backendOnly,
+    allowContractMigrations: state.allowContractMigrations,
+    help: state.help,
+    version: state.version,
+    json: state.json,
+    dryRun: state.dryRun,
+    ...(state.sinceMinutes !== undefined ? { sinceMinutes: state.sinceMinutes } : {}),
+    ...(state.keep !== undefined ? { keep: state.keep } : {}),
   };
 }
 

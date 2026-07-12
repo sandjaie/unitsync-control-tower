@@ -8,11 +8,9 @@
 import * as p from '@clack/prompts';
 import type { AwsClients } from '../../../backend/src/aws/clients.js';
 import type { EnvConfig } from '../../../backend/src/config/environments.js';
-import { fetchDoctorReport, type DoctorReport } from '../../../backend/src/commands/doctor.js';
+import { fetchDoctorReport } from '../../../backend/src/commands/doctor.js';
 import type { smoke } from '../../../backend/src/aws/health.js';
 import { glyph, c } from '../ui/theme.js';
-
-export { fetchDoctorReport, type DoctorReport };
 
 export async function runDoctor(
   clients: AwsClients,

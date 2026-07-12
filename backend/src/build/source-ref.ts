@@ -90,10 +90,10 @@ export function readAccessToken(): string {
  * whatever URL `clone` was given into the new repo's config, so a credential
  * embedded there would sit on disk in plaintext indefinitely. `git fetch
  * <url> ...` (a URL positional, not `origin`) is the one form that uses a
- * URL for a single fetch without writing it anywhere. Exported for tests —
- * production always calls it with unitsyncRemoteUrl(); tests substitute a
- * local fixture URL to exercise ensureManagedCloneFrom without network. */
-export function authenticatedUrl(baseUrl: string, token: string): string {
+ * URL for a single fetch without writing it anywhere. Module-private —
+ * production always calls it with unitsyncRemoteUrl(); tests exercise it
+ * indirectly via ensureManagedCloneFrom with a local fixture URL. */
+function authenticatedUrl(baseUrl: string, token: string): string {
   return baseUrl.replace('https://', `https://x-access-token:${token}@`);
 }
 
@@ -170,7 +170,7 @@ export async function ensureManagedClone(): Promise<void> {
   await ensureManagedCloneFrom(managedClonePath(), unitsyncRemoteUrl(), readAccessToken());
 }
 
-export interface DevelopCommit {
+interface DevelopCommit {
   readonly sha: string;
   readonly subject: string;
   readonly relativeDate: string;

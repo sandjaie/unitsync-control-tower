@@ -713,7 +713,7 @@ export async function activeBackendRevisions(
 }
 
 /** All ACTIVE revisions of the EXACT family, newest first, fully paginated. */
-export async function listActiveFamilyArns(clients: AwsClients, family: string): Promise<string[]> {
+async function listActiveFamilyArns(clients: AwsClients, family: string): Promise<string[]> {
   const arns: string[] = [];
   let nextToken: string | undefined;
   do {
@@ -755,7 +755,7 @@ export interface FamilyPrunePlan {
 
 /** The pure kept/doomed partition shared by the preview AND the real prune —
  * one implementation, so `--dry-run` can never lie about what prune does. */
-export function planFamilyPrune(
+function planFamilyPrune(
   family: string,
   arnsNewestFirst: readonly string[],
   keep: number,

@@ -14,7 +14,7 @@ import * as p from '@clack/prompts';
 import type { BuildTargetKey } from '../../../backend/src/commands/build.js';
 import type { RefCatalog, SourceRefRequest } from '../../../backend/src/build/source-ref.js';
 import type { EnvConfig, FrontendAppKey } from '../../../backend/src/config/environments.js';
-import { frontendApp } from '../../../backend/src/config/environments.js';
+import { FRONTEND_KEYS, frontendApp } from '../../../backend/src/config/environments.js';
 
 export type Action =
   | 'build'
@@ -49,8 +49,6 @@ export const DEPLOY_TARGET_OPTIONS: PromptOption<DeployTarget>[] = [
   { value: 'cac', label: 'CAC (frontend)', hint: 'build → S3 → CloudFront' },
   { value: 'platform', label: 'Platform Admin (frontend)', hint: 'build → S3 → CloudFront' },
 ];
-
-export const FRONTEND_KEYS: readonly FrontendAppKey[] = ['cac', 'platform'];
 
 /** Pure: map ticked deploy rows to a plan (split out for unit tests). */
 export function toDeployPlan(targets: readonly DeployTarget[]): {

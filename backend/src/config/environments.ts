@@ -95,6 +95,13 @@ export type FrontendAppKey = 'cac' | 'platform';
 
 export const FRONTEND_KEYS: readonly FrontendAppKey[] = ['cac', 'platform'];
 
+/** Short env slug used in artifact S3 keys (`stg` / `prod`). */
+export function artifactEnvSlug(env: EnvKey): 'stg' | 'prod' {
+  if (env === 'staging') return 'stg';
+  if (env === 'production') return 'prod';
+  throw new Error('Unsupported artifact environment.');
+}
+
 export interface FrontendApp {
   /** App dir under the repo root, e.g. 'community-admin'. */
   readonly buildDir: string;
