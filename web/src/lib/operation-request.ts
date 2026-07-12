@@ -86,7 +86,7 @@ const SUPPORTED_ACTIONS: readonly OperationAction[] = [
   "deploy-platform",
 ];
 
-const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
  * True when the Host header targets loopback. The console binds to 127.0.0.1,
@@ -96,11 +96,16 @@ const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
  * the Host is not loopback, so it is rejected here. Read routes call this
  * directly (they have no Origin on same-origin GETs); mutation routes require it
  * plus the Origin match below.
+ *
+ * The Host is `hostname` or `hostname:port`; IPv6 is bracketed (`[::1]` /
+ * `[::1]:port`). The anchored match extracts exactly the hostname and rejects a
+ * bracket followed by junk (e.g. `[::1]evil.com`), a bare host with trailing
+ * segments, or an embedded `@`/extra `:` — anything but `<hostname>[:<port>]`.
  */
 export function isLoopbackHost(host: string | null): boolean {
   if (!host) return false;
-  const hostname = host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : (host.split(":")[0] ?? host);
-  return LOOPBACK_HOSTNAMES.has(hostname);
+  const hostname = host.match(/^(\[[^\]]+\]|[^:]+)(?::\d+)?$/)?.[1];
+  return hostname !== undefined && LOOPBACK_HOSTNAMES.has(hostname);
 }
 
 export function sameOrigin(request: Request): boolean {

@@ -9,11 +9,31 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  isLoopbackHost,
   parseOperationPostBody,
   sameOrigin,
 } from "../web/src/lib/operation-request.js";
 
 describe("operation-request", () => {
+  it("classifies only well-formed loopback Host values as local", () => {
+    for (const host of ["127.0.0.1", "127.0.0.1:3000", "localhost", "localhost:3000", "[::1]", "[::1]:3000"]) {
+      assert.equal(isLoopbackHost(host), true, host);
+    }
+    for (const host of [
+      null,
+      "",
+      "evil.example",
+      "evil.example:3000",
+      "127.0.0.1.evil.com",
+      "127.0.0.1:80@evil.example", // port-strip must reject non-numeric remainder
+      "127.0.0.1:notaport",
+      "[::1]evil.com", // junk after the bracket
+      "::1", // unbracketed IPv6 never appears in a real Host header
+    ]) {
+      assert.equal(isLoopbackHost(host), false, String(host));
+    }
+  });
+
   it("accepts same-origin requests and rejects missing or mismatched origin", () => {
     assert.equal(
       sameOrigin(new Request("http://127.0.0.1:3000/api/operations", {

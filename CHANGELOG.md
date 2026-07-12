@@ -9,6 +9,68 @@ the changelog and are not backfilled beyond the summary below.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-07-13
+
+### Added
+
+- **Full-stack web control tower.** UnitSync Control Tower is now a local
+  Next.js/shadcn web console alongside the fallback CLI, sharing one backend.
+  Build and Deploy are separated workflows with live GitHub source selection,
+  ECR backend/Flyway catalogs, and S3 frontend artifact catalogs, plus a
+  centered operation monitor showing live stages, logs, results, and build
+  receipts. The old single `src/` tree is split into `backend/`, `cli/`, and
+  `web/` workspaces.
+- **Web overview and history.** The overview surfaces ECS runtime image
+  details, deployment identity, severity, and freshness; a unified Build &
+  Deploy history page lazy-loads catalogs and filters a 30-day window; doctor
+  preflight checks stream live into the console. A Lyra preset gives the UI a
+  sidebar shell and a light/dark theme.
+- **Actionable deployment history.** The audit view identifies the component,
+  release, operator, final stage, and outcome, with expandable AWS evidence
+  (source commits, immutable image refs, ECS revisions, frontend buckets,
+  CloudFront distributions) and a verified-vs-attempted rollback distinction.
+
+### Changed
+
+- **BREAKING — the source-built frontend deploy path is removed.** Frontend
+  deploys are artifact-only (`deployFrontendFromArtifact`). Command-mode plans
+  that request a frontend rebuild now warn and exit instead of building from
+  source; frontends-only dry-runs no longer materialize source or probe ECS.
+- **UCT owns its ECS task definitions.** Backend and Flyway
+  `RegisterTaskDefinition` inputs are rendered in full from committed
+  environment facts rather than inherited from the latest revision, so deleted
+  SSM references no longer propagate and stall replacement tasks. Runtime
+  secret keys are a committed schema checked against Terraform outputs, and a
+  new `npm run verify:infra-contract` gate compares UCT-consumed infra facts to
+  committed staging config.
+- **Authoritative Flyway migration planning.** The selected immutable Flyway
+  image runs `info -outputType=json`; UCT scans only migrations Flyway reports
+  as Pending, instead of inferring database state from the live backend commit.
+  Immutable Flyway releases are preserved by deriving tags from the full
+  migration Docker context, reusing existing immutable identity tags, isolating
+  unreachable historical commits, and failing closed on an Ignored migration.
+- CI requires `npm run verify` before PR merge; adds a repository code-health
+  AST report and splits the UCT-30 orchestration and UI complexity hotspots.
+
+### Fixed
+
+- Inline build-and-deploy refuses to ship a reused (tag-resolved) backend
+  digest to ECS — inline deploys use only digests captured from their own
+  buildx run, restoring the build-digest-provenance invariant.
+- Frontend deploy tests no longer write fixture records into the operator's
+  real `~/.uct/audit.log`.
+
+### Security
+
+- Every secret `valueFrom` is preflighted (SSM `GetParameters`, Secrets Manager
+  `DescribeSecret`) before Flyway registration, backend registration, or
+  `UpdateService`, failing closed for missing, inaccessible, or
+  scheduled-for-deletion targets without ever reading secret values. The
+  account guard now covers frontend S3 uploads as well as backend builds.
+- The web console's operation-launch and read API routes require a loopback
+  Host, closing a DNS-rebinding CSRF class against the local SSO session; git
+  source refs are charset-restricted as defense-in-depth.
+
 ## [0.4.0] - 2026-07-09
 
 ### Added
