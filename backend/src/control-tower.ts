@@ -25,6 +25,7 @@ import { flywayTag } from './build/docker.js';
 import { sourceRequestForBuildVersion } from './build/release-pair.js';
 import { materializeSourceRef } from './build/source-ref.js';
 import { resolvePublishedBuildPair } from './aws/ecr.js';
+import { shortArn } from './format.js';
 import type { DeployReporter } from './reporter.js';
 
 export type ControlTowerAction =
@@ -299,9 +300,4 @@ export class ControlTowerBackend {
       return { ok: false, detail };
     }
   }
-}
-
-function shortArn(arn: string): string {
-  const index = arn.lastIndexOf('/');
-  return index >= 0 ? arn.slice(index + 1) : arn;
 }

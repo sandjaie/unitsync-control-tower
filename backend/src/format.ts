@@ -1,7 +1,7 @@
 /**
  * File: backend/src/format.ts
  * Purpose: UI-neutral formatting shared by backend progress and interface adapters.
- * Consumers: backend/src/commands/deploy.ts, cli/src/commands/dry-run.ts, cli/src/ui/format.ts
+ * Consumers: backend/src/commands/deploy.ts, backend/src/control-tower.ts, cli/src/commands/dry-run.ts, cli/src/ui/format.ts
  * Feature: UnitSync control tower shared backend.
  */
 
