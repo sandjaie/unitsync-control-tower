@@ -19,7 +19,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const OUT = join(ROOT, 'docs/reports/code-health-analysis.html');
+const OUT = resolve(
+  process.env.UCT_CODE_HEALTH_OUT?.trim() || join(ROOT, 'docs/reports/code-health-analysis.html'),
+);
 const GENERATED_AT = new Date().toISOString();
 
 const SKIP_DIRS = new Set([
@@ -863,10 +865,15 @@ function main() {
     });
   }
   if (productDuplicates.length > 0) {
+    const names = productDuplicates
+      .slice(0, 6)
+      .map((d) => d.occurrences.map((o) => o.name).filter((n) => n !== '<anonymous>')[0] ?? d.occurrences[0]?.name)
+      .filter(Boolean)
+      .join(', ');
     recommendations.push({
       priority: 'P2',
       title: 'Collapse duplicate product helpers',
-      detail: `${productDuplicates.length} exact duplicate bodies span product files (e.g. artifactEnv, httpStatusText). Keep one copy in backend and import it.`,
+      detail: `${productDuplicates.length} exact duplicate bodies span product files${names ? ` (e.g. ${names})` : ''}. Keep one copy in backend and import it.`,
     });
   }
   if (unusedDeps.length > 0) {
@@ -1071,7 +1078,7 @@ function main() {
     <h1>UnitSync Control Tower</h1>
     <p><strong>Point-in-time snapshot</strong> — not a source of truth. Regenerate with <code>npm run analyze:code-health</code> before acting on findings.</p>
     <p>Repository code-health analysis: dead / unused / unwanted code, AST complexity hotspots, and reduction recommendations. Static TypeScript AST + import-graph scan (no runtime execution).</p>
-    <div class="meta">Generated ${escapeHtml(GENERATED_AT)} · branch analysis · ${summary.filesScanned} files · ${summary.totalLines.toLocaleString()} lines</div>
+    <div class="meta">Generated ${escapeHtml(GENERATED_AT)} · ${summary.filesScanned} files · ${summary.totalLines.toLocaleString()} lines · regenerate before acting</div>
     <nav class="toc">
       <a href="#summary">Summary</a>
       <a href="#recommendations">Recommendations</a>
@@ -1129,7 +1136,14 @@ function main() {
       </table>
       <h3>Suggested refactor order</h3>
       <ol>
-        <li>Split the top complexity hotspots (deploy orchestration, CLI dispatch, large web launchers) into pure stage helpers.</li>
+        <li>Split the current top complexity hotspots${
+          productComplexity.length
+            ? ` (${productComplexity
+                .slice(0, 5)
+                .map((h) => `<code>${escapeHtml(h.name)}</code>`)
+                .join(', ')})`
+            : ''
+        } into pure stage helpers.</li>
         <li>Delete or un-export symbols with zero importers after a quick grep for string/dynamic references.</li>
         <li>Deduplicate identical helper bodies across CLI/web presentation layers — keep behavior in <code>backend/</code>.</li>
         <li>Optionally enable ESLint <code>complexity</code> / max-lines-per-function as warn-only for new code.</li>

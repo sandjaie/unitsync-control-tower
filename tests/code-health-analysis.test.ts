@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
@@ -106,5 +106,25 @@ describe('code-health analysis helpers', () => {
       console.log('ok');
     `);
     assert.match(out, /ok/);
+  });
+
+  it('writes a regeneratable HTML report with required sections', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'uct-health-out-'));
+    const outFile = join(dir, 'report.html');
+    try {
+      execFileSync(process.execPath, [HELPERS], {
+        encoding: 'utf8',
+        cwd: process.cwd(),
+        env: { ...process.env, UCT_CODE_HEALTH_OUT: outFile },
+      });
+      const html = readFileSync(outFile, 'utf8');
+      assert.match(html, /Point-in-time snapshot/);
+      assert.match(html, /id="unused-exports"/);
+      assert.match(html, /id="complexity"/);
+      assert.match(html, /npm run analyze:code-health/);
+      assert.match(html, /Files scanned/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
