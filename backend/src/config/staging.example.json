@@ -1,0 +1,111 @@
+{
+  "staging": {
+    "key": "staging",
+    "label": "Staging",
+    "profile": "example-staging",
+    "accountId": "000000000000",
+    "region": "ap-south-1",
+    "ecr": {
+      "registry": "222222222222.dkr.ecr.ap-south-1.amazonaws.com",
+      "registryAccountId": "222222222222",
+      "backendRepo": "us-shared-ap-south-1-ecr-repository-backend-api-reg-01",
+      "migrateRepo": "us-shared-ap-south-1-ecr-repository-migrate-reg-01"
+    },
+    "ecs": {
+      "cluster": "us-stg-ap-south-1-ecs-cluster-main-reg-01",
+      "service": "us-stg-ap-south-1-ecs-service-backend-api-reg-01",
+      "backendTaskFamily": "us-stg-ap-south-1-ecs-task-backend-api-reg-01",
+      "flywayTaskFamily": "us-stg-ap-south-1-ecs-task-flyway-migrate-reg-01",
+      "backendContainer": "backend-api",
+      "flywayContainer": "flyway-migrate",
+      "executionRoleArn": "arn:aws:iam::000000000000:role/us-stg-ap-south-1-iam-role-ecs-execution-reg-01",
+      "taskRoleArn": "arn:aws:iam::000000000000:role/us-stg-ap-south-1-iam-role-ecs-task-reg-01",
+      "taskCpu": "512",
+      "taskMemory": "1024",
+      "containerPort": 3000
+    },
+    "rds": {
+      "instanceId": "us-stg-ap-south-1-rds-postgres-core-reg-01",
+      "endpoint": "database.staging.example.com",
+      "port": 5432,
+      "database": "unitsync",
+      "user": "app",
+      "passwordSecretArn": "arn:aws:secretsmanager:ap-south-1:000000000000:secret:example-db-credential"
+    },
+    "redis": {
+      "endpoint": "redis.staging.example.com",
+      "port": 6379
+    },
+    "storage": {
+      "mediaBucket": "example-stg-ap-south-1-s3-media-reg-01",
+      "uploadsBucket": "example-stg-ap-south-1-s3-uploads-reg-01",
+      "reportsBucket": "example-stg-ap-south-1-s3-reports-reg-01"
+    },
+    "network": {
+      "subnets": [
+        "subnet-00000000000000001",
+        "subnet-00000000000000002"
+      ],
+      "securityGroups": [
+        "sg-00000000000000001"
+      ],
+      "assignPublicIp": "ENABLED"
+    },
+    "logs": {
+      "backendGroupArn": "arn:aws:logs:ap-south-1:000000000000:log-group:/ecs/us-stg-ap-south-1-backend-api",
+      "flywayGroupArn": "arn:aws:logs:ap-south-1:000000000000:log-group:/ecs/us-stg-ap-south-1-flyway-migrate"
+    },
+    "secrets": {
+      "runtimeArn": "arn:aws:secretsmanager:ap-south-1:000000000000:secret:/us/stg/backend/runtime-Example",
+      "runtimeKeys": [
+        "WHATSAPP_APP_SECRET",
+        "WHATSAPP_VERIFY_TOKEN",
+        "WHATSAPP_ACCESS_TOKEN",
+        "WHATSAPP_APP_ID",
+        "WHATSAPP_BUSINESS_ACCOUNT_ID",
+        "WHATSAPP_PHONE_NUMBER_ID",
+        "PLATFORM_TOTP_ENCRYPTION_KEY",
+        "INTERNAL_OPS_TOKEN"
+      ],
+      "databaseUrlArn": "arn:aws:secretsmanager:ap-south-1:000000000000:secret:/us/stg/backend/database-url-Example",
+      "redisAuthTokenArn": "arn:aws:secretsmanager:ap-south-1:000000000000:secret:/us/stg/cache/valkey/auth-token-Example"
+    },
+    "parameters": {
+      "whatsappPublicPhoneE164": "/us/stg/backend/config/WHATSAPP_PUBLIC_PHONE_E164"
+    },
+    "alb": {
+      "targetGroupArn": "arn:aws:elasticloadbalancing:ap-south-1:000000000000:targetgroup/us-stg-api-tg-01/0000000000000001"
+    },
+    "api": {
+      "baseHost": "api.stg.example.com",
+      "baseDomain": "stg.example.com",
+      "platformAdminHost": "platform.stg.example.com"
+    },
+    "frontends": {
+      "deployEnabled": true,
+      "apps": {
+        "cac": {
+          "buildDir": "community-admin",
+          "outputDir": "dist",
+          "bucket": "example-stg-ap-south-1-s3-cac-gbl-01",
+          "distributionId": "EEXAMPLECAC",
+          "viteEnv": {
+            "VITE_BASE_DOMAIN": "stg.example.com",
+            "VITE_API_URL": "https://api.stg.example.com"
+          }
+        },
+        "platform": {
+          "buildDir": "platform-admin",
+          "outputDir": "dist",
+          "bucket": "example-stg-ap-south-1-s3-platform-admin-gbl-01",
+          "distributionId": "EEXAMPLEPLATFORM",
+          "viteEnv": {
+            "VITE_API_URL": "https://api.stg.example.com",
+            "VITE_BASE_DOMAIN": "stg.example.com"
+          }
+        }
+      }
+    }
+  },
+  "artifactsBucket": "example-shared-artifacts"
+}

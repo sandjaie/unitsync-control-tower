@@ -21,7 +21,7 @@ Confirmed with the operator; these override any earlier framing below.
 2. **Build asks version *and* env, one env per run.** Not "build all envs at once". Build reuses the existing source-ref picker for the version, then adds one env picker (mirrors how `deploy` already asks for env), bakes that env's `VITE_*`, and produces exactly one `…-<env>.tar.gz`. Rationale: reuses the existing interaction, is honest about producing one artifact per (app, version, env), and never builds a prod artifact you won't deploy.
 3. **`docs` excluded** from the artifact system for now. It is not provisioned in staging and outputs `docs-site/build/` (not `dist/`); excluding it also avoids a per-env-vs-single / `dist`-vs-`build` branch. Add it when it actually needs artifact rollback.
 4. **Full lifecycle is in scope** — build → deploy-from-artifact → rollback → promote. This is designed as one coherent system, then shipped in independently-verifiable steps (§8); scope is not trimmed to fewer features.
-5. **Bucket + shared account live in a shared module constant** (`SHARED_ACCOUNT`, `ARTIFACTS_BUCKET`), not per-`EnvConfig` — the bucket is account-level, one per account, exactly like `registryAccountId`. Today `494506752611` is only inline literals; this introduces the first named shared-account constant.
+5. **Bucket + shared account live in a shared module constant** (`SHARED_ACCOUNT`, `ARTIFACTS_BUCKET`), not per-`EnvConfig` — the bucket is account-level, one per account, exactly like `registryAccountId`. Today `222222222222` is only inline literals; this introduces the first named shared-account constant.
 
 **Verified code facts (2026-07-08), correcting a few path references below:** `buildFrontendApp` is in `src/build/frontends.ts` (not `build.ts`); `deployFrontends` is in `src/commands/deploy-frontend.ts`; `syncDir` in `src/aws/s3.ts` reads each file into a Buffer (no streaming/multipart today); `tagPrefix` is a **private** fn in `src/build/docker.ts` (must be exported or lifted); prompts use `@clack/prompts`; the deploy picker reuses the `PickerRow`/`runListPicker` machinery in `src/ui/list-picker/`; tests are `node:test` under `tests/*.test.ts`, `npm run verify` = lint + test + typecheck + test:typecheck + build + verify:install. The S3 index stamp is a single `uct-version` metadata key (carrying `version+slug.sha`), not three separate keys.
 
@@ -33,11 +33,11 @@ PR set 1 (the ink nav shell) is merged. Re-mapping the artifact work onto the me
 
 7. **The Build flow gains an env picker: `Source → Env → Apps`.** Today the shell's Build branch goes `sourceRef → buildTargets` with NO env screen (Deploy has one). **DECISION: insert the existing `EnvScreen` into the Build flow after source-ref** (mirrors Deploy's ordering), thread the chosen `EnvKey` into `runBuild → buildTargetsForSelection → buildFrontendApp` so the right `viteEnv` is baked. `EnvScreen`/`envRows` already exist; also fix `onEnvPick` (`Shell.tsx:280`) which currently DISCARDS the chosen key — it must store it.
 
-8. **Bucket is CREATED** (infra, 2026-07-09): `us-shared-ap-south-1-s3-artifacts-reg-01` in `494506752611`, ARN `arn:aws:s3:::us-shared-ap-south-1-s3-artifacts-reg-01`, frontend prefix `arn:…/frontend/*`. No longer a blocker; build against it now, stub S3 in tests (repo pattern).
+8. **Bucket is CREATED** (infra, 2026-07-09): `example-shared-artifacts` in `222222222222`, ARN `arn:aws:s3:::example-shared-artifacts`, frontend prefix `arn:…/frontend/*`. No longer a blocker; build against it now, stub S3 in tests (repo pattern).
 
 9. **Net-new confirmed:** no `GetObjectCommand` anywhere (consumer download is new), no `tar` shell-out, no `src/config/shared.ts`, no `SHARED_ACCOUNT`/`ARTIFACTS_BUCKET`, no artifact field on the audit record. All uploads are buffer-based (`PutObject` with a `readFile` Buffer) — a tar upload is one `PutObject` of the tar's Buffer. Reuse `taggableRefOf(sourceRef)` + a newly-exported `tagPrefix` for the key stem `tagPrefix(ref)-<sha7>` (NOT `deployTag`, whose `uniqueTagSuffix` breaks greppability).
 
-10. **Cross-account access = ZERO uct code (traced 2026-07-09).** The artifacts bucket is in the shared account `494506752611`; `uct` runs under the staging profile (`928747699841`). The existing single S3 client (`clients.ts:71`, staging creds) reaches it **by name**, gated only by the bucket's resource policy — the exact analog of how ECR push works today (staging creds → shared registry, gated by the repo resource policy; NO AssumeRole). `assertAccount` (`clients.ts:128`) checks the *caller* is staging, never the *target* account, so it does not interfere. **Infra action (unitsync-aws-infra repo, delivered to operator):** add a bucket resource policy granting the staging principal (the same ARN the shared ECR repo policy grants `ecr:PutImage`) `s3:PutObject` on `…/frontend/*` (build writes), `s3:GetObject` on `…/frontend/*` (deploy reads), and `s3:ListBucket` on the bucket with a `frontend/*` prefix condition (picker lists). No identity-side change if the staging profile is admin. The producer/consumer just point the existing S3 client at `ARTIFACTS_BUCKET`.
+10. **Cross-account access = ZERO uct code (traced 2026-07-09).** The artifacts bucket is in the shared account `222222222222`; `uct` runs under the staging profile (`000000000000`). The existing single S3 client (`clients.ts:71`, staging creds) reaches it **by name**, gated only by the bucket's resource policy — the exact analog of how ECR push works today (staging creds → shared registry, gated by the repo resource policy; NO AssumeRole). `assertAccount` (`clients.ts:128`) checks the *caller* is staging, never the *target* account, so it does not interfere. **Infra action (unitsync-aws-infra repo, delivered to operator):** add a bucket resource policy granting the staging principal (the same ARN the shared ECR repo policy grants `ecr:PutImage`) `s3:PutObject` on `…/frontend/*` (build writes), `s3:GetObject` on `…/frontend/*` (deploy reads), and `s3:ListBucket` on the bucket with a `frontend/*` prefix condition (picker lists). No identity-side change if the staging profile is admin. The producer/consumer just point the existing S3 client at `ARTIFACTS_BUCKET`.
 
 **Consumer (§2a) implementation specifics:**
 - **Picker metadata read (DECISION):** `listArtifacts` does `ListObjectsV2` under `frontend/<app>/` filtered to the `-<env>` suffix (keys + `LastModified`), sorts newest-first, caps to last N, then `HeadObject`s **only those N** to read `uct-version`/`uct-built-at`/`uct-source-ref` for legible rows (`platform · v1.4.0 (abc123f) · built 2h ago`). Key stem gives identity; HeadObject gives authoritative provenance. N small → few round-trips.
@@ -54,7 +54,7 @@ The proposal is three separable ideas wearing one hat:
 
 | Idea | Backend/Flyway today | Frontend today | Verdict |
 |------|----------------------|----------------|---------|
-| Immutable artifact in shared account, addressed by digest/tag | **Already done.** `buildAndPush` pushes to shared ECR (`494506752611`) and captures the immutable digest from buildx `--metadata-file`; deploy consumes that exact digest. | **Not done.** `deployFrontends` rebuilds from a materialized worktree at deploy time and `aws s3 sync`s the fresh `dist/`. No archived artifact exists. | **Frontend artifact bucket is the one genuinely new, genuinely worthwhile piece.** |
+| Immutable artifact in shared account, addressed by digest/tag | **Already done.** `buildAndPush` pushes to shared ECR (`222222222222`) and captures the immutable digest from buildx `--metadata-file`; deploy consumes that exact digest. | **Not done.** `deployFrontends` rebuilds from a materialized worktree at deploy time and `aws s3 sync`s the fresh `dist/`. No archived artifact exists. | **Frontend artifact bucket is the one genuinely new, genuinely worthwhile piece.** |
 | `build` and `deploy` as strictly separate commands (deploy sources versions from the registry, not git) | **Partial.** `build` and `deploy` are separate *functions*, but `index.ts` calls `buildTargetsForSelection(...)` then `deployBackend(...)` in **one flow**, passing the digest in-process. Deploy never re-discovers a version from ECR — it deploys what this run just built. | Same — build-at-deploy, one flow. | **A real change: deploy must be able to run standalone against a pre-existing artifact chosen from a registry/bucket listing.** Worth it once artifacts are durable; see the env-baking crux (§4) before believing a single frontend artifact can be "picked" for any env. |
 | `deploy` assumes a per-env IAM role to reach env accounts | **Not done.** Everything runs as one profile-pinned identity (`fromIni(env.profile)`); cross-account ECR works via **repo resource policy**, not `sts:AssumeRole`. There is zero AssumeRole machinery in the codebase. | Same. | **Defer to Phase E.** Staging is reachable today with its own admin profile; the multi-account-via-assume-role model only matters when prod is a distinct account. Building it now is speculative. |
 
@@ -133,7 +133,7 @@ This is the strict-separation contract:
 
 ## 3. Artifact layout & bucket
 
-**Bucket:** one shared-account bucket, e.g. `us-shared-ap-south-1-s3-artifacts-reg-01` (match the infra naming convention already used for shared ECR repos: `us-shared-ap-south-1-…`). Lives in `494506752611`. Versioning **on** (defence against accidental overwrite; the key scheme is already write-once, so versioning is a backstop, not the addressing mechanism).
+**Bucket:** one shared-account bucket, e.g. `example-shared-artifacts` (match the infra naming convention already used for shared ECR repos: `us-shared-ap-south-1-…`). Lives in `222222222222`. Versioning **on** (defence against accidental overwrite; the key scheme is already write-once, so versioning is a backstop, not the addressing mechanism).
 
 **Key scheme** (the discoverability contract — see §7):
 
@@ -154,7 +154,7 @@ s3://<artifacts-bucket>/frontend/<app>/<ref-slug>-<sha7>-<env>.tar.gz
 
 ## 4. The env-baking crux (must resolve before "deploy picks a version")
 
-Per-env `VITE_*` is baked at build time (`environments.ts` → `frontends.viteEnv`, injected by `buildEnvFor`, which also *strips ambient `VITE_*`* so the config is the only source). Concretely, staging bakes `VITE_API_URL=https://api.stg.unitsync.one` and `VITE_BASE_DOMAIN=stg.unitsync.one`. Prod will bake different values. **A single frontend artifact therefore cannot serve both envs.** This directly contradicts the naive "build one immutable artifact, deploy it anywhere" story.
+Per-env `VITE_*` is baked at build time (`environments.ts` → `frontends.viteEnv`, injected by `buildEnvFor`, which also *strips ambient `VITE_*`* so the config is the only source). Concretely, staging bakes `VITE_API_URL=https://api.stg.example.com` and `VITE_BASE_DOMAIN=stg.example.com`. Prod will bake different values. **A single frontend artifact therefore cannot serve both envs.** This directly contradicts the naive "build one immutable artifact, deploy it anywhere" story.
 
 Three options:
 
@@ -239,7 +239,7 @@ Each step is independently shippable and independently revertible. "Blocked on P
 Steps updated for the strict-separation decision (deploy never builds; §2a). Each step ships alone, is independently revertible, and ends with a **`npm run verify` gate** (lint + test + typecheck + test:typecheck + build + verify:install) plus a **staging behavior check**. Full lifecycle, not a trimmed slice.
 
 **Step 0 — Config + infra. Doable now.**
-- New `src/config/shared.ts`: `SHARED_ACCOUNT = '494506752611'`, `ARTIFACTS_BUCKET = 'us-shared-ap-south-1-s3-artifacts-reg-01'` (first named use of the shared account; today only inline literals). Infra provisions the bucket + IAM (§9).
+- New `src/config/shared.ts`: `SHARED_ACCOUNT = '222222222222'`, `ARTIFACTS_BUCKET = 'example-shared-artifacts'` (first named use of the shared account; today only inline literals). Infra provisions the bucket + IAM (§9).
 - **Verify:** bucket reachable; `headBucket(clients, ARTIFACTS_BUCKET)` passes under the build profile.
 
 **Step 1 — Artifact producer. Doable now.**
@@ -274,8 +274,8 @@ Steps updated for the strict-separation decision (deploy never builds; §2a). Ea
 
 ## 9. Infra prerequisites
 
-**Shared artifacts S3 bucket (infra repo, shared account `494506752611`):**
-- Name: `us-shared-ap-south-1-s3-artifacts-reg-01` (match convention).
+**Shared artifacts S3 bucket (infra repo, shared account `222222222222`):**
+- Name: `example-shared-artifacts` (match convention).
 - Versioning on; block public access; SSE-S3 (or KMS if the infra baseline uses it).
 - Lifecycle: expire `frontend/**` after 90 days (start blanket; refine to "keep last M deploys" only if needed).
 - Add its name to `environments.ts` — either a shared constant (it's account-level, same for every env) or an `artifacts` block on `EnvConfig`. Prefer a **shared constant/module** since the bucket is one per account, not per env — mirrors how `registryAccountId` is shared.

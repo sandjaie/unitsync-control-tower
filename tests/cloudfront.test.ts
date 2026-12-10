@@ -15,7 +15,7 @@ describe('callerReference', () => {
 describe('assertDistribution', () => {
   it('resolves without throwing when cloudfront.send succeeds', async () => {
     const clients = { cloudfront: { send: () => Promise.resolve({}) } } as never;
-    await assert.doesNotReject(() => assertDistribution(clients, 'E1QGCHT7WN13S0'));
+    await assert.doesNotReject(() => assertDistribution(clients, 'EEXAMPLECAC'));
   });
 
   it('wraps a send failure with an enable_frontend_deploy hint', async () => {
@@ -23,7 +23,7 @@ describe('assertDistribution', () => {
       cloudfront: { send: () => Promise.reject(new Error('AccessDenied')) },
     } as never;
     await assert.rejects(
-      () => assertDistribution(clients, 'E1QGCHT7WN13S0'),
+      () => assertDistribution(clients, 'EEXAMPLECAC'),
       (err: Error) => {
         assert.match(err.message, /enable_frontend_deploy/);
         return true;
@@ -43,7 +43,7 @@ describe('invalidateIndex', () => {
         },
       },
     } as never;
-    const id = await invalidateIndex(clients, 'E1QGCHT7WN13S0', 'uct-c9df61c-0');
+    const id = await invalidateIndex(clients, 'EEXAMPLECAC', 'uct-c9df61c-0');
     assert.equal(id, 'I2J3K4L5');
     const batch = (sent as { InvalidationBatch: { Paths: { Items: string[]; Quantity: number } } })
       .InvalidationBatch;
@@ -53,7 +53,7 @@ describe('invalidateIndex', () => {
 
   it('throws if the SDK returns no invalidation id', async () => {
     const clients = { cloudfront: { send: () => Promise.resolve({}) } } as never;
-    await assert.rejects(() => invalidateIndex(clients, 'E1QGCHT7WN13S0', 'uct-c9df61c-0'));
+    await assert.rejects(() => invalidateIndex(clients, 'EEXAMPLECAC', 'uct-c9df61c-0'));
   });
 });
 
@@ -71,7 +71,7 @@ describe('distributionStatus', () => {
           }),
       },
     } as never;
-    const out = await distributionStatus(clients, 'E1QGCHT7WN13S0');
+    const out = await distributionStatus(clients, 'EEXAMPLECAC');
     assert.equal(out.status, 'Deployed');
     assert.equal(out.enabled, true);
     assert.equal(out.invalidating, false);
@@ -84,7 +84,7 @@ describe('distributionStatus', () => {
           Promise.resolve({ Distribution: { Status: 'Deployed', InProgressInvalidationBatches: 1 } }),
       },
     } as never;
-    const out = await distributionStatus(clients, 'E1QGCHT7WN13S0');
+    const out = await distributionStatus(clients, 'EEXAMPLECAC');
     // Config is 'Deployed' but the /index.html invalidation is still propagating —
     // edges may still serve the old version; invalidating must reflect that.
     assert.equal(out.invalidating, true);
@@ -92,7 +92,7 @@ describe('distributionStatus', () => {
 
   it('degrades to undefined/false fields when the SDK omits them', async () => {
     const clients = { cloudfront: { send: () => Promise.resolve({}) } } as never;
-    const out = await distributionStatus(clients, 'E1QGCHT7WN13S0');
+    const out = await distributionStatus(clients, 'EEXAMPLECAC');
     assert.equal(out.status, undefined);
     assert.equal(out.enabled, undefined);
     assert.equal(out.invalidating, false);

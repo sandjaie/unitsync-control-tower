@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { buildEnvFor, installArgsFor } from '../backend/src/build/frontends.js';
 
 test('buildEnvFor merges viteEnv over process.env', () => {
-  const env = buildEnvFor({ VITE_API_URL: 'https://api.stg.unitsync.one' }, { PATH: '/usr/bin' });
-  assert.equal(env.VITE_API_URL, 'https://api.stg.unitsync.one');
+  const env = buildEnvFor({ VITE_API_URL: 'https://api.stg.example.com' }, { PATH: '/usr/bin' });
+  assert.equal(env.VITE_API_URL, 'https://api.stg.example.com');
   assert.equal(env.PATH, '/usr/bin'); // base env preserved
 });
 

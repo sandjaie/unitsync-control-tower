@@ -52,8 +52,8 @@ migration SQL appears to violate that policy.
 
 ## Cross-account ECR (UCT-2)
 
-The ECR repos live in the **shared** account `494506752611`; the deploy runs as the **staging** account `928747699841` role. Two consequences:
-1. **ECR read calls** must pass `registryId: '494506752611'` or they query the wrong (staging) registry. Inline build+deploy accepts only digests captured from that buildx run. The separate published-release catalog resolves immutable tags to digests deliberately; Build-only retries may do the same to skip an already-published content tag.
+The ECR repos live in the **shared** account `222222222222`; the deploy runs as the **staging** account `000000000000` role. Two consequences:
+1. **ECR read calls** must pass `registryId: '222222222222'` or they query the wrong (staging) registry. Inline build+deploy accepts only digests captured from that buildx run. The separate published-release catalog resolves immutable tags to digests deliberately; Build-only retries may do the same to skip an already-published content tag.
 2. **Push** requires the shared-account **repository policy** to grant the staging role `ecr:PutImage` + layer actions. This was verified by the first live staging deploy (UCT-2 closed); future `denied: not authorized` errors should be treated as IAM/repo-policy regressions.
 
 ## Deferred / hygiene

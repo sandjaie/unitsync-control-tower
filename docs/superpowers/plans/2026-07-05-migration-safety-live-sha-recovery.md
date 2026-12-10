@@ -144,7 +144,7 @@ Add this block after the `shaFromDeployTag` describe:
 
 ```ts
 describe('shaFromImageRefTag (pull the sha out of a full image ref)', () => {
-  const REG = '494506752611.dkr.ecr.ap-south-1.amazonaws.com';
+  const REG = '222222222222.dkr.ecr.ap-south-1.amazonaws.com';
   const REPO = 'us-shared-ap-south-1-ecr-repository-backend-api-reg-01';
 
   it('recovers the sha from a tag-referenced image (registry has no port)', () => {

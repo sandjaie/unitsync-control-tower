@@ -16,7 +16,7 @@
 - **Verify gate** after every task: `npm run verify` (lint + test + typecheck + test:typecheck + build + verify:install). A task is not done until green.
 - **CI + local run on Node 24** (`.nvmrc`=24, `engines.node`>=24).
 - **`header-consumers-truth` pre-commit gate is BIDIRECTIONAL and STRICT:** a new file's `Consumers:` header must name only real current importers (src-relative path, NO `src/` prefix, NO filename that doesn't import it yet — use plain prose with no filename when there are none). When a new file imports an existing module, that module's OWN `Consumers:` header must add the new importer. `exactOptionalPropertyTypes` is ON (never pass an optional prop as literal `undefined`; use a conditional spread). Lint hard-errors on unused imports.
-- **The artifacts bucket is `us-shared-ap-south-1-s3-artifacts-reg-01` in shared account `494506752611`.** `uct` runs under the staging profile; it reaches this bucket BY NAME via the existing single S3 client (`clients.s3`) — the bucket resource policy is already applied (uct has PutObject/GetObject/ListBucket on `frontend/*`). No cross-account client, no AssumeRole.
+- **The artifacts bucket is `example-shared-artifacts` in shared account `222222222222`.** `uct` runs under the staging profile; it reaches this bucket BY NAME via the existing single S3 client (`clients.s3`) — the bucket resource policy is already applied (uct has PutObject/GetObject/ListBucket on `frontend/*`). No cross-account client, no AssumeRole.
 - **Key scheme:** `frontend/<app>/<tagPrefix(ref)>-<sha7>-<env>.tar.gz`, e.g. `frontend/platform/develop-abc123f-staging.tar.gz`. `<app>` ∈ `cac | platform` (**`docs` excluded** — not provisioned, outputs `build/` not `dist/`). Reuse `tagPrefix`+`sha7`, NOT `deployTag` (its `uniqueTagSuffix` breaks greppability).
 - **`docs` app is excluded** from the artifact producer/consumer throughout. `FrontendAppKey` still includes it; the artifact code skips it.
 - **Scope is Steps 0–5** (config + producer + consumer + rollback + UI handoff + delete rebuild path). Backend ECR picker (Step 6) and prod/promote (Step 7, Phase E) are OUT of scope. Ordering matters: Steps 0–2 add the deploy-from-artifact path as a NEW gated entry alongside the untouched rebuild path; Step 4 makes artifact the default; Step 5 deletes the rebuild path last, only after 1–4 are proven.
@@ -50,7 +50,7 @@
 - Test: `tests/shared-config.test.ts`
 
 **Interfaces:**
-- Produces: `export const SHARED_ACCOUNT = '494506752611';` and `export const ARTIFACTS_BUCKET = 'us-shared-ap-south-1-s3-artifacts-reg-01';`
+- Produces: `export const SHARED_ACCOUNT = '222222222222';` and `export const ARTIFACTS_BUCKET = 'example-shared-artifacts';`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -62,8 +62,8 @@ import { SHARED_ACCOUNT, ARTIFACTS_BUCKET } from '../src/config/shared.js';
 
 describe('shared config', () => {
   it('exposes the shared account and artifacts bucket', () => {
-    assert.equal(SHARED_ACCOUNT, '494506752611');
-    assert.equal(ARTIFACTS_BUCKET, 'us-shared-ap-south-1-s3-artifacts-reg-01');
+    assert.equal(SHARED_ACCOUNT, '222222222222');
+    assert.equal(ARTIFACTS_BUCKET, 'example-shared-artifacts');
   });
 });
 ```
@@ -86,12 +86,12 @@ Run: `node --import tsx --test tests/shared-config.test.ts`
  */
 
 /** The shared AWS account that owns the ECR repos and the artifacts bucket. */
-export const SHARED_ACCOUNT = '494506752611';
+export const SHARED_ACCOUNT = '222222222222';
 
 /** The shared-account S3 bucket holding frontend build artifacts (per-env tars
  *  under frontend/<app>/<slug>-<sha7>-<env>.tar.gz). Reached by name from the
  *  env's own S3 client; access is gated by the bucket resource policy. */
-export const ARTIFACTS_BUCKET = 'us-shared-ap-south-1-s3-artifacts-reg-01';
+export const ARTIFACTS_BUCKET = 'example-shared-artifacts';
 ```
 
 - [ ] **Step 4: Run test → PASS**

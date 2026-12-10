@@ -159,14 +159,14 @@ export async function distributionStatus(
             Promise.resolve({ Distribution: { Status: 'Deployed', DistributionConfig: { Enabled: true } } }),
         },
       } as never;
-      const out = await distributionStatus(clients, 'E1QGCHT7WN13S0');
+      const out = await distributionStatus(clients, 'EEXAMPLECAC');
       assert.equal(out.status, 'Deployed');
       assert.equal(out.enabled, true);
     });
 
     it('degrades to undefined fields when the SDK omits them', async () => {
       const clients = { cloudfront: { send: () => Promise.resolve({}) } } as never;
-      const out = await distributionStatus(clients, 'E1QGCHT7WN13S0');
+      const out = await distributionStatus(clients, 'EEXAMPLECAC');
       assert.equal(out.status, undefined);
       assert.equal(out.enabled, undefined);
     });

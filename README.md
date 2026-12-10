@@ -1,5 +1,13 @@
 # UnitSync Control Tower
 
+The public staging inventory uses fictional resources, an example profile and account
+`000000000000`. To operate a real environment, copy
+[`staging.example.json`](backend/src/config/staging.example.json) outside this checkout,
+fill it from your private infrastructure outputs, and set `UCT_CONFIG_FILE` to its
+absolute path before starting the CLI or web backend. Include resource identifiers
+and secret ARNs only. AWS credentials stay in the named AWS profile.
+
+
 The UnitSync deployment control plane. Its primary interface is a local Next.js
 operator console; `uct` remains the fallback CLI. Both interfaces call the same
 typed TypeScript backend, AWS wrappers, deploy gates, and audit trail.
