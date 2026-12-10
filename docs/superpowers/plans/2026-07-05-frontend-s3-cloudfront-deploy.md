@@ -38,7 +38,7 @@
 
 Run (one command):
 ```bash
-npm install --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy --save-exact @aws-sdk/client-s3@3.658.0 @aws-sdk/client-cloudfront@3.658.0
+npm install --prefix ~/dev/unitsync-control-tower-fe-deploy --save-exact @aws-sdk/client-s3@3.658.0 @aws-sdk/client-cloudfront@3.658.0
 ```
 Expected: both appear in `package.json` `dependencies` at `3.658.0`; `package-lock.json` updates. (The repo `.npmrc` sets `save-exact`; the explicit flag is belt-and-suspenders.)
 
@@ -62,7 +62,7 @@ test('makeClients exposes profile-pinned s3 + cloudfront clients', () => {
 
 - [ ] **Step 3: Run it, verify it fails**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -A3 "s3 + cloudfront"`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -A3 "s3 + cloudfront"`
 Expected: FAIL — `clients.s3 is undefined` (property does not exist yet).
 
 - [ ] **Step 4: Implement**
@@ -85,14 +85,14 @@ Add to the `return { … }` in `makeClients` (CloudFront is a global service but
 
 - [ ] **Step 5: Run tests, verify pass**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
 Expected: all pass.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy add package.json package-lock.json src/aws/clients.ts tests/aws/clients.test.ts
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t1.txt
+git -C ~/dev/unitsync-control-tower-fe-deploy add package.json package-lock.json src/aws/clients.ts tests/aws/clients.test.ts
+git -C ~/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t1.txt
 ```
 (`/tmp/uct-fe-t1.txt` = `feat(aws): add S3 + CloudFront clients to the profile-pinned bundle` + a `•` body line + the Co-Authored-By trailer.)
 
@@ -143,7 +143,7 @@ test('staleKeys returns existing keys absent from the new set', () => {
 
 - [ ] **Step 2: Run, verify fail**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "cannot find module|s3"`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "cannot find module|s3"`
 Expected: FAIL — module `src/aws/s3.js` not found.
 
 - [ ] **Step 3: Implement `src/aws/s3.ts`**
@@ -274,7 +274,7 @@ export async function syncDir(
 
 - [ ] **Step 4: Run, verify the pure-helper tests pass**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
 Expected: all pass.
 
 - [ ] **Step 5: Add a `syncDir` behavior test with a mocked S3 client**
@@ -320,14 +320,14 @@ test('syncDir uploads every file and deletes stale keys', async () => {
 
 - [ ] **Step 6: Run, verify pass**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
 Expected: all pass.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy add src/aws/s3.ts tests/aws/s3.test.ts
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t2.txt
+git -C ~/dev/unitsync-control-tower-fe-deploy add src/aws/s3.ts tests/aws/s3.test.ts
+git -C ~/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t2.txt
 ```
 (`feat(aws): S3 directory sync — immutable assets, no-cache index.html, stale delete`)
 
@@ -368,7 +368,7 @@ test('invalidateIndex sends a single /index.html path and returns the id', async
       },
     },
   } as never;
-  const id = await invalidateIndex(clients, 'E1QGCHT7WN13S0', 'uct-c9df61c-0');
+  const id = await invalidateIndex(clients, 'EEXAMPLECAC', 'uct-c9df61c-0');
   assert.equal(id, 'I2J3K4L5');
   const batch = (sent as { InvalidationBatch: { Paths: { Items: string[]; Quantity: number } } }).InvalidationBatch;
   assert.deepEqual(batch.Paths.Items, ['/index.html']);
@@ -378,7 +378,7 @@ test('invalidateIndex sends a single /index.html path and returns the id', async
 
 - [ ] **Step 2: Run, verify fail**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "cannot find module|cloudfront"`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "cannot find module|cloudfront"`
 Expected: FAIL — module not found.
 
 - [ ] **Step 3: Implement `src/aws/cloudfront.ts`**
@@ -441,14 +441,14 @@ export async function invalidateIndex(
 
 - [ ] **Step 4: Run, verify pass**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
 Expected: all pass.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy add src/aws/cloudfront.ts tests/aws/cloudfront.test.ts
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t3.txt
+git -C ~/dev/unitsync-control-tower-fe-deploy add src/aws/cloudfront.ts tests/aws/cloudfront.test.ts
+git -C ~/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t3.txt
 ```
 (`feat(aws): CloudFront /index.html invalidation wrapper`)
 
@@ -482,17 +482,17 @@ test('staging CAC + Platform frontends are configured; docs is not', () => {
   const env = resolveEnv('staging');
   assert.equal(env.frontends.deployEnabled, true);
   const cac = frontendApp(env, 'cac');
-  assert.equal(cac?.bucket, 'us-stg-ap-south-1-s3-cac-gbl-01');
-  assert.equal(cac?.distributionId, 'E1QGCHT7WN13S0');
-  assert.equal(cac?.viteEnv.VITE_BASE_DOMAIN, 'stg.unitsync.one');
-  assert.equal(frontendApp(env, 'platform')?.distributionId, 'E21R0HO9O7DO3R');
+  assert.equal(cac?.bucket, 'example-stg-ap-south-1-s3-cac-gbl-01');
+  assert.equal(cac?.distributionId, 'EEXAMPLECAC');
+  assert.equal(cac?.viteEnv.VITE_BASE_DOMAIN, 'stg.example.com');
+  assert.equal(frontendApp(env, 'platform')?.distributionId, 'EEXAMPLEPLATFORM');
   assert.equal(frontendApp(env, 'docs'), undefined);
 });
 ```
 
 - [ ] **Step 2: Run, verify fail**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "frontendApp|deployEnabled|frontends"`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "frontendApp|deployEnabled|frontends"`
 Expected: FAIL — `frontendApp` not exported / shape mismatch.
 
 - [ ] **Step 3: Implement the config restructure**
@@ -532,19 +532,19 @@ Staging value (replace the old `frontends: { cacBucket, deployEnabled: false }`)
       cac: {
         buildDir: 'community-admin',
         outputDir: 'dist',
-        bucket: 'us-stg-ap-south-1-s3-cac-gbl-01',
-        distributionId: 'E1QGCHT7WN13S0',
+        bucket: 'example-stg-ap-south-1-s3-cac-gbl-01',
+        distributionId: 'EEXAMPLECAC',
         viteEnv: {
-          VITE_BASE_DOMAIN: 'stg.unitsync.one',
-          VITE_API_URL: 'https://api.stg.unitsync.one',
+          VITE_BASE_DOMAIN: 'stg.example.com',
+          VITE_API_URL: 'https://api.stg.example.com',
         },
       },
       platform: {
         buildDir: 'platform-admin',
         outputDir: 'dist',
-        bucket: 'us-stg-ap-south-1-s3-platform-admin-gbl-01',
-        distributionId: 'E21R0HO9O7DO3R',
-        viteEnv: { VITE_API_URL: 'https://api.stg.unitsync.one' },
+        bucket: 'example-stg-ap-south-1-s3-platform-admin-gbl-01',
+        distributionId: 'EEXAMPLEPLATFORM',
+        viteEnv: { VITE_API_URL: 'https://api.stg.example.com' },
       },
       // docs: not provisioned yet (no bucket/distribution) — intentionally absent.
     },
@@ -576,15 +576,15 @@ Also update the `build.ts` file header line that says frontend deploy is infra-g
 
 - [ ] **Step 5: Run, verify pass + typecheck**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
-Run: `npm run typecheck --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
+Run: `npm run typecheck --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
 Expected: tests pass; typecheck clean (if `dry-run.ts:127` referenced the old `cacBucket`, fix it — it references `frontends` targets, not the config field, so likely fine; verify).
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy add src/config/environments.ts src/commands/build.ts tests/config/environments.test.ts
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t4.txt
+git -C ~/dev/unitsync-control-tower-fe-deploy add src/config/environments.ts src/commands/build.ts tests/config/environments.test.ts
+git -C ~/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t4.txt
 ```
 (`feat(config): per-app frontends map (bucket + distribution + VITE) with deploy gate`)
 
@@ -609,15 +609,15 @@ import assert from 'node:assert/strict';
 import { buildEnvFor } from '../../src/build/frontends.js';
 
 test('buildEnvFor merges viteEnv over process.env', () => {
-  const env = buildEnvFor({ VITE_API_URL: 'https://api.stg.unitsync.one' }, { PATH: '/usr/bin' });
-  assert.equal(env.VITE_API_URL, 'https://api.stg.unitsync.one');
+  const env = buildEnvFor({ VITE_API_URL: 'https://api.stg.example.com' }, { PATH: '/usr/bin' });
+  assert.equal(env.VITE_API_URL, 'https://api.stg.example.com');
   assert.equal(env.PATH, '/usr/bin'); // base env preserved
 });
 ```
 
 - [ ] **Step 2: Run, verify fail**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "buildEnvFor|frontends"`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "buildEnvFor|frontends"`
 Expected: FAIL — `buildEnvFor` not exported.
 
 - [ ] **Step 3: Implement**
@@ -655,14 +655,14 @@ Update the `frontends.ts` header: drop "without attempting S3/CloudFront deploy"
 
 - [ ] **Step 4: Run, verify pass**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
 Expected: pass.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy add src/build/frontends.ts tests/build/frontends.test.ts
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t5.txt
+git -C ~/dev/unitsync-control-tower-fe-deploy add src/build/frontends.ts tests/build/frontends.test.ts
+git -C ~/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t5.txt
 ```
 (`feat(build): bake per-env VITE_* into frontend builds (buildFrontendApp)`)
 
@@ -687,7 +687,7 @@ In `src/ui/deploy-view/reporter.ts` change:
 ```ts
 export type DeployStage = 'build' | 'sync' | 'invalidate' | 'migrate' | 'register' | 'roll' | 'verify' | 'smoke' | 'prune';
 ```
-Run: `npm run typecheck --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -3` — expected clean. Widening the union does NOT break `deploy-state.ts`: its reducer `switch`es on `event.t` (the event kind), not on the stage, so no exhaustiveness arm is missing.
+Run: `npm run typecheck --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -3` — expected clean. Widening the union does NOT break `deploy-state.ts`: its reducer `switch`es on `event.t` (the event kind), not on the stage, so no exhaustiveness arm is missing.
 
 > **Do NOT add `sync`/`invalidate` to `STAGE_ORDER` or `TERMINAL_STAGE` in `deploy-state.ts`.** Those drive the BACKEND live Ink panel, whose success signal is `prune` reaching `done`; injecting frontend stages there would make a backend run's panel wait on stages it never runs. The frontend deploy reports progress through the reporter's `stageStart/stageProgress/stageDone/stageFailed` lines (the default clack reporter renders them fine — matching the mocked screen 05 output as sequential lines) and prints its own outcome via `renderFrontendResults` (Task 7). It does NOT mount the backend Ink stage-tracker panel. This keeps the two deploy paths independent — a deliberately minimal choice; a dedicated frontend Ink panel is a possible later polish, recorded as a gap in Task 8, not built now.
 
@@ -721,7 +721,7 @@ test('unconfigured app (docs) → not-provisioned refusal', async () => {
 
 - [ ] **Step 3: Run, verify fail**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "deployFrontends|cannot find"`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "deployFrontends|cannot find"`
 Expected: FAIL — module not found.
 
 - [ ] **Step 4: Implement `src/commands/deploy-frontend.ts`**
@@ -859,7 +859,7 @@ test('preflight failure means sync is never attempted', async () => {
   const env = resolveEnv('staging');
   let syncCalled = false;
   const clients = {
-    sts: { send: async () => ({ Account: '928747699841' }) },
+    sts: { send: async () => ({ Account: '000000000000' }) },
     s3: { send: async () => { throw new Error('AccessDenied HeadBucket'); } },
     cloudfront: { send: async () => ({}) },
   } as never;
@@ -873,14 +873,14 @@ test('preflight failure means sync is never attempted', async () => {
 
 - [ ] **Step 6: Run, verify pass**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -6`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -6`
 Expected: all pass.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy add src/commands/deploy-frontend.ts src/ui/deploy-view/reporter.ts tests/commands/deploy-frontend.test.ts
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t6.txt
+git -C ~/dev/unitsync-control-tower-fe-deploy add src/commands/deploy-frontend.ts src/ui/deploy-view/reporter.ts tests/commands/deploy-frontend.test.ts
+git -C ~/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t6.txt
 ```
 (`feat(deploy): frontend deploy orchestration — gate, preflight, build, sync, invalidate`)
 
@@ -917,7 +917,7 @@ test('toDeployPlan maps ticked rows to backend/migrate/frontends', () => {
 
 - [ ] **Step 2: Run, verify fail**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "toDeployPlan|wizard"`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | grep -iE "toDeployPlan|wizard"`
 Expected: FAIL — not exported.
 
 - [ ] **Step 3: Implement wizard changes**
@@ -1002,16 +1002,16 @@ function renderFrontendResults(results: FrontendDeployResult[]): void {
 
 - [ ] **Step 6: Run tests + typecheck + build**
 
-Run: `npm test --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
-Run: `npm run typecheck --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -3`
-Run: `npm run build --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -3`
+Run: `npm test --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -5`
+Run: `npm run typecheck --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -3`
+Run: `npm run build --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -3`
 Expected: all green.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy add src/ui/wizard.ts src/index.ts tests/ui/wizard.test.ts
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t7.txt
+git -C ~/dev/unitsync-control-tower-fe-deploy add src/ui/wizard.ts src/index.ts tests/ui/wizard.test.ts
+git -C ~/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t7.txt
 ```
 (`feat(wizard): add frontend rows to the Deploy checklist + wire deployFrontends`)
 
@@ -1037,8 +1037,8 @@ git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/u
 
 Run: `pre-commit run --all-files` (from the repo root) — expected: pass (header/Consumers checks green).
 ```bash
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy add docs/ src/commands/dry-run.ts
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t8.txt
+git -C ~/dev/unitsync-control-tower-fe-deploy add docs/ src/commands/dry-run.ts
+git -C ~/dev/unitsync-control-tower-fe-deploy commit -F /tmp/uct-fe-t8.txt
 ```
 (`docs: record frontend deploy is live (CAC+Platform); docs-site deferred in gap register`)
 
@@ -1048,15 +1048,15 @@ git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy commit -F /tmp/u
 
 - [ ] **Step 1: Run the full local gate**
 
-Run: `npm run verify --prefix /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -15`
+Run: `npm run verify --prefix ~/dev/unitsync-control-tower-fe-deploy 2>&1 | tail -15`
 Expected: lint + tests + typecheck (src & tests) + build all green.
 
 - [ ] **Step 2: Rebase on latest develop, push, open PR**
 
 ```bash
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy fetch origin develop
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy rebase origin/develop
-git -C /Users/sandjaieravi/dev/unitsync-control-tower-fe-deploy push -u origin feature/frontend-s3-cloudfront-deploy
+git -C ~/dev/unitsync-control-tower-fe-deploy fetch origin develop
+git -C ~/dev/unitsync-control-tower-fe-deploy rebase origin/develop
+git -C ~/dev/unitsync-control-tower-fe-deploy push -u origin feature/frontend-s3-cloudfront-deploy
 gh pr create --repo sandjaie/unitsync-control-tower --base develop --head feature/frontend-s3-cloudfront-deploy --title "feat: frontend S3 + CloudFront deploy (CAC + Platform, staging)" --body-file /tmp/uct-fe-pr.txt
 ```
 

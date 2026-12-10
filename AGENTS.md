@@ -94,7 +94,7 @@ The hooks intentionally avoid AWS calls, Docker pushes, app-repo builds, and any
 - Do not add `.env`, `.env.*`, key, certificate, or token files to the repo.
 - Do not run mutating AWS operations unless the user explicitly asks for that action. Read-only orientation commands are fine when needed.
 - The only live environment today is `staging`. `production` intentionally fails until Epic 62 Phase E.
-- The staging AWS profile is `unitsync-staging-admin`, account `928747699841`, region `ap-south-1`. The tool's `assertAccount()` guard must stay in front of mutations.
+- The staging AWS profile is `unitsync-staging-admin`, account `000000000000`, region `ap-south-1`. The tool's `assertAccount()` guard must stay in front of mutations.
 - Resource names belong only in `backend/src/config/environments.ts`; do not scatter AWS names through commands, web code, or docs as new source of truth.
 - Database migrations are forward-only. If Flyway succeeds and app rollout fails, do not suggest a DB rollback; roll forward with a compatible fix.
 - Frontend deploy is gated per env by `frontends.deployEnabled` and per app by whether it is provisioned in `frontends.apps`. Staging is enabled with CAC + Platform provisioned; docs-site and production are not. Do not deploy an app the config does not provision.

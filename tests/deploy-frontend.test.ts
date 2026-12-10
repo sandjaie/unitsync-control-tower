@@ -70,7 +70,7 @@ test('preflight failure means sync is never attempted', async () => {
   // throw correctly returns before download/sync, s3.send fires EXACTLY once.
   let s3Sends = 0;
   const clients = {
-    sts: { send: () => Promise.resolve({ Account: '928747699841' }) },
+    sts: { send: () => Promise.resolve({ Account: '000000000000' }) },
     s3: {
       send: () => {
         s3Sends += 1;
@@ -89,7 +89,7 @@ test('preflight reports per-check progress under one spinner (no static freeze)'
   // Fail at the LAST preflight check (assertDistribution) so all three
   // progress messages fire first. sts + s3 resolve; cloudfront rejects.
   const clients = {
-    sts: { send: () => Promise.resolve({ Account: '928747699841' }) },
+    sts: { send: () => Promise.resolve({ Account: '000000000000' }) },
     s3: { send: () => Promise.resolve({}) },
     cloudfront: { send: () => Promise.reject(new Error('AccessDenied GetDistribution')) },
   } as never;
@@ -110,7 +110,7 @@ test('preflight closes its spinner before artifact download starts', async () =>
   // All three preflight checks pass; GetObject then rejects so download fails.
   // We only care that preflight emitted a 'done' BEFORE download's own 'start'.
   const clients = {
-    sts: { send: () => Promise.resolve({ Account: '928747699841' }) },
+    sts: { send: () => Promise.resolve({ Account: '000000000000' }) },
     s3: {
       send: (cmd: { constructor: { name: string } }) => {
         if (cmd.constructor.name === 'HeadBucketCommand') return Promise.resolve({});

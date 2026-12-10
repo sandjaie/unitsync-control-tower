@@ -43,7 +43,7 @@ Required on every PR, before merge into `develop`.
 - `assertAccount()` remains in front of every mutating AWS path. Any new mutation entry
   point without it is a blocker.
 - Clients stay pinned to the configured profile (`unitsync-staging-admin`, account
-  `928747699841`, region `ap-south-1`). No fallback to the default credential chain.
+  `000000000000`, region `ap-south-1`). No fallback to the default credential chain.
 - `--env production` must keep failing until Epic 62 Phase E. Any change that makes
   production reachable is a blocker.
 - Frontend deploy stays blocked behind `frontends.deployEnabled` and existing infra

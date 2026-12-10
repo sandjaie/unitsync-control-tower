@@ -168,7 +168,7 @@ describe('buildFrontendDeployAuditRecord', () => {
         key: 'cac',
         ok: true,
         bucket: 'uct-cac-staging',
-        distributionId: 'E1QGCHT7WN13S0',
+        distributionId: 'EEXAMPLECAC',
         uploaded: 12,
         deleted: 3,
         invalidationId: 'I2J3K4L5',
@@ -186,7 +186,7 @@ describe('buildFrontendDeployAuditRecord', () => {
     assert.equal(record.sourceRefLabel, 'develop (tip)');
     assert.match(
       record.detail ?? '',
-      /cac: deployed 12 file\(s\), deleted 3; bucket=uct-cac-staging dist=E1QGCHT7WN13S0 inv=I2J3K4L5/,
+      /cac: deployed 12 file\(s\), deleted 3; bucket=uct-cac-staging dist=EEXAMPLECAC inv=I2J3K4L5/,
     );
   });
 

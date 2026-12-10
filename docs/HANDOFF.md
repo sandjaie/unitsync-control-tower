@@ -74,7 +74,7 @@ npm run dev -- status --env staging
 ## Ground truth
 
 - AWS profile: `unitsync-staging-admin`
-- Account: `928747699841`
+- Account: `000000000000`
 - Region: `ap-south-1`
 - App source default: `~/dev/unitsync`
 - Managed source: `~/.uct/unitsync-source.git`

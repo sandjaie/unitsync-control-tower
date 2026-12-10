@@ -16,7 +16,7 @@
 4. **Backward compatible** — `syncDir`'s `opts` and `buildFrontendApp`'s `extraEnv` are both optional; existing callers/tests untouched.
 5. **Best-effort** — `git describe` failure → `''`; pre-#963 worktree (no `.mjs`) → stamp `null`, deploy proceeds unstamped. Never crash the deploy.
 6. Every new `src` file gets a header block (File/Purpose/Consumers/Feature) matching `s3.ts`.
-7. **Test fixture: vendor #963's script.** Copy `/Users/sandjaieravi/dev/UnitSync/scripts/deployment-identity.mjs` into `tests/fixtures/deployment-identity.mjs` as Task 0 so tests do NOT depend on an external checkout. Every test that needs #963's format uses this vendored copy.
+7. **Test fixture: vendor #963's script.** Copy `~/dev/UnitSync/scripts/deployment-identity.mjs` into `tests/fixtures/deployment-identity.mjs` as Task 0 so tests do NOT depend on an external checkout. Every test that needs #963's format uses this vendored copy.
 8. Each task: **write failing test → run it (fails) → implement → run (passes) → commit.** Run `npm run typecheck` before the final commit of any task that changes a signature.
 
 Total budget ≈ 300–370 LOC across src + tests.
@@ -32,7 +32,7 @@ Total budget ≈ 300–370 LOC across src + tests.
 
 ```bash
 mkdir -p tests/fixtures
-cp /Users/sandjaieravi/dev/UnitSync/scripts/deployment-identity.mjs tests/fixtures/deployment-identity.mjs
+cp ~/dev/UnitSync/scripts/deployment-identity.mjs tests/fixtures/deployment-identity.mjs
 ```
 
 - [ ] **Step 2: Verify it exports slugify + versionFrom**

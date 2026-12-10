@@ -129,18 +129,18 @@ frontends: {
   apps: {
     cac: {
       buildDir: 'community-admin', outputDir: 'dist',
-      bucket: 'us-stg-ap-south-1-s3-cac-gbl-01',
-      distributionId: 'E1QGCHT7WN13S0',
+      bucket: 'example-stg-ap-south-1-s3-cac-gbl-01',
+      distributionId: 'EEXAMPLECAC',
       viteEnv: {
-        VITE_BASE_DOMAIN: 'stg.unitsync.one',
-        VITE_API_URL: 'https://api.stg.unitsync.one',
+        VITE_BASE_DOMAIN: 'stg.example.com',
+        VITE_API_URL: 'https://api.stg.example.com',
       },
     },
     platform: {
       buildDir: 'platform-admin', outputDir: 'dist',
-      bucket: 'us-stg-ap-south-1-s3-platform-admin-gbl-01',
-      distributionId: 'E21R0HO9O7DO3R',
-      viteEnv: { VITE_API_URL: 'https://api.stg.unitsync.one' },
+      bucket: 'example-stg-ap-south-1-s3-platform-admin-gbl-01',
+      distributionId: 'EEXAMPLEPLATFORM',
+      viteEnv: { VITE_API_URL: 'https://api.stg.example.com' },
     },
     docs: undefined,   // bucket/distribution not applied yet
   },
